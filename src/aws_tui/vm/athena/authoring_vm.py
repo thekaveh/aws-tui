@@ -107,6 +107,9 @@ class AthenaAuthoringVM(IsolatedComponentVM):
         self._document_id = 0
         self._replacement_revision = 0
         self._status_message = ""
+        # The editor revision the message describes. Feedback about an earlier edit must not
+        # outlive that edit and hide the query state (for example INVALID QUERY).
+        self._status_revision: int | None = None
         self._snippets: tuple[SqlSnippet, ...] = ()
         self._closed = False
         self._action_lock = asyncio.Lock()
@@ -134,6 +137,8 @@ class AthenaAuthoringVM(IsolatedComponentVM):
 
     @property
     def status_message(self) -> str:
+        if self._status_revision != self._query.editor_revision:
+            return ""
         return self._status_message
 
     @property
@@ -145,6 +150,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
 
     def _set_status_message(self, message: str) -> None:
         self._status_message = message
+        self._status_revision = self._query.editor_revision
         if not self._closed:
             self._publish("status_message")
 
