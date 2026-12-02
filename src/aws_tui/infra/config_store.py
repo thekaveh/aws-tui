@@ -33,6 +33,7 @@ from aws_tui.fsync import fsync_directory as _fsync_directory
 from aws_tui.infra.connection_validation import validate_endpoint_url
 from aws_tui.infra.paths import config_home
 from aws_tui.infra.redaction import safe_endpoint_display
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 #: The two supported connection kinds.
 VALID_KINDS: Final[frozenset[str]] = frozenset({"aws", "s3-compatible"})
@@ -646,8 +647,9 @@ class ConfigStore:
         payload = self._serialize(config)
 
         # Same-directory temp ensures os.replace is a true atomic rename.
+        sweep_orphaned_stages(target.parent, ".config-", ".toml.tmp")
         tmp_fd, tmp_name = tempfile.mkstemp(
-            prefix=".config-",
+            prefix=stage_prefix(".config-"),
             suffix=".toml.tmp",
             dir=str(target.parent),
         )

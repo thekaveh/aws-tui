@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from aws_tui.fsync import fsync_directory
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 MAX_SQL_BYTES = 1_048_576
 StorageCode = Literal[
@@ -214,7 +215,8 @@ class SqlFileStore:
                 permit.check()
                 path = _path(path)
                 _check_target(path, expected)
-                fd, stage_name = tempfile.mkstemp(prefix=".sql-", dir=path.parent)
+                sweep_orphaned_stages(path.parent, ".sql-")
+                fd, stage_name = tempfile.mkstemp(prefix=stage_prefix(".sql-"), dir=path.parent)
                 stage = Path(stage_name)
                 with os.fdopen(fd, "wb") as target:
                     target.write(payload)

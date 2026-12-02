@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
+
 StorageCode = Literal["path", "exists", "changed", "permission", "cancelled", "io"]
 _MESSAGES: dict[StorageCode, str] = {
     "path": "Choose a regular local export file in an existing directory",
@@ -213,7 +215,8 @@ class ExportStage:
         self._bytes = 0
         self._published = False
         try:
-            name = ".aws-tui-export-" + secrets.token_hex(16)
+            sweep_orphaned_stages(destination.path.parent, ".aws-tui-export-")
+            name = stage_prefix(".aws-tui-export-") + secrets.token_hex(16)
             self._fd = os.open(
                 destination.path.parent / name if parent_fd is None else name,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
