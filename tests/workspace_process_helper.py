@@ -216,7 +216,24 @@ if __name__ == "__main__":
     # Dumping every thread's stack at 30 s names where it waited, and exits so the test fails
     # with that stack. A normal run finishes in a few seconds.
     faulthandler.dump_traceback_later(30, exit=True)
-    asyncio.run(
-        drive(Path(sys.argv[1]), sys.argv[2], sys.argv[3], (int(sys.argv[4]), int(sys.argv[5])))
-    )
+
+    async def main() -> None:
+        loop = asyncio.get_running_loop()
+
+        def dump_pending_tasks() -> None:
+            # A hung helper idles in the event loop, so the thread stacks alone do not say which
+            # awaited coroutine never completed. Each pending task's own stack does.
+            for task in asyncio.all_tasks(loop):
+                if not task.done():
+                    task.print_stack(file=sys.stderr)
+
+        handle = loop.call_later(25, dump_pending_tasks)
+        try:
+            await drive(
+                Path(sys.argv[1]), sys.argv[2], sys.argv[3], (int(sys.argv[4]), int(sys.argv[5]))
+            )
+        finally:
+            handle.cancel()
+
+    asyncio.run(main())
     faulthandler.cancel_dump_traceback_later()
