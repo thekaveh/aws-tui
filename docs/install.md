@@ -109,6 +109,9 @@ aws-tui --demo
 
 A **DEMO MODE** indicator identifies the session.
 
+Demo S3 objects list and download at their declared sizes, so copying a seeded object to your
+disk writes its full size, up to 142 MB for the largest. Use a local folder with room for it.
+
 ## 5. Release channels
 
 The repository contains PyPI, TestPyPI, GitHub Release, and Homebrew automation,
