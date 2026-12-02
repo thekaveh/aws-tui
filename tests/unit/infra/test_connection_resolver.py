@@ -343,60 +343,6 @@ class TestResolveAndMaterialize:
         assert c.region == "us-west-2"
         assert c.source == "config"
 
-    def test_materialize_promotes_auto_to_explicit(
-        self, tmp_path: Path, store: ConfigStore
-    ) -> None:
-        cfg, creds = _write_aws_files(
-            tmp_path, config_body="[profile auto-dev]\nregion = us-east-2\n"
-        )
-        resolver = ConnectionResolver(
-            config_store=store,
-            aws_config_path=cfg,
-            aws_credentials_path=creds,
-        )
-        entry = resolver.materialize("auto-dev")
-        assert isinstance(entry, ConnectionEntry)
-        assert entry.kind == "aws"
-        assert entry.profile == "auto-dev"
-        assert entry.region == "us-east-2"
-        # Persists into the config store.
-        cfg_obj = store.load()
-        assert "auto-dev" in cfg_obj.connections
-
-    def test_materialize_preserves_an_explicit_connection_verbatim(
-        self, tmp_path: Path, store: ConfigStore
-    ) -> None:
-        explicit = ConnectionEntry(
-            name="minio-local",
-            kind="s3-compatible",
-            endpoint_url="http://localhost:9000/storage",
-            region="us-east-1",
-            credentials="keychain:minio-local",
-            force_path_style=True,
-            verify_tls=False,
-        )
-        store.add_connection(explicit)
-        resolver = ConnectionResolver(
-            config_store=store,
-            keychain=InMemoryKeychain(),
-            aws_config_path=tmp_path / "missing",
-            aws_credentials_path=tmp_path / "missing",
-        )
-
-        materialized = resolver.materialize("minio-local")
-
-        assert materialized == explicit
-        assert store.load().connections["minio-local"] == explicit
-
-    def test_materialize_missing_raises(self, tmp_path: Path, store: ConfigStore) -> None:
-        resolver = ConnectionResolver(
-            config_store=store,
-            aws_config_path=tmp_path / "missing",
-            aws_credentials_path=tmp_path / "missing",
-        )
-        with pytest.raises(ConnectionNotFound):
-            resolver.materialize("nope")
-
 
 class TestS3CompatibleCredentialDispatch:
     def test_keychain_backend_failure_is_not_disguised_as_missing_credentials(

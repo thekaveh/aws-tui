@@ -14,6 +14,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Remove unused file-manager request commands and orphan signals. Navigation, copy, move and delete retain their existing behavior.
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 
+### Removed
+
+- Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
+
 ### Fixed
 
 - Log and crash-dump redaction no longer shows the second secret when two sensitive keys appear in whitespace form, as in `password aws_secret_access_key <value>`.

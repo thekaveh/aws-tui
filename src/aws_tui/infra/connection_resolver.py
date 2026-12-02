@@ -89,7 +89,7 @@ def _blank_to_none(value: str | None) -> str | None:
 
 
 class ConnectionNotFound(Exception):
-    """Raised when ``resolve`` or ``materialize`` cannot find a connection."""
+    """Raised when ``resolve`` cannot find a connection."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -317,29 +317,6 @@ class ConnectionResolver:
         if cfg.connections:
             return self.resolve_selected(next(iter(cfg.connections)))
         return next(iter(autos), None)
-
-    def materialize(self, name: str) -> ConnectionEntry:
-        """Promote an auto-discovered connection to an explicit config entry.
-
-        Idempotent on already-explicit entries without rewriting their
-        credential-source metadata.
-        """
-        explicit = self._config_store.load().connections.get(name)
-        if explicit is not None:
-            return explicit
-        conn = self.resolve(name)
-        entry = ConnectionEntry(
-            name=conn.name,
-            kind=conn.kind,
-            profile=conn.profile,
-            region=conn.region,
-            endpoint_url=conn.endpoint_url,
-            force_path_style=conn.force_path_style,
-            verify_tls=conn.verify_tls,
-            protected=conn.protected,
-        )
-        self._config_store.add_connection(entry)
-        return entry
 
     # ------------------------------------------------------------------
     # Explicit (from config.toml)
