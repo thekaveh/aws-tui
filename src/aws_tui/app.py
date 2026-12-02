@@ -8720,8 +8720,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         current = ctx.root_vm.content_host.current
         athena_snapshot: AthenaPageSnapshot | None = None
         if isinstance(current, AthenaPageVM):
-            with contextlib.suppress(ValueError):
+            try:
                 athena_snapshot = current.export_snapshot()
+            except ValueError:
+                # Without the Athena snapshot a failed S3 open could not restore the page, so the
+                # handoff does not start.
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Source",
+                    message="Athena results cannot be carried to S3 right now; try again when the page is ready",
+                    toast_id="s3-handoff-athena-unavailable",
+                )
+                return
         snapshot = _S3HandoffSnapshot(
             connection=ctx.root_vm.active_connection,
             auth_state=ctx.root_vm.active_auth_state,
