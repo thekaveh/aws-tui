@@ -430,7 +430,19 @@ class TransferRuntime:
                         cancelled = True
                 except Exception:
                     pass
-            await terminal("cancelled")
+            published = (
+                not copy_task.cancelled()
+                and copy_task.exception() is None
+                and copy_task.result() is True
+            )
+            if published:
+                # The copy reached its destination before the cancel took effect. The live row
+                # stays cancelled, as the evicted-row contract requires, but history must record
+                # the copy that happened.
+                self.progress(tid, TransferState.CANCELLED, done, total)
+                await self.finish(tid, "completed", done, total)
+            else:
+                await terminal("cancelled")
             if cancelled:
                 raise asyncio.CancelledError
             return False
