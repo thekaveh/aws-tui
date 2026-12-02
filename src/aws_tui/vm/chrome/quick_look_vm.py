@@ -1,6 +1,6 @@
 """QuickLookVM — modal file-preview overlay.
 
-The VM owns navigation state (``scroll_offset``, ``find_query``) and exposes
+The VM owns the overlay state (open, content, ``find_query``) and exposes
 commands the view layer binds to. The actual streamed bytes live on
 :class:`QuickLookContent`; consuming them is the view layer's job (so we
 don't pull file-I/O concerns into the VM tier).
@@ -52,7 +52,6 @@ class QuickLookVM(IsolatedComponentVM):
 
         self._content: QuickLookContent | None = None
         self._is_open: bool = False
-        self._scroll_offset: int = 0
         self._find_query: str = ""
 
         self._open_command: RelayCommandOf[QuickLookContent] = (
@@ -67,14 +66,6 @@ class QuickLookVM(IsolatedComponentVM):
             RelayCommand.builder().predicate(lambda: self._is_open).task(self._close).build()
         )
         self._own(self._close_command)
-        self._scroll_command: RelayCommandOf[int] = (
-            RelayCommandOf[int]
-            .builder()
-            .predicate(lambda _delta: self._is_open)
-            .task(self._scroll)
-            .build()
-        )
-        self._own(self._scroll_command)
         self._find_command: RelayCommandOf[str] = (
             RelayCommandOf[str]
             .builder()
@@ -95,10 +86,6 @@ class QuickLookVM(IsolatedComponentVM):
         return self._content
 
     @property
-    def scroll_offset(self) -> int:
-        return self._scroll_offset
-
-    @property
     def find_query(self) -> str:
         return self._find_query
 
@@ -111,10 +98,6 @@ class QuickLookVM(IsolatedComponentVM):
         return self._close_command
 
     @property
-    def scroll_command(self) -> RelayCommandOf[int]:
-        return self._scroll_command
-
-    @property
     def find_command(self) -> RelayCommandOf[str]:
         return self._find_command
 
@@ -124,24 +107,13 @@ class QuickLookVM(IsolatedComponentVM):
         if content is None:
             return
         self._set_content(content)
-        self._set_scroll(0)
         self._set_find_query("")
         self._set_open(True)
 
     def _close(self) -> None:
         self._set_open(False)
         self._set_content(None)
-        self._set_scroll(0)
         self._set_find_query("")
-
-    def _scroll(self, delta: int | None) -> None:
-        if delta is None:
-            return
-        new_offset = self._scroll_offset + delta
-        new_offset = max(0, new_offset)
-        if self._content is not None and self._content.line_count_estimate is not None:
-            new_offset = min(new_offset, self._content.line_count_estimate)
-        self._set_scroll(new_offset)
 
     def _find(self, query: str | None) -> None:
         self._set_find_query(query or "")
@@ -159,12 +131,6 @@ class QuickLookVM(IsolatedComponentVM):
             return
         self._content = value
         self._publish("content")
-
-    def _set_scroll(self, value: int) -> None:
-        if self._scroll_offset == value:
-            return
-        self._scroll_offset = value
-        self._publish("scroll_offset")
 
     def _set_find_query(self, value: str) -> None:
         if self._find_query == value:
