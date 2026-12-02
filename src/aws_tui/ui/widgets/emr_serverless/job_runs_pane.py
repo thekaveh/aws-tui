@@ -31,6 +31,7 @@ from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
+from textual.css.query import NoMatches
 from textual.events import Click
 from textual.message import Message as TextualMessage
 from textual.widget import Widget
@@ -478,7 +479,7 @@ class JobRunsPane(Widget, can_focus=True):
         ):
             try:
                 chip = self.query_one(f"#runs-chip-{state.value.lower()}", Static)
-            except Exception:
+            except NoMatches:
                 continue
             if state in active:
                 chip.add_class("-active")
@@ -541,7 +542,9 @@ class JobRunsPane(Widget, can_focus=True):
         # JobRunLogsPane already guard their analogue branches; this
         # was the asymmetric holdout. Static-string branches get
         # the guard too for parity.
-        if state is PaneState.LOADING:
+        # A background poll sets LOADING on rows that are already on screen; keep them shown and
+        # show the placeholder only when there is nothing to show yet.
+        if state is PaneState.LOADING and not runs:
             await body.mount(Static("loading…", classes="runs-placeholder", markup=False))
             return
         if state is PaneState.UNREACHABLE:

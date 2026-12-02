@@ -61,6 +61,14 @@ def test_seeded_demo_fs_prod_profile_has_data_lake_bucket() -> None:
     assert "data-lake" in names
 
 
+@pytest.mark.asyncio
+async def test_seeded_object_lists_its_declared_size() -> None:
+    # The stored body is a 4 KiB pad; the listed size must be the declared 2,140,000 bytes.
+    fs = seeded_demo_fs("demo-dev")
+    entry = await fs.stat(PathRef(("etl-input", "raw", "events", "2026-06-25.json.gz")))
+    assert entry.size == 2_140_000
+
+
 def test_seeded_demo_fs_unknown_profile_returns_minimal_default() -> None:
     fs = seeded_demo_fs("unknown-profile")
     # Minimal default: at least ONE bucket so the pane isn't empty.
@@ -473,3 +481,17 @@ async def test_cloudwatch_showcase_sources_are_profile_isolated():
         "ERROR CloudWatch demo failure" in event.message
         for event in dev._cloudwatch_events[("/demo/demo-dev/emr", streams[0].name)]
     )
+
+
+@pytest.mark.asyncio
+async def test_seeded_object_downloads_and_previews_its_declared_size() -> None:
+    """A listing reported 2,140,000 bytes while a download returned the 4 KiB stored pad."""
+    from aws_tui.domain.preview_limits import PreviewBudget
+
+    fs = seeded_demo_fs("demo-dev")
+    path = PathRef(("etl-input", "raw", "events", "2026-06-25.json.gz"))
+    body = b"".join([chunk async for chunk in await fs.read_stream(path, chunk_size=1 << 20)])
+    assert len(body) == 2_140_000
+    session = await fs.open_preview(path, budget=PreviewBudget.start())
+    assert session.snapshot.size == 2_140_000
+    assert await session.read_range(2_000_000, 16) == bytes(16)

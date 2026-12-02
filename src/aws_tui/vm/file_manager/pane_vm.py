@@ -258,7 +258,8 @@ def _human_bytes(n: int) -> str:
     value = float(n)
     for unit in units:
         value /= 1024.0
-        if value < 1024.0:
+        # Compare the displayed value, as humanize_bytes does: 1023.96 would print as "1024.0 K".
+        if round(value, 1) < 1024.0:
             return f"{value:.1f} {unit}"
     return f"{value:.1f} E"
 
@@ -291,6 +292,9 @@ class PaneVM(IsolatedComponentVM):
         self._dispatcher: Dispatcher = dispatcher
         self._provider: FileSystemProvider = provider
         self._path: PathRef = initial_path
+        # The path the current rows were listed for, so a cancelled listing for another path
+        # can drop them instead of showing them under the new path.
+        self._entries_path: PathRef | None = None
         self._id_prefix: str = id_prefix
         # Connection identity rendered in the bottom border subtitle
         # (e.g. ``aws · sso-dev · us-east-1`` for the left pane). Stable
@@ -900,6 +904,7 @@ class PaneVM(IsolatedComponentVM):
         self._error_text = None
         materialized = self._materialize_entries(staged.entries, staged.path)
         self._replace_entries(materialized)
+        self._entries_path = staged.path
         self._set_state(PaneState.IDLE if materialized else PaneState.EMPTY)
         self._notify(*(("path", "filter_text") if filter_reset else ("path",)))
 
@@ -1114,7 +1119,7 @@ class PaneVM(IsolatedComponentVM):
                 ) from first_exc
             names = ", ".join(n for n, _ in failures)
             raise ProviderError(
-                f"failed to delete {len(failures)} of {len(targets)} entries: {names}"
+                f"failed to delete {len(failures)} of {len(targets)} entries: {names}; first failure: {first_exc}"
             ) from first_exc
 
     async def make_directory(self, name: str) -> None:
@@ -1177,6 +1182,10 @@ class PaneVM(IsolatedComponentVM):
             cursor_name = cursor.entry.name if cursor is not None else None
             renamed_cursor = renamed is not None and cursor is renamed[0]
             marks = {entry.entry.name for entry in self._entries if entry.is_marked}
+            if renamed is not None and renamed[0].is_marked:
+                # A marked entry that was renamed keeps its mark under its new name.
+                marks.discard(renamed[0].entry.name)
+                marks.add(renamed[1])
             generation = self._reload_generation + 1
             await self._reload()
             if not current() or self._reload_generation != generation:
@@ -1234,6 +1243,17 @@ class PaneVM(IsolatedComponentVM):
             if strict_missing and isinstance(provider, DirectoryNavigationVerifier):
                 await provider.verify_directory(path)
             raw = await provider.list(path)
+        except asyncio.CancelledError:
+            # A listing cancelled in flight has no reply left to end its LOADING state.
+            if (
+                self._reload_is_current(generation, provider, path)
+                and self._state is PaneState.LOADING
+            ):
+                if self._entries_path != path:
+                    # These rows belong to the directory navigated away from.
+                    self._replace_entries([])
+                self._set_state(PaneState.IDLE if self.entries else PaneState.EMPTY)
+            raise
         except NotFoundError as exc:
             if not self._reload_is_current(generation, provider, path):
                 return
@@ -1306,6 +1326,7 @@ class PaneVM(IsolatedComponentVM):
         self._error_text = None
         materialized = self._materialize_entries(raw, self._path)
         self._replace_entries(materialized)
+        self._entries_path = path
         # IDLE if at least one real entry; EMPTY only if neither real entries
         # nor a ".." row is present (i.e. truly root + empty bucket).
         self._set_state(PaneState.IDLE if materialized else PaneState.EMPTY)

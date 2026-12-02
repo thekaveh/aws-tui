@@ -44,6 +44,26 @@ _MAX_OBJECT_BYTES: int = 100 * 1024 * 1024
 _MAX_STORAGE_BYTES: int = 256 * 1024 * 1024
 
 
+class PaddedBody(bytes):
+    """Stored stand-in for a seeded object that declares more bytes than it stores.
+
+    Listings and stats report ``declared_size``; reads serve only the stored pad,
+    which keeps the demo's memory bounded.
+    """
+
+    declared_size: int
+
+
+def _listed_size(node: bytes) -> int:
+    return node.declared_size if isinstance(node, PaddedBody) else len(node)
+
+
+def _bytes_at(node: bytes, offset: int, length: int) -> bytes:
+    """Return ``length`` bytes at ``offset``, zero-filling past a padded body's stored pad."""
+    chunk = node[offset : offset + length]
+    return chunk + bytes(length - len(chunk))
+
+
 class InMemoryFS:
     """A FileSystemProvider that lives entirely in a dict.
 
@@ -109,7 +129,7 @@ class InMemoryFS:
         return FileEntry(
             name=path.name if path.segments else "",
             kind=EntryKind.DIRECTORY if node is None else EntryKind.FILE,
-            size=None if node is None else len(node),
+            size=None if node is None else _listed_size(node),
             modified=self._mtime.get(path),
             etag=str(revision),
         )
@@ -337,8 +357,9 @@ class InMemoryFS:
 
     @staticmethod
     async def _chunked(data: bytes, chunk_size: int) -> AsyncIterator[bytes]:
-        for i in range(0, len(data), chunk_size):
-            yield data[i : i + chunk_size]
+        declared = _listed_size(data)
+        for i in range(0, declared, chunk_size):
+            yield _bytes_at(data, i, min(chunk_size, declared - i))
 
     async def write_stream(
         self,
@@ -402,7 +423,7 @@ class _MemoryPreviewSession:
     def __init__(
         self, fs: InMemoryFS, path: PathRef, data: bytes, revision: str, budget: PreviewBudget
     ) -> None:
-        self.snapshot = ReadSnapshot(len(data), revision)
+        self.snapshot = ReadSnapshot(_listed_size(data), revision)
         self._fs, self._path, self._data, self._budget = fs, path, data, budget
         self._closed = False
 
@@ -420,7 +441,7 @@ class _MemoryPreviewSession:
         if length == 0:
             return b""
         self._budget.charge_request(kind=PreviewRequestKind.RANGE, length=length)
-        return self._data[offset : offset + length]
+        return _bytes_at(self._data, offset, length)
 
     async def validate(self) -> None:
         if self._closed:
@@ -433,4 +454,4 @@ class _MemoryPreviewSession:
         self._data = b""
 
 
-__all__ = ["InMemoryFS"]
+__all__ = ["InMemoryFS", "PaddedBody"]

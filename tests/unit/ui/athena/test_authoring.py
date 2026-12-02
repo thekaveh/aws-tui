@@ -424,3 +424,61 @@ async def test_declining_table_picker_restores_the_committed_display_value(tmp_p
         assert vm.selected_table_ref is None
         assert picker.value is None
         no_starts(fake)
+
+
+async def test_choosing_the_selected_table_again_asks_nothing_and_keeps_the_query(tmp_path):
+    """Choosing the table already selected asked to replace the query.
+
+    The other pickers return early for an unchanged value; the table picker did not. Accepting
+    the replacement then cleared an opened file's path and text without the dirty-edit prompt.
+    """
+    async with mounted(tmp_path) as (app, vm, _fake, pilot):
+        picker = app.query_one("#athena-table", ContextPicker)
+        await focus_and_settle(picker)
+        await pilot.press("enter")
+        await wait_until(lambda: picker.is_open, what="table options opened")
+        listing = app.query_one("#athena-table-options", OptionList)
+        listing.highlighted = listing.get_option_index("events")
+        await pilot.press("enter")
+        await drain_workers(app)
+        await pilot.pause()
+        assert vm.selected_table_ref is not None
+        assert vm.selected_table_ref.table_name == "events"
+
+        vm.query.set_sql("SELECT 'keep'")
+        await pilot.pause()
+        await focus_and_settle(picker)
+        await pilot.press("enter")
+        await wait_until(lambda: picker.is_open, what="table options reopened")
+        listing = app.query_one("#athena-table-options", OptionList)
+        listing.highlighted = listing.get_option_index("events")
+        await pilot.press("enter")
+        await drain_workers(app)
+        await pilot.pause()
+
+        assert not isinstance(app.screen, ConfirmModal)
+        assert vm.query.sql == "SELECT 'keep'"
+
+
+async def test_stale_format_feedback_does_not_hide_a_later_rejection(tmp_path):
+    """A format message outlived the edit it described and hid the INVALID QUERY state.
+
+    The format finished before the edit in one run in fifteen, and the message then stayed on the
+    status line for good.
+    """
+    async with mounted(tmp_path) as (app, vm, fake, pilot):
+        editor = await typed(app, vm, pilot, "SELECT 1")
+        await command(app, pilot, "format")
+        await wait_until(lambda: bool(vm.authoring.status_message), what="format feedback recorded")
+        editor.select_all()
+        editor.replace("DELETE FROM events", editor.selection.start, editor.selection.end)
+        await wait_until(
+            lambda: vm.query.sql == "DELETE FROM events", what="invalid SQL acknowledged"
+        )
+        app.query_one(AthenaQueryView).dispatch_execute()
+        await drain_workers(app)
+        await pilot.pause()
+        assert vm.query.validation_error
+        assert vm.authoring.status_message == ""
+        assert "INVALID QUERY" in str(app.query_one("#athena-query-status", Static).render())
+        no_starts(fake)

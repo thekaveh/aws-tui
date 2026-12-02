@@ -12,6 +12,7 @@ error label shows the message, and the page does not crash.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
@@ -24,7 +25,7 @@ from vmx import NULL_DISPATCHER, Message, MessageHub, PropertyChangedMessage
 
 from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import JobRunDetail, JobRunState
-from aws_tui.domain.filesystem import AuthRequiredError
+from aws_tui.domain.filesystem import AuthRequiredError, ProviderError
 from aws_tui.ui.widgets.emr_serverless.clone_modal import JobRunCloneModal
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
@@ -55,16 +56,23 @@ class _CloneModalHostApp(App[None]):
     """Vanilla host that pushes a single :class:`JobRunCloneModal`
     so the modal can be exercised via Textual's pilot harness."""
 
-    def __init__(self, vm: JobRunCloneVM, hub: MessageHub[Message]) -> None:
+    def __init__(
+        self,
+        vm: JobRunCloneVM,
+        hub: MessageHub[Message],
+        *,
+        on_settled: Callable[[str | None, str | None], None] | None = None,
+    ) -> None:
         super().__init__()
         self._vm = vm
         self._hub = hub
+        self._on_settled = on_settled
 
     def compose(self) -> ComposeResult:
         yield Container(id="content-host")
 
     async def on_mount(self) -> None:
-        await self.push_screen(JobRunCloneModal(self._vm))
+        await self.push_screen(JobRunCloneModal(self._vm, on_settled=self._on_settled))
 
 
 def _make_vm() -> JobRunCloneVM:
@@ -92,7 +100,7 @@ async def test_action_submit_provider_error_shows_inline_keeps_modal_open() -> N
         captured: list[str] = []
         modal.action_review()
         modal._show_error = MagicMock(side_effect=captured.append)  # type: ignore[method-assign]
-        await modal.action_submit()
+        await modal.submit_job()
         # Submission was awaited; drain dismissal events before asserting the error kept the modal open.
         await pilot.pause()
         # Modal still active — not dismissed.
@@ -118,7 +126,7 @@ async def test_action_submit_unexpected_exception_caught_keeps_modal_open() -> N
         captured: list[str] = []
         modal.action_review()
         modal._show_error = MagicMock(side_effect=captured.append)  # type: ignore[method-assign]
-        await modal.action_submit()
+        await modal.submit_job()
         # Submission was awaited; drain dismissal events before asserting the unexpected error kept the modal open.
         await pilot.pause()
         # Modal still active — defensive clause kept the app alive.
@@ -191,11 +199,11 @@ async def test_second_submit_while_the_first_is_in_flight_launches_one_job() -> 
         assert isinstance(modal, JobRunCloneModal)
 
         modal.action_review()
-        first = asyncio.ensure_future(modal.action_submit())
+        first = asyncio.ensure_future(modal.submit_job())
         await asyncio.wait_for(started.wait(), timeout=5)
 
         # Second activation arrives while the first round-trip is open.
-        await modal.action_submit()
+        await modal.submit_job()
         assert calls == 1, "a second submit started another EMR job run"
 
         release.set()
@@ -252,7 +260,7 @@ async def test_review_shows_identity_changes_and_keeps_actions_reachable(
             await pilot.pause()
             assert not modal.reviewing
             assert modal.query_one("#clone-name", Input).value == "changed-job"
-            await modal.action_submit()
+            await modal.submit_job()
             vm.submit.assert_not_awaited()
             modal.query_one("#clone-name", Input).value = "second-edit"
             modal.action_review()
@@ -280,7 +288,7 @@ async def test_review_preserves_empty_newline_arguments_and_spark_whitespace() -
                 detail.entry_point_arguments
             )
             modal.action_review()
-            await modal.action_submit()
+            await modal.submit_job()
             calls = [c[1] for c in fake.calls if c[0] == "start_job_run"]
             assert len(calls) == 1
             assert calls[0][3] == detail.entry_point_arguments
@@ -404,7 +412,7 @@ async def test_external_intent_change_invalidates_review() -> None:
             modal = pilot.app.screen
             modal.action_review()
             vm.apply_settings({"mode": "STREAMING"})
-            await modal.action_submit()
+            await modal.submit_job()
             vm.submit.assert_not_awaited()
             assert not modal.reviewing
             assert "review" in str(modal.query_one("#clone-error", Static).content).lower()
@@ -425,14 +433,14 @@ async def test_modal_ambiguous_retry_keeps_exact_reviewed_intent() -> None:
             modal.action_review()
             token = vm.client_token
             fake.start_job_run_exc = ProviderUnreachableError("PRIVATE_ARG_IN_EXCEPTION_238")
-            await modal.action_submit()
+            await modal.submit_job()
             assert modal.reviewing
             assert vm.client_token == token
             assert "PRIVATE_ARG_IN_EXCEPTION_238" not in str(
                 modal.query_one("#clone-error", Static).content
             )
             fake.start_job_run_exc = None
-            await modal.action_submit()
+            await modal.submit_job()
             calls = [call[1] for call in fake.calls if call[0] == "start_job_run"]
             assert len(calls) == 2
             assert calls[0][6] == calls[1][6] == token
@@ -459,7 +467,7 @@ async def test_cancel_during_submit_ignores_late_result() -> None:
         async with _CloneModalHostApp(vm, MessageHub()).run_test() as pilot:
             modal = pilot.app.screen
             modal.action_review()
-            task = asyncio.create_task(modal.action_submit())
+            task = asyncio.create_task(modal.submit_job())
             await asyncio.wait_for(started.wait(), timeout=5)
             assert str(modal.query_one("#clone-cancel", Static).content) == "Close"
             assert "does not cancel" in str(modal.query_one("#clone-progress", Static).content)
@@ -578,7 +586,7 @@ async def test_review_preserves_unicode_separators_and_mixed_line_endings(kind: 
             assert vm.spark_submit_parameters == detail.spark_submit_parameters
             assert vm.settings.get("configurationOverrides") == detail.configuration_overrides
             assert vm.client_token == token
-            await modal.action_submit()
+            await modal.submit_job()
             request = next(c[1][7] for c in fake.calls if c[0] == "start_job_run")
             assert request["jobDriver"]["sparkSubmit"]["entryPointArguments"] == list(
                 detail.entry_point_arguments
@@ -622,9 +630,108 @@ async def test_argument_null_review_omission_and_empty_edit_rotate_token() -> No
             modal.action_review()
             assert vm.client_token != empty_token
             assert vm.entry_point_arguments is None
-            await modal.action_submit()
+            await modal.submit_job()
             request = next(c[1][7] for c in fake.calls if c[0] == "start_job_run")
             assert "entryPointArguments" not in request["jobDriver"]["sparkSubmit"]
     finally:
         vm.dispose()
         fake.dispose()
+
+
+def test_keyboard_submit_action_is_not_awaited_by_the_key_handler() -> None:
+    """Enter reached an awaited submit, so the app's key handler blocked until AWS replied.
+
+    The app's priority ladder awaits any awaitable an action returns. The submit action must
+    start its work and return, so Close and the rest of the input keep working during a submit.
+    """
+    import inspect
+
+    assert not inspect.iscoroutinefunction(JobRunCloneModal.action_submit)
+    assert inspect.iscoroutinefunction(JobRunCloneModal.submit_job)
+
+
+async def test_closing_the_form_does_not_abandon_an_accepted_submission() -> None:
+    """Closing cancelled the awaited AWS call, so a job AWS had already queued was reported as nothing."""
+    import asyncio
+    import contextlib
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    finished: list[str] = []
+    settled: list[tuple[str | None, str | None]] = []
+    vm = _make_vm()
+
+    async def submit() -> str:
+        started.set()
+        await release.wait()
+        finished.append("r-accepted")
+        return "r-accepted"
+
+    vm.submit = submit
+    try:
+        host = _CloneModalHostApp(
+            vm, MessageHub(), on_settled=lambda new_id, error: settled.append((new_id, error))
+        )
+        async with host.run_test() as pilot:
+            modal = pilot.app.screen
+            modal.action_review()
+            submitting = asyncio.create_task(modal.submit_job())
+            await asyncio.wait_for(started.wait(), timeout=5)
+            modal.action_cancel()
+            await pilot.pause()
+            # Textual cancels the form's own work when the form goes away.
+            submitting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await submitting
+            release.set()
+            for _ in range(200):
+                if settled:
+                    break
+                await asyncio.sleep(0.01)
+            assert finished == ["r-accepted"]
+            assert settled == [("r-accepted", None)]
+    finally:
+        release.set()
+        vm.dispose()
+
+
+async def test_a_failed_submission_after_the_form_closed_reports_once() -> None:
+    import asyncio
+    import contextlib
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    settled: list[tuple[str | None, str | None]] = []
+    vm = _make_vm()
+
+    async def submit() -> str:
+        started.set()
+        await release.wait()
+        raise ProviderError("denied by policy")
+
+    vm.submit = submit
+    try:
+        host = _CloneModalHostApp(
+            vm, MessageHub(), on_settled=lambda new_id, error: settled.append((new_id, error))
+        )
+        async with host.run_test() as pilot:
+            modal = pilot.app.screen
+            modal.action_review()
+            submitting = asyncio.create_task(modal.submit_job())
+            await asyncio.wait_for(started.wait(), timeout=5)
+            modal.action_cancel()
+            await pilot.pause()
+            submitting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await submitting
+            release.set()
+            for _ in range(200):
+                if settled:
+                    break
+                await asyncio.sleep(0.01)
+            assert len(settled) == 1
+            assert settled[0][0] is None
+            assert settled[0][1]
+    finally:
+        release.set()
+        vm.dispose()

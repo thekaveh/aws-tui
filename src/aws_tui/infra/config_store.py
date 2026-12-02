@@ -29,9 +29,11 @@ from typing import Any, BinaryIO, Final
 
 import tomli_w
 
+from aws_tui.fsync import fsync_directory as _fsync_directory
 from aws_tui.infra.connection_validation import validate_endpoint_url
 from aws_tui.infra.paths import config_home
 from aws_tui.infra.redaction import safe_endpoint_display
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 #: The two supported connection kinds.
 VALID_KINDS: Final[frozenset[str]] = frozenset({"aws", "s3-compatible"})
@@ -442,7 +444,7 @@ class ConfigStore:
             if not isinstance(body, dict):
                 raise ConfigError(f"[connections.{name}] must be a table")
             kind = body.get("kind")
-            if kind not in VALID_KINDS:
+            if not isinstance(kind, str) or kind not in VALID_KINDS:
                 raise ConfigError(
                     f"[connections.{name}] has invalid kind {kind!r}; "
                     f"expected one of {sorted(VALID_KINDS)}"
@@ -637,15 +639,19 @@ class ConfigStore:
         # chmod is idempotent and best-effort — a failure (e.g.
         # filesystem doesn't support permission bits, like FAT) is
         # surfaced via logs upstream but is not fatal to the save.
+        # A symlinked config is a link into a dotfiles repository: write the real file, so the
+        # link is kept instead of being replaced by a regular file.
+        target = self._path.resolve()
         with contextlib.suppress(OSError, NotImplementedError):
-            self._path.parent.chmod(0o700)
+            target.parent.chmod(0o700)
         payload = self._serialize(config)
 
         # Same-directory temp ensures os.replace is a true atomic rename.
+        sweep_orphaned_stages(target.parent, ".config-", ".toml.tmp")
         tmp_fd, tmp_name = tempfile.mkstemp(
-            prefix=".config-",
+            prefix=stage_prefix(".config-"),
             suffix=".toml.tmp",
-            dir=str(self._path.parent),
+            dir=str(target.parent),
         )
         tmp_path = Path(tmp_name)
         try:
@@ -661,8 +667,8 @@ class ConfigStore:
                 os.fsync(fh.fileno())
             # Path.replace delegates to os.replace, so test patches on
             # `os.replace` still flow through here.
-            tmp_path.replace(self._path)
-            _fsync_directory(self._path.parent)
+            tmp_path.replace(target)
+            _fsync_directory(target.parent)
         except BaseException:
             # Catching BaseException (rather than Exception) is
             # intentional: KeyboardInterrupt and SystemExit must also
@@ -807,21 +813,6 @@ class ConfigStore:
         if type(enabled) is not bool:
             raise ConfigError("[athena].sql_drafts must be a boolean")
         self._mutate(lambda cfg: replace(cfg, athena_sql_drafts=enabled))
-
-
-def _fsync_directory(path: Path) -> None:
-    if os.name != "posix":
-        return
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
 
 
 def _bool_field(body: dict[str, Any], *, field: str, default: bool, table: str) -> bool:

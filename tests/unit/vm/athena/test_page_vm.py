@@ -762,7 +762,7 @@ async def test_open_table_bounds_empty_database_discovery_pages(token_mode: str)
         "us-west-2",
     )
 
-    with pytest.raises(ProviderError, match=r"^Athena catalog discovery did not complete$"):
+    with pytest.raises(ProviderError, match=r"^Athena database discovery did not complete$"):
         await asyncio.wait_for(page.open_table(missing), timeout=1)
 
     assert len(client.database_calls) <= 8
@@ -3148,3 +3148,25 @@ def test_athena_page_vm_raising_subscriber() -> None:
     page._notify("context")
     assert "context" in seen
     page.dispose()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_is_valid_for_a_catalog_with_no_databases() -> None:
+    """A catalog with no databases leaves no database selected; its snapshot must export.
+
+    The validity check required exactly one matching database even when none was
+    selected, so the handoff dropped the Athena state for an empty catalog.
+    """
+    client = PageClient()
+    client.catalogs["primary"] = [
+        *client.catalogs["primary"],
+        AthenaCatalogSummary("empty", "LAMBDA", None),
+    ]
+    client.databases[("primary", "empty")] = []
+    page = make_page_vm(client)
+    await page.setup()
+    await page.select_catalog("empty")
+
+    snapshot = page.export_snapshot()
+
+    assert snapshot is not None

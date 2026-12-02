@@ -6,6 +6,26 @@ from aws_tui.infra.config_store import ConfigError, ConfigStore, ConnectionEntry
 from aws_tui.infra.connection_resolver import ConnectionResolver
 
 
+def promote(store, resolver, name):
+    """Write a resolved connection as an explicit config entry, keeping its policy fields."""
+    existing = store.load().connections.get(name)
+    if existing is not None:
+        return existing
+    conn = resolver.resolve(name)
+    entry = ConnectionEntry(
+        name=conn.name,
+        kind=conn.kind,
+        profile=conn.profile,
+        region=conn.region,
+        endpoint_url=conn.endpoint_url,
+        force_path_style=conn.force_path_style,
+        verify_tls=conn.verify_tls,
+        protected=conn.protected,
+    )
+    store.add_connection(entry)
+    return entry
+
+
 def resolver_for(store, tmp_path):
     config = tmp_path / "aws-config"
     config.write_text("[profile discovered]\nregion=us-west-2\n")
@@ -24,7 +44,7 @@ def test_protection_defaults_off_and_roundtrips_without_credentials(tmp_path):
     assert store.load().connections["saved"].protected is True
     assert resolver.resolve_selected("saved").protected is True
     assert next(c for c in resolver.list_metadata() if c.name == "saved").protected is True
-    assert resolver.materialize("saved").protected is True
+    assert promote(store, resolver, "saved").protected is True
     assert "protected = true" in store.path.read_text()
 
 
@@ -32,9 +52,9 @@ def test_discovery_materialization_preserves_policy(tmp_path):
     store = ConfigStore(path=tmp_path / "config.toml")
     resolver = resolver_for(store, tmp_path)
     assert resolver.resolve_selected("discovered").protected is False
-    entry = resolver.materialize("discovered")
+    entry = promote(store, resolver, "discovered")
     store.update_connection(entry.name, replace(entry, protected=True))
-    assert resolver.materialize("discovered").protected is True
+    assert promote(store, resolver, "discovered").protected is True
     assert resolver.resolve_selected("discovered").protected is True
 
 
@@ -111,7 +131,7 @@ async def test_auto_profile_policy_materialization_does_not_retarget_guard(tmp_p
     store = ConfigStore(path=tmp_path / "config.toml")
     resolver = resolver_for(store, tmp_path)
     check = make_mutation_check_factory(store, resolver)(resolver.resolve_selected("discovered"))
-    entry = resolver.materialize("discovered")
+    entry = promote(store, resolver, "discovered")
     store.update_connection(entry.name, replace(entry, protected=True))
     with pytest.raises(PermissionDeniedError, match="protected"):
         await check()
@@ -169,7 +189,7 @@ async def test_materializing_only_policy_preserves_existing_read_source_check(tm
     resolver = resolver_for(store, tmp_path)
     check = make_source_check_factory(store, resolver)(resolver.resolve_selected("discovered"))
     assert await check()
-    entry = resolver.materialize("discovered")
+    entry = promote(store, resolver, "discovered")
     store.update_connection(entry.name, replace(entry, protected=True))
     assert await check()
 

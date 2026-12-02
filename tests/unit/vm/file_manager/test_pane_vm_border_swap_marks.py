@@ -335,6 +335,8 @@ async def test_reload_clears_marks_before_provider_returns(outcome: str) -> None
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
+            # A listing cancelled in flight stayed LOADING with no request left to end it.
+            assert vm.state is not PaneState.LOADING
         else:
             release.set()
             await task
@@ -344,3 +346,70 @@ async def test_reload_clears_marks_before_provider_returns(outcome: str) -> None
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         vm.dispose()
+
+
+def test_human_bytes_rolls_over_at_the_displayed_boundary() -> None:
+    """A value just below a unit boundary printed as "1024.0 K" instead of "1.0 M"."""
+    from aws_tui.vm.file_manager.pane_vm import _human_bytes
+
+    assert _human_bytes(1048575) == "1.0 M"
+    assert _human_bytes(1073741823) == "1.0 G"
+    assert _human_bytes(1023) == "1023 B"
+    assert _human_bytes(1024) == "1.0 K"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_navigation_does_not_keep_the_previous_directory_rows() -> None:
+    """A navigation cancelled before its listing returned kept the old directory's rows.
+
+    The path had already changed, and the cancel branch returned the pane to idle with the
+    previous listing, so the rows shown belonged to a different path than the one selected. A
+    path change now drops the rows listed for the old path.
+    """
+    import asyncio
+
+    fs = await _seed()
+    vm = PaneVM(provider=fs, hub=MessageHub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    await vm.setup()
+    assert vm.entries
+    started, release = asyncio.Event(), asyncio.Event()
+    original_list = fs.list
+
+    async def blocked_list(path: PathRef):  # type: ignore[no-untyped-def]
+        if path == PathRef.from_posix("/subdir"):
+            started.set()
+            await release.wait()
+        return await original_list(path)
+
+    fs.list = blocked_list  # type: ignore[method-assign]
+    try:
+        navigation = asyncio.create_task(vm.navigate_to(PathRef.from_posix("/subdir")))
+        await started.wait()
+        navigation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await navigation
+
+        assert vm.entries == ()
+        assert vm.state is PaneState.EMPTY
+    finally:
+        release.set()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_renaming_a_marked_entry_keeps_its_mark_under_the_new_name() -> None:
+    """Marks were restored by name, so renaming a marked entry silently dropped its mark."""
+    fs = await _seed()
+    vm = PaneVM(provider=fs, hub=MessageHub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    await vm.setup()
+    target = next(entry for entry in vm.entries if entry.entry.name == "alpha.txt")
+    vm.set_marked_entries((target,), marked=True)
+    assert target.is_marked
+
+    await vm.rename_entry(target, "alpha-renamed.txt")
+
+    marked = [entry.entry.name for entry in vm.entries if entry.is_marked]
+    assert marked == ["alpha-renamed.txt"]
+    vm.dispose()

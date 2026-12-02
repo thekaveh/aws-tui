@@ -191,3 +191,139 @@ async def test_boot_chain_stops_when_the_time_budget_is_exhausted(
     assert exhausted == [{"attempted": 1, "total": 3}]
     assert mounted == ["chain-exhausted"]
     assert app._boot_in_flight is False
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_boot_attempt_dismisses_its_visible_attempt_toast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled boot attempt left its sticky "trying X" toast on screen.
+
+    The dismissal ran after the try/finally, so a cancellation that propagated through the attempt
+    skipped it. The dismissal now runs in the finally, and the cancellation still propagates.
+    """
+    initial = _connection("initial")
+    dismissed: list[str] = []
+
+    class _Log:
+        def info(self, event: str, **fields: object) -> None:
+            del event, fields
+
+        def error(self, event: str, **fields: object) -> None:
+            del event, fields
+
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            connection_resolver=SimpleNamespace(list=lambda: []),
+            log_sink=_Log(),
+        ),
+    )
+    object.__setattr__(app, "_boot_in_flight", True)
+
+    async def cancelled_attempt(self: AwsTuiApp, connection: Connection, *, timeout: float) -> str:
+        del self, connection, timeout
+        # A real attempt outlives the grace window, so its toast is up when the cancel arrives.
+        await asyncio.sleep(0.01)
+        raise asyncio.CancelledError
+
+    async def visible_toast(
+        self: AwsTuiApp, connection: Connection, *, index: int, total: int
+    ) -> bool:
+        del self, connection, index, total
+        return True
+
+    def record_dismissal(self: AwsTuiApp, connection: Connection) -> None:
+        del self
+        dismissed.append(connection.name)
+
+    monkeypatch.setattr(AwsTuiApp, "_try_connection", cancelled_attempt)
+    monkeypatch.setattr(AwsTuiApp, "_raise_attempt_toast_after_grace", visible_toast)
+    monkeypatch.setattr(AwsTuiApp, "_dismiss_attempt_toast", record_dismissal)
+
+    with pytest.raises(asyncio.CancelledError):
+        await app._initial_mount_worker(initial_conn=initial)
+
+    assert dismissed == ["initial"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_file_transfer_is_reported_and_still_cancels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A copy cancelled by navigation or a group cancel was dropped without a log or toast.
+
+    The runner caught only Exception, so the cancellation produced no line and no notice. It is
+    logged and noticed now, and the cancellation still propagates.
+    """
+    logged: list[str] = []
+    toasts: list[str] = []
+
+    class _Log:
+        def error(self, event: str, **fields: object) -> None:
+            del fields
+            logged.append(event)
+
+        def info(self, event: str, **fields: object) -> None:
+            del fields
+            logged.append(event)
+
+    async def cancelled_transfer() -> None:
+        raise asyncio.CancelledError
+
+    def record_notice(stack: object, **kwargs: object) -> None:
+        del stack
+        toasts.append(str(kwargs.get("toast_id")))
+
+    monkeypatch.setattr(app_module.notifications, "advise", record_notice)
+    monkeypatch.setattr(AwsTuiApp, "_refresh_transfer_history", lambda self: None)
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            log_sink=_Log(),
+            root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+        ),
+    )
+    dual = SimpleNamespace(copy_across=cancelled_transfer)
+
+    with pytest.raises(asyncio.CancelledError):
+        await app._run_file_transfer(
+            dual,
+            None,
+            [object()],
+            False,
+            lambda: True,
+            operation="copy",
+        )
+
+    assert "app.copy.cancelled" in logged
+    assert "copy-cancelled" in toasts
+
+
+@pytest.mark.asyncio
+async def test_discarding_a_candidate_whose_shutdown_is_cancelled_still_propagates_the_cancel() -> (
+    None
+):
+    """A cancel during a discarded candidate's shutdown was suppressed, and the caller returned.
+
+    The discard now disposes the candidate, then re-raises the cancellation, as the other drains do.
+    """
+    disposed: list[bool] = []
+
+    class _Candidate:
+        async def shutdown(self) -> None:
+            raise asyncio.CancelledError
+
+        def dispose(self) -> None:
+            disposed.append(True)
+
+    app = object.__new__(AwsTuiApp)
+
+    with pytest.raises(asyncio.CancelledError):
+        await app._discard_staged_service_recovery(_Candidate())
+
+    assert disposed == [True]

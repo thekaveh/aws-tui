@@ -143,11 +143,18 @@ class AthenaHistoryVM(IsolatedComponentVM):
         self._notify_all()
         if not self._workgroup:
             return
-        await self._run_pager(worker, refresh=True)
+        try:
+            await self._run_pager(worker, refresh=True)
+        except asyncio.CancelledError:
+            # A refresh cancelled in flight has no request left to end its LOADING state.
+            if self._worker_is_current(worker) and self._state is PaneState.LOADING:
+                self._set_state(PaneState.IDLE if self.items else PaneState.EMPTY)
+            raise
 
     async def load_more(self) -> None:
         worker = self._worker
-        if not self._can_load_more(worker):
+        # A continuation already in flight owns the busy flag; a second call must not clear it.
+        if not self._can_load_more(worker) or self._loading_more_worker is worker:
             return
         self._begin_loading_more(worker)
         try:
@@ -534,10 +541,14 @@ def _execution_identity_belongs_to(
     detail: QueryExecutionDetail,
     expected: QueryContext,
 ) -> bool:
+    # The S3 output is identified by the connection, region and workgroup that ran it. The
+    # database is not part of that identity: an execution from another database in the same
+    # workgroup still owns its output location.
     ref = detail.summary.ref
     return (
         ref.connection_name == detail.context.connection_name
         and ref.region == detail.context.region
         and ref.workgroup == detail.context.workgroup
-        and detail.context == expected
+        and (detail.context.connection_name, detail.context.region, detail.context.workgroup)
+        == (expected.connection_name, expected.region, expected.workgroup)
     )

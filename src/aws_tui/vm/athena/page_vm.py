@@ -2445,7 +2445,7 @@ class AthenaPageVM(IsolatedComponentVM):
             failed=lambda: self._database_list.error_text is not None,
         )
         if discovery is None:
-            raise ProviderError("Athena catalog discovery did not complete")
+            raise ProviderError("Athena database discovery did not complete")
         return discovery
 
     async def _load_until_discovered(
@@ -3180,6 +3180,10 @@ def _snapshot_context_stage_is_valid(
         )
     ):
         return False
+    # No database is selected when the catalog has none; the snapshot is then
+    # consistent. A selected database must appear exactly once.
+    if not expected_context.database:
+        return True
     return sum(row.ref.database_name == expected_context.database for row in value.databases) == 1
 
 

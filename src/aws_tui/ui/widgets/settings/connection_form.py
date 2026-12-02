@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.events import Click
 from textual.message import Message as TextualMessage
 from textual.widget import Widget
@@ -294,6 +295,8 @@ class ConnectionFormInline(Widget):
             inp.value = ""
             inp.disabled = False
             inp.remove_class("-invalid")
+        # An empty form has required-field errors; apply them now, as open_for_edit does.
+        self._apply_error_classes()
         self._refresh_save_button()
         self.add_class("-open")
         # Focus the first field for keyboard convenience -- but only once the
@@ -439,7 +442,7 @@ class ConnectionFormInline(Widget):
         for key, _, _, _ in _FIELDS:
             try:
                 inp = self.query_one(f"#form-{key}", Input)
-            except Exception:
+            except NoMatches:
                 continue
             if key in errors:
                 inp.add_class("-invalid")
@@ -447,7 +450,7 @@ class ConnectionFormInline(Widget):
                 inp.remove_class("-invalid")
             try:
                 message = self.query_one(f"#form-error-{key}", Static)
-            except Exception:
+            except NoMatches:
                 continue
             message.update(errors.get(key, ""))
             message.display = key in errors

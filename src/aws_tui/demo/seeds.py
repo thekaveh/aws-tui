@@ -17,7 +17,7 @@ from aws_tui.demo.in_memory_athena import (
     serialize_result_pages_csv,
 )
 from aws_tui.demo.in_memory_emr import InMemoryEmr
-from aws_tui.demo.in_memory_fs import InMemoryFS
+from aws_tui.demo.in_memory_fs import InMemoryFS, PaddedBody
 from aws_tui.demo.in_memory_glue import InMemoryGlue
 from aws_tui.domain.data_catalog import Column
 from aws_tui.domain.emr_cloudwatch_logs import CloudWatchLogEvent, CloudWatchLogStream
@@ -224,12 +224,13 @@ def seed_s3_data(fs: InMemoryFS, *, profile: str) -> None:
     result_artifacts = _RESULT_ARTIFACTS.get(profile, {})
     for key, size in objects:
         path = PathRef(tuple(key.split("/")))
-        # The fake stores file bytes as a bytes object; we don't
-        # actually need ``size`` worth of data for the demo (the UI
-        # cares about the reported size, which comes from the
-        # FileEntry.size property). Pad with NULs sized to the
-        # smaller of (declared, 4 KiB) so memory stays bounded.
-        body = result_artifacts.get(key, b"\x00" * min(size, 4096))
+        # Padded objects store NULs sized to the smaller of (declared, 4 KiB) so memory
+        # stays bounded, and list their declared size. Result artifacts are real
+        # content and list their true length.
+        body = result_artifacts.get(key)
+        if body is None:
+            body = PaddedBody(b"\x00" * min(size, 4096))
+            body.declared_size = size
         # Ensure parent dirs exist.
         for i in range(1, len(path.segments)):
             ancestor = PathRef(path.segments[:i])

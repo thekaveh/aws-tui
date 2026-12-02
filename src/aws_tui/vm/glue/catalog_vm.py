@@ -309,6 +309,11 @@ class GlueCatalogVM(IsolatedComponentVM):
         )
         if not ok:
             return
+        # A failed page left the pane in ERROR, which hides its rows; a good page returns it to rows.
+        self._databases_error_text = None
+        self._set_state(
+            "_databases_state", PaneState.IDLE if self.databases else PaneState.EMPTY, "state"
+        )
         self._notify("databases")
         self._notify("has_more_databases")
 
@@ -380,6 +385,11 @@ class GlueCatalogVM(IsolatedComponentVM):
         )
         if not ok:
             return
+        # A failed page left the pane in ERROR, which hides its rows; a good page returns it to rows.
+        self._tables_error_text = None
+        self._set_state(
+            "_tables_state", PaneState.IDLE if self.tables else PaneState.EMPTY, "tables_state"
+        )
         self._notify("tables")
         self._notify("has_more_tables")
 
@@ -475,6 +485,9 @@ class GlueCatalogVM(IsolatedComponentVM):
         if database_discovery is None:
             raise ProviderError("Glue catalog discovery did not complete")
         if not database_discovery:
+            if self._databases_error_text is not None:
+                # A provider failure is reported as itself, not as a missing table.
+                raise ProviderError(self._databases_error_text)
             raise ValueError("table is unavailable in the active Glue source")
         if self._selected_database_name != ref.database_name:
             request_epoch += 1
@@ -495,6 +508,9 @@ class GlueCatalogVM(IsolatedComponentVM):
         if table_discovery is None:
             raise ProviderError("Glue catalog discovery did not complete")
         if not table_discovery:
+            if self._tables_error_text is not None:
+                # A provider failure is reported as itself, not as a missing table.
+                raise ProviderError(self._tables_error_text)
             raise ValueError("table is unavailable in the active Glue source")
         request_epoch += 1
         await self.select_table(ref.table_name)

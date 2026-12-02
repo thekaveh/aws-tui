@@ -58,14 +58,12 @@ def _read_ini(parser: configparser.RawConfigParser, path: Path, *, quiet: bool =
         with path.open(encoding="utf-8-sig") as file:
             parser.read_file(file)
     except (configparser.Error, OSError, UnicodeDecodeError) as exc:
-        # Early Python 3.11 exits before joining multiline values on a parse
-        # error. Normalize the retained prefix through public APIs, defaults
-        # first so inherited options remain inherited rather than copied.
-        for section in (parser.default_section, *parser.sections()):
-            for option, value in parser.items(section, raw=True):
-                partial_value: object = value
-                if isinstance(partial_value, list):
-                    parser.set(section, option, "\n".join(partial_value).rstrip())
+        # An unreadable file contributes no profiles, as the AWS CLI rejects the whole file.
+        # Keeping the prefix parsed before the bad line would list profiles the CLI refuses.
+        for section in tuple(parser.sections()):
+            parser.remove_section(section)
+        for option in tuple(parser.defaults()):
+            parser.remove_option(parser.default_section, option)
         if not quiet:
             _logger.warning(
                 "ignoring unreadable AWS ini file",
@@ -89,7 +87,7 @@ def _blank_to_none(value: str | None) -> str | None:
 
 
 class ConnectionNotFound(Exception):
-    """Raised when ``resolve`` or ``materialize`` cannot find a connection."""
+    """Raised when ``resolve`` cannot find a connection."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -317,29 +315,6 @@ class ConnectionResolver:
         if cfg.connections:
             return self.resolve_selected(next(iter(cfg.connections)))
         return next(iter(autos), None)
-
-    def materialize(self, name: str) -> ConnectionEntry:
-        """Promote an auto-discovered connection to an explicit config entry.
-
-        Idempotent on already-explicit entries without rewriting their
-        credential-source metadata.
-        """
-        explicit = self._config_store.load().connections.get(name)
-        if explicit is not None:
-            return explicit
-        conn = self.resolve(name)
-        entry = ConnectionEntry(
-            name=conn.name,
-            kind=conn.kind,
-            profile=conn.profile,
-            region=conn.region,
-            endpoint_url=conn.endpoint_url,
-            force_path_style=conn.force_path_style,
-            verify_tls=conn.verify_tls,
-            protected=conn.protected,
-        )
-        self._config_store.add_connection(entry)
-        return entry
 
     # ------------------------------------------------------------------
     # Explicit (from config.toml)
