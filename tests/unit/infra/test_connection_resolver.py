@@ -596,7 +596,9 @@ class TestS3CompatibleCredentialDispatch:
         assert c.secret_access_key is None
 
 
-def test_malformed_aws_config_is_tolerated(tmp_path: Path, store: ConfigStore) -> None:
+def test_malformed_aws_config_yields_no_profiles_without_raising(
+    tmp_path: Path, store: ConfigStore
+) -> None:
     """A duplicate option in ``~/.aws/config`` must not escape the resolver.
 
     That file is written by other tools and by hand, so a malformed one is an
@@ -618,13 +620,11 @@ def test_malformed_aws_config_is_tolerated(tmp_path: Path, store: ConfigStore) -
         aws_credentials_path=credentials,
     )
 
-    # Must not raise. configparser retains whatever it consumed before the
-    # duplicate, so the profile is still discovered with its first region —
-    # degrading to partial data rather than losing the file entirely.
+    # Must not raise. The file is unreadable, so it contributes no profiles, as the
+    # AWS CLI would refuse it; the invalid source is reported by discovery instead.
     connections = resolver.list()
 
-    assert [connection.name for connection in connections] == ["broken"]
-    assert connections[0].region == "us-east-1"
+    assert connections == []
 
 
 @pytest.mark.parametrize(
@@ -632,7 +632,7 @@ def test_malformed_aws_config_is_tolerated(tmp_path: Path, store: ConfigStore) -
     ["region = us-west-2\n", "[profile explicit]\n", "malformed option line\n"],
     ids=["duplicate-option", "duplicate-section", "invalid-option"],
 )
-def test_partial_ini_values_preserve_defaults_and_multiline_text(
+def test_unreadable_ini_contributes_no_partial_profiles(
     tmp_path: Path, malformed_tail: str
 ) -> None:
     path = tmp_path / "config"
@@ -647,13 +647,8 @@ def test_partial_ini_values_preserve_defaults_and_multiline_text(
 
     assert not _read_ini(parser, path)
 
-    assert parser.get("profile inherited", "region") == "us-east-1"
-    assert parser.get("profile explicit", "region") == "eu-west-1"
-    assert parser.defaults()["notes"] == "first\ncontinued"
-    assert parser.get("profile inherited", "notes") == "first\ncontinued"
-    # Normalizing inherited values must not turn them into explicit overrides.
-    parser.set(parser.default_section, "notes", "changed default")
-    assert parser.get("profile inherited", "notes") == "changed default"
+    assert parser.sections() == []
+    assert dict(parser.defaults()) == {}
     assert path.read_bytes() == before
 
 
@@ -965,7 +960,7 @@ class TestDiscovery:
             resolver.list()
 
     @pytest.mark.parametrize("invalid_source", ["aws-config", "aws-credentials"])
-    def test_malformed_aws_ini_retains_profiles_and_bytes(
+    def test_malformed_aws_ini_contributes_no_profiles_but_keeps_the_other_file(
         self, tmp_path: Path, store: ConfigStore, invalid_source: str
     ) -> None:
         config, credentials = _write_aws_files(
@@ -985,10 +980,12 @@ class TestDiscovery:
         snapshot = resolver.discover()
 
         assert snapshot.invalid_sources == (invalid_source,)
-        assert [(c.name, c.region) for c in snapshot.connections] == [
-            ("configured", "eu-west-1"),
-            ("credential-only", "us-east-1"),
-        ]
+        expected = (
+            [("credential-only", "us-east-1")]
+            if invalid_source == "aws-config"
+            else [("configured", "eu-west-1")]
+        )
+        assert [(c.name, c.region) for c in snapshot.connections] == expected
         assert snapshot.connections == tuple(resolver.list())
         assert (config.read_bytes(), credentials.read_bytes()) == before
         assert "private-error-text" not in repr(snapshot)
@@ -1040,7 +1037,7 @@ class TestDiscovery:
             ("added", "auto-aws-profile", "eu-west-2"),
         ]
         assert original.invalid_sources == ("app-config", "aws-config", "aws-credentials")
-        assert [c.name for c in original.connections] == ["prod", "shared"]
+        assert original.connections == ()
         assert not credentials.exists()
 
     def test_snapshot_and_connections_are_immutable(
@@ -1140,7 +1137,8 @@ class TestDiscovery:
 
         assert snapshot.invalid_sources == ("aws-config", "aws-credentials")
         assert snapshot.connections == tuple(resolver.list())
-        assert snapshot.connections[0].region == "eu-west-1"
+        # The profile cannot be read, so the explicit entry falls back to the default region.
+        assert snapshot.connections[0].region == "us-east-1"
         assert snapshot.connections[1].access_key_id is None
 
 

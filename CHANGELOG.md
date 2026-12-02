@@ -14,6 +14,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Remove unused file-manager request commands and orphan signals. Navigation, copy, move and delete retain their existing behavior.
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 
+- An unreadable `~/.aws/config` or credentials file contributes no profiles, as the AWS CLI rejects it; the app reports the file as invalid instead of listing the profiles parsed before the bad line.
 ### Removed
 
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
