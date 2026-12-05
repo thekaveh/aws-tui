@@ -6,8 +6,14 @@ import threading
 
 import anyio
 import pytest
-from vmx import NULL_DISPATCHER, ComponentVM, ConstructionStatus, Message, MessageHub
-from vmx.messages import ConstructionStatusChangedMessage
+from vmx import (
+    NULL_DISPATCHER,
+    NULL_MESSAGE_HUB,
+    ComponentVM,
+    ConstructionStatus,
+    Message,
+    MessageHub,
+)
 
 from aws_tui.infra.duckdb import DuckDbOutcome, DuckDbResult, InMemoryDuckDb
 from aws_tui.vm.file_manager.pane_vm import PaneState
@@ -207,15 +213,15 @@ async def test_no_state_change_is_published_through_the_shared_hub() -> None:
     Sibling VMs in this package deliberately dual-publish to the shared hub;
     this one must not, so a view can never be tempted to filter the hub instead
     of binding to `on_property_changed`. The inner `AsyncResourceVM` would
-    dual-publish, so it is given a private hub -- this test is what holds that
-    wiring in place.
+    dual-publish, so it publishes on `NULL_MESSAGE_HUB` -- this test is what
+    holds that wiring in place.
     """
     hub: MessageHub[Message] = MessageHub()
+    seen: list[object] = []
+    hub.messages.subscribe(on_next=seen.append)
     port = InMemoryDuckDb(columns=("a",), rows=(("1",),))
     vm = IcebergPreviewVM(port=port, hub=hub, dispatcher=NULL_DISPATCHER)
     vm.construct()
-    seen: list[object] = []
-    hub.messages.subscribe(on_next=seen.append)
 
     vm.bind("s3://bkt/t", profile="analytics", region="us-east-1")
     await vm.load()
@@ -225,8 +231,23 @@ async def test_no_state_change_is_published_through_the_shared_hub() -> None:
 
     # Nothing at all, not even the resource's lifecycle: the shared hub has no
     # audience for this VM's internals.
-    leaked = [msg for msg in seen if not isinstance(msg, ConstructionStatusChangedMessage)]
-    assert leaked == [], f"VM state leaked to the shared hub: {leaked}"
+    assert seen == [], f"VM state leaked to the shared hub: {seen}"
+
+
+@pytest.mark.asyncio
+async def test_inner_resource_publishes_on_the_null_hub() -> None:
+    vm = _build(InMemoryDuckDb(columns=("a",), rows=(("1",),)))
+    vm.bind("s3://bkt/a", profile="analytics", region="us-east-1")
+    first = vm._resource
+    assert first.hub is NULL_MESSAGE_HUB
+
+    await vm.load()
+    vm.bind("s3://bkt/b", profile="analytics", region="us-east-1")
+
+    # The re-bind replaced the loaded resource; the replacement is silent too.
+    assert vm._resource is not first
+    assert vm._resource.hub is NULL_MESSAGE_HUB
+    vm.dispose()
 
 
 @pytest.mark.asyncio
