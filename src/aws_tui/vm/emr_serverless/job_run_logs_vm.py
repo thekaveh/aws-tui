@@ -975,7 +975,9 @@ class JobRunLogsVM(IsolatedComponentVM):
                         )
                     except ProviderError as error:
                         # A busy job can exceed the read limit over the wide window. Skipping this
-                        # lag sweep keeps the follow running; the next sweep covers the window again.
+                        # lag sweep keeps the follow running. The next sweep reads a window that ends
+                        # at the newer poll, so events CloudWatch ingests late, in the part of this
+                        # window the next sweep does not reach, are missed.
                         if str(error) not in _LIMIT_ERRORS:
                             raise
                     else:
