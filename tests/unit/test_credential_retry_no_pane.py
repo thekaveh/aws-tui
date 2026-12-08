@@ -8,23 +8,14 @@ from aws_tui import app as app_module
 from aws_tui.infra.aws_session import TokenState
 
 
-@pytest.mark.asyncio
-async def test_a_retry_with_no_bound_pane_says_so_instead_of_staying_silent(monkeypatch) -> None:
-    """The retry returned None when no pane took it, and the handler returned with no message."""
-    connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
-    toasts: list[str] = []
-
-    async def no_pane(**_kwargs):
-        return None
-
+def _app_for_retry(monkeypatch, connection, toasts, refresh):
     monkeypatch.setattr(app_module, "connection_binding_identity", lambda _c: "same")
     monkeypatch.setattr(
         app_module.notifications, "advise", lambda _stack, **kw: toasts.append(kw["message"])
     )
-
     app = object.__new__(app_module.AwsTuiApp)
     app._source_revision = 0  # type: ignore[attr-defined]
-    app._refresh_source_for_credential_recovery = no_pane  # type: ignore[attr-defined]
+    app._refresh_source_for_credential_recovery = refresh  # type: ignore[attr-defined]
     app._app_ctx = SimpleNamespace(  # type: ignore[attr-defined]
         root_vm=SimpleNamespace(
             active_connection=connection,
@@ -38,7 +29,36 @@ async def test_a_retry_with_no_bound_pane_says_so_instead_of_staying_silent(monk
         log_sink=SimpleNamespace(warning=lambda *_a, **_k: None, error=lambda *_a, **_k: None),
     )
     app.service_navigation = SimpleNamespace(owner=None)  # type: ignore[attr-defined]
+    return app
+
+
+@pytest.mark.asyncio
+async def test_a_retry_with_no_bound_pane_says_so_instead_of_staying_silent(monkeypatch) -> None:
+    """No pane took the retry, and the handler returned with no message."""
+    connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
+    toasts: list[str] = []
+
+    async def no_pane(**_kwargs):
+        return app_module._NO_PANE_FOR_SOURCE
+
+    app = _app_for_retry(monkeypatch, connection, toasts, no_pane)
 
     await app._recover_active_source()
 
     assert toasts == ["No open pane uses this source; reopen it to retry."]
+
+
+@pytest.mark.asyncio
+async def test_a_busy_retry_is_not_also_reported_as_no_pane(monkeypatch) -> None:
+    """A busy retry already told the user to wait; the no-pane notice doubled it."""
+    connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
+    toasts: list[str] = []
+
+    async def busy(**_kwargs):
+        return None
+
+    app = _app_for_retry(monkeypatch, connection, toasts, busy)
+
+    await app._recover_active_source()
+
+    assert toasts == []

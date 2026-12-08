@@ -226,6 +226,13 @@ class _S3HandoffSnapshot:
     glue: _GluePageSnapshot | None = field(repr=False)
 
 
+class _NoPaneForSource:
+    """No open pane can take a credential retry for this source."""
+
+
+_NO_PANE_FOR_SOURCE = _NoPaneForSource()
+
+
 @dataclass(slots=True)
 class _StagedServiceRecovery:
     """Off-screen AWS service tree whose credential read has completed."""
@@ -5310,7 +5317,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._show_generic_credential_guidance(resolved)
             return
 
-        if recovery is None:
+        if isinstance(recovery, _NoPaneForSource):
             if self._source_revision == revision:
                 # No bound pane took the retry. Say so, unless the source changed meanwhile.
                 notifications.advise(
@@ -5319,6 +5326,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     message="No open pane uses this source; reopen it to retry.",
                     toast_id="credential-recovery-no-pane",
                 )
+            return
+        if recovery is None:
+            # Busy or stale: the step that refused the retry has already said why, or the source
+            # moved on, so this retry reports nothing more.
             return
         state = recovery.state if isinstance(recovery, _StagedServiceRecovery) else recovery
         if isinstance(recovery, _StagedServiceRecovery):
@@ -5406,10 +5417,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         revision: int,
         service_id: str,
         hosted: object,
-    ) -> PaneState | _StagedServiceRecovery | None:
+    ) -> PaneState | _StagedServiceRecovery | _NoPaneForSource | None:
         if service_id == "s3":
             if not isinstance(hosted, DualPaneVM):
-                return None
+                return _NO_PANE_FOR_SOURCE
             return await self._recover_s3_credentials(
                 connection=connection,
                 resolved=resolved,
@@ -5422,7 +5433,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 service_id=service_id,
                 hosted=hosted,
             )
-        return None
+        return _NO_PANE_FOR_SOURCE
 
     async def _stage_service_credential_recovery(
         self,
@@ -5430,12 +5441,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         resolved: Connection,
         service_id: str,
         hosted: object,
-    ) -> _StagedServiceRecovery | None:
+    ) -> _StagedServiceRecovery | _NoPaneForSource | None:
         """Verify credentials in a fresh service tree without touching the live one."""
         focus: Literal["applications", "runs", "detail", "logs"] = "applications"
         if service_id == "emr-serverless":
             if not isinstance(hosted, EmrServerlessPageVM):
-                return None
+                return _NO_PANE_FOR_SOURCE
             page = self._emr_page()
             if page is not None:
                 active = self._emr_active_pane(page)
@@ -5448,7 +5459,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         elif (service_id == "athena" and not isinstance(hosted, AthenaPageVM)) or (
             service_id == "glue" and not isinstance(hosted, GluePageVM)
         ):
-            return None
+            return _NO_PANE_FOR_SOURCE
 
         try:
             retained_state = self._service_recovery_retained_state(hosted)
@@ -5824,7 +5835,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         resolved: Connection,
         revision: int,
         hosted: DualPaneVM,
-    ) -> PaneState | None:
+    ) -> PaneState | _NoPaneForSource | None:
         from aws_tui.domain.filesystem import PathRef
         from aws_tui.services.s3.service import _format_pane_title
 
@@ -5837,7 +5848,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 if pane.current_connection_key == key:
                     targets.append((pane, pane.path))
         if not targets:
-            return None
+            return _NO_PANE_FOR_SOURCE
 
         staged: list[tuple[PaneVM, Any]] = []
         for pane, path in targets:
