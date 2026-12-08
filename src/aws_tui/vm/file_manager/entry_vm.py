@@ -31,12 +31,11 @@ from aws_tui.domain.filesystem import EntryKind, FileEntry
 from aws_tui.vm._observable import ObserverSafeSubject, send_value_free
 
 
-def _format_size(size: int | None, kind: EntryKind) -> str:
-    """Human-readable size string. ``<DIR>`` for directories; ``?`` for unknown."""
-    if kind is EntryKind.DIRECTORY:
-        return "<DIR>"
-    if size is None:
-        return "?"
+def format_byte_count(size: int) -> str:
+    """Compact binary size with one decimal, shared by rows and the summary line.
+
+    A value that rounds to the next unit rolls over, so 1023.96 K prints as "1.0 M".
+    """
     if size < 1024:
         return f"{size} B"
     value = float(size)
@@ -52,6 +51,15 @@ def _format_size(size: int | None, kind: EntryKind) -> str:
     # principle through LocalFS.
     value /= 1024.0
     return f"{value:.1f} P"
+
+
+def _format_size(size: int | None, kind: EntryKind) -> str:
+    """Human-readable size string. ``<DIR>`` for directories; ``?`` for unknown."""
+    if kind is EntryKind.DIRECTORY:
+        return "<DIR>"
+    if size is None:
+        return "?"
+    return format_byte_count(size)
 
 
 def _format_modified(when: datetime | None) -> str:

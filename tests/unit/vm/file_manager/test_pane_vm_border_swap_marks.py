@@ -181,7 +181,7 @@ async def test_toggle_mark_at_updates_summary() -> None:
 
         assert before != after
         assert "marked" in after
-        # 100 bytes formatted by _human_bytes is "100 B".
+        # 100 bytes formatted by format_byte_count is "100 B".
         assert "100 B" in after
     finally:
         vm.dispose()
@@ -348,14 +348,15 @@ async def test_reload_clears_marks_before_provider_returns(outcome: str) -> None
         vm.dispose()
 
 
-def test_human_bytes_rolls_over_at_the_displayed_boundary() -> None:
+def test_byte_count_rolls_over_at_the_displayed_boundary() -> None:
     """A value just below a unit boundary printed as "1024.0 K" instead of "1.0 M"."""
-    from aws_tui.vm.file_manager.pane_vm import _human_bytes
+    from aws_tui.vm.file_manager.entry_vm import format_byte_count
 
-    assert _human_bytes(1048575) == "1.0 M"
-    assert _human_bytes(1073741823) == "1.0 G"
-    assert _human_bytes(1023) == "1023 B"
-    assert _human_bytes(1024) == "1.0 K"
+    assert format_byte_count(1048575) == "1.0 M"
+    assert format_byte_count(1073741823) == "1.0 G"
+    assert format_byte_count(1023) == "1023 B"
+    assert format_byte_count(1024) == "1.0 K"
+    assert format_byte_count(1 << 50) == "1.0 P"
 
 
 @pytest.mark.asyncio

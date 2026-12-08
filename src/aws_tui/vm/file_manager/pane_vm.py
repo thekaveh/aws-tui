@@ -57,7 +57,7 @@ from aws_tui.domain.filesystem import (
 from aws_tui.domain.transfer_history import TransferConnectionIdentity
 from aws_tui.infra.redaction import redact_text
 from aws_tui.vm._component import IsolatedComponentVM
-from aws_tui.vm.file_manager.entry_vm import EntryState, EntryVM
+from aws_tui.vm.file_manager.entry_vm import EntryState, EntryVM, format_byte_count
 from aws_tui.vm.file_manager.file_names import require_entry_name
 from aws_tui.vm.service_diagnostics import report_unexpected_service_error
 
@@ -286,26 +286,12 @@ def _summary_text(
     is). Multi-select mode always names the marked count and bytes, including
     zero. In normal mode with no marks, show the total directory size."""
     if multiselect:
-        return f"multi: {marked} marked · {_human_bytes(marked_bytes)}"
+        return f"multi: {marked} marked · {format_byte_count(marked_bytes)}"
     if count == 0:
         return "empty"
     if marked > 0:
-        return f"{count} obj · {marked} marked · {_human_bytes(marked_bytes)} selected"
-    return f"{count} obj · {_human_bytes(total_bytes)}"
-
-
-def _human_bytes(n: int) -> str:
-    """Compact byte size used by the summary line."""
-    if n < 1024:
-        return f"{n} B"
-    units = ("K", "M", "G", "T", "P")
-    value = float(n)
-    for unit in units:
-        value /= 1024.0
-        # Compare the displayed value, as humanize_bytes does: 1023.96 would print as "1024.0 K".
-        if round(value, 1) < 1024.0:
-            return f"{value:.1f} {unit}"
-    return f"{value:.1f} E"
+        return f"{count} obj · {marked} marked · {format_byte_count(marked_bytes)} selected"
+    return f"{count} obj · {format_byte_count(total_bytes)}"
 
 
 def _filter_matches(name: str, query: str) -> bool:
