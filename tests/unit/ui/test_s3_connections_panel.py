@@ -263,6 +263,14 @@ async def test_duplicate_name_keeps_form_open_and_surfaces_error(tmp_path: Path)
 
     s3_vm.add_async = recording_add  # type: ignore[method-assign]
     panel = S3ConnectionsPanel(vm=s3_vm, hub=hub)
+    toasts: list[str] = []
+    surface_toast = panel._surface_error_toast
+
+    def recording_toast(message: str, **kwargs: object) -> None:
+        toasts.append(message)
+        surface_toast(message, **kwargs)  # type: ignore[arg-type]
+
+    panel._surface_error_toast = recording_toast  # type: ignore[method-assign]
 
     class _Host(App[None]):
         def __init__(self, w: S3ConnectionsPanel) -> None:
@@ -297,8 +305,81 @@ async def test_duplicate_name_keeps_form_open_and_surfaces_error(tmp_path: Path)
             await pilot.pause(0.05)
             # Form must still be open
             assert form.has_class("-open")
-            # Name field must be marked invalid
+            # The duplicate itself must be reported: the name is marked and the toast names it.
+            # (The empty form already marks the name, so the mark alone proves nothing.)
             assert pilot.app.query_one("#form-name", Input).has_class("-invalid")
+            assert toasts == ["Connection 'dup' already exists."]
+    finally:
+        s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_save_finishing_after_edit_opens_leaves_the_edit_form_alone(tmp_path: Path) -> None:
+    """A background save closed the form that Edit had reopened while the save was pending.
+
+    The save acted on the single reused form, so its success closed the Edit form and discarded
+    the edits. A save now acts on the form only while the form's intent is the one it submitted.
+    """
+    import asyncio
+
+    from textual.widgets import Input
+
+    release = asyncio.Event()
+    hub = new_hub()
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(_entry("beta"))
+    resolver = ConnectionResolver(config_store=store)
+    s3_vm = S3ConnectionsVM(
+        resolver=resolver, config_store=store, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+    s3_vm.construct()
+    original_add = s3_vm.add_async
+
+    async def gated_add(entry):  # type: ignore[no-untyped-def]
+        await release.wait()
+        return await original_add(entry)
+
+    s3_vm.add_async = gated_add  # type: ignore[method-assign]
+    panel = S3ConnectionsPanel(vm=s3_vm, hub=hub)
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            await pilot.pause()
+            form = panel.query_one(ConnectionFormInline)
+            form.open_for_add()
+            await pilot.pause()
+            form.post_message(
+                ConnectionFormSubmitted(
+                    form=S3CompatForm(
+                        name="gamma",
+                        endpoint_url="http://localhost:9999",
+                        region="us-east-1",
+                        access_key_id="K",
+                        secret_access_key="S",
+                        force_path_style=True,
+                        verify_tls=True,
+                    ),
+                    mode="add",
+                    original_name=None,
+                )
+            )
+            await pilot.pause()
+            # Edit reopens the same form while the add is still waiting on the keychain.
+            panel._on_edit_clicked("beta")
+            name_input = pilot.app.query_one("#form-name", Input)
+            await _settle_until(
+                lambda: name_input.value == "beta", pilot, what="the Edit form to load"
+            )
+
+            release.set()
+            await _settle_until(
+                lambda: any(entry.name == "gamma" for entry in store.load().connections.values()),
+                pilot,
+                what="the pending add to persist",
+            )
+            await pilot.pause(0.05)
+
+            assert form.has_class("-open")
+            assert name_input.value == "beta"
     finally:
         s3_vm.dispose()
 
