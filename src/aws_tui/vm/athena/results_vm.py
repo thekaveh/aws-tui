@@ -14,7 +14,6 @@ from vmx import (
 from aws_tui.domain.filesystem import ProviderError
 from aws_tui.domain.query import (
     QueryContext,
-    QueryExecutionDetail,
     QueryState,
     ResultColumn,
     ResultPage,
@@ -34,6 +33,7 @@ from aws_tui.vm.athena._pager_compat import (
     drain_worker_tasks,
     seed_token_pager,
 )
+from aws_tui.vm.athena.execution_identity import execution_identity_belongs_to
 from aws_tui.vm.athena.result_projection import ResultRow, SortDirection, project_row_indices
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.messages import OpenS3LocationRequest
@@ -517,7 +517,7 @@ class AthenaResultsVM(IsolatedComponentVM):
             or execution_id != self._execution_id
             or detail.summary.ref.execution_id != execution_id
             or detail.summary.state is not QueryState.SUCCEEDED
-            or not _execution_identity_belongs_to(detail, self._context)
+            or not execution_identity_belongs_to(detail, self._context)
             or parse_s3_uri(detail.output_location) is None
         ):
             return False
@@ -793,23 +793,6 @@ class AthenaResultsVM(IsolatedComponentVM):
 
 
 __all__ = ["AthenaResultsSnapshot", "AthenaResultsVM", "RenderedResultCell"]
-
-
-def _execution_identity_belongs_to(
-    detail: QueryExecutionDetail,
-    expected: QueryContext,
-) -> bool:
-    # The S3 output is identified by the connection, region and workgroup that ran it. The
-    # database is not part of that identity: an execution from another database in the same
-    # workgroup still owns its output location.
-    ref = detail.summary.ref
-    return (
-        ref.connection_name == detail.context.connection_name
-        and ref.region == detail.context.region
-        and ref.workgroup == detail.context.workgroup
-        and (detail.context.connection_name, detail.context.region, detail.context.workgroup)
-        == (expected.connection_name, expected.region, expected.workgroup)
-    )
 
 
 def _prepare_results_snapshot(value: object) -> AthenaResultsSnapshot | None:

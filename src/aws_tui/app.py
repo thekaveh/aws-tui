@@ -147,7 +147,7 @@ from aws_tui.ui.widgets.transfer_history_modal import TransferHistoryModal
 from aws_tui.ui.widgets.transfers_overlay import TransfersOverlay
 from aws_tui.ui.widgets.workspace_library_modal import WorkspaceLibraryModal, WorkspaceOpenRequest
 from aws_tui.version import __version__
-from aws_tui.vm.athena.history_vm import _execution_identity_belongs_to
+from aws_tui.vm.athena.execution_identity import execution_identity_belongs_to
 from aws_tui.vm.athena.page_vm import AthenaPageEditorSnapshot, AthenaPageSnapshot, AthenaPageVM
 from aws_tui.vm.chrome.action_catalog import (
     ACTION_SPECS,
@@ -4284,7 +4284,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 and athena.vm._is_alive()
                 and detail.summary.state is QueryState.SUCCEEDED
                 and detail.summary.ref.execution_id == athena.vm.history.selected_execution_id
-                and _execution_identity_belongs_to(detail, athena.vm.context)
+                and execution_identity_belongs_to(detail, athena.vm.context)
                 and parse_s3_uri(detail.output_location) is not None
             )
             if not (result_location or history_location):

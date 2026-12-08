@@ -36,6 +36,7 @@ from aws_tui.vm.athena._pager_compat import (
     drain_worker_tasks,
     seed_token_pager,
 )
+from aws_tui.vm.athena.execution_identity import execution_identity_belongs_to
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.messages import OpenS3LocationRequest
 from aws_tui.vm.service_diagnostics import report_unexpected_service_error
@@ -321,7 +322,7 @@ class AthenaHistoryVM(IsolatedComponentVM):
             or detail is None
             or detail.summary.state is not QueryState.SUCCEEDED
             or detail.summary.ref.execution_id != self._selected_execution_id
-            or not _execution_identity_belongs_to(detail, self._context)
+            or not execution_identity_belongs_to(detail, self._context)
             or parse_s3_uri(detail.output_location) is None
         ):
             return False
@@ -535,20 +536,3 @@ class AthenaHistoryVM(IsolatedComponentVM):
 
 
 __all__ = ["AthenaHistorySnapshot", "AthenaHistoryVM"]
-
-
-def _execution_identity_belongs_to(
-    detail: QueryExecutionDetail,
-    expected: QueryContext,
-) -> bool:
-    # The S3 output is identified by the connection, region and workgroup that ran it. The
-    # database is not part of that identity: an execution from another database in the same
-    # workgroup still owns its output location.
-    ref = detail.summary.ref
-    return (
-        ref.connection_name == detail.context.connection_name
-        and ref.region == detail.context.region
-        and ref.workgroup == detail.context.workgroup
-        and (detail.context.connection_name, detail.context.region, detail.context.workgroup)
-        == (expected.connection_name, expected.region, expected.workgroup)
-    )
