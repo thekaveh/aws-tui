@@ -2437,7 +2437,7 @@ async def _abort_multipart_upload(
         _, cancelled = await _drain_task(task)
     except Exception as exc:
         # The drain re-raises the abort's failure without its cancellation flag, so
-        # a cancel that arrived first is read from the task itself.
+        # a cancel that arrived first is read from the caller's current task.
         return _cancellation_pending(), exc
     return cancelled, None
 

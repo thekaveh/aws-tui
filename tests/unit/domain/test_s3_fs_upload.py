@@ -627,6 +627,29 @@ def test_every_http_client_failure_is_a_transport_failure() -> None:
     assert issubclass(HTTPClientError, AWS_TRANSPORT_EXCEPTIONS)
 
 
+async def test_an_http_client_failure_while_listing_is_reported_as_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tuple names the base class, but the contract is the outcome: unreachable, not a crash."""
+    from botocore.exceptions import HTTPClientError
+
+    from aws_tui.domain.filesystem import ProviderUnreachableError
+
+    class _Client:
+        async def list_objects_v2(self, **_kwargs: Any) -> dict[str, Any]:
+            raise HTTPClientError(error="transport refused")
+
+    @asynccontextmanager
+    async def client_context() -> AsyncIterator[_Client]:
+        yield _Client()
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", client_context)
+
+    with pytest.raises(ProviderUnreachableError):
+        await fs.list(PathRef.from_posix("/folder"))
+
+
 async def test_conditional_multipart_retries_its_parts_and_publishes_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
