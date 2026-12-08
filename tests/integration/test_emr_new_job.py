@@ -400,3 +400,33 @@ async def test_missing_application_cannot_open_new_job_form(tmp_path, monkeypatc
     finally:
         ctx.root_vm.dispose()
         fake.dispose()
+
+
+async def test_closing_a_form_after_an_inline_failure_disposes_its_view_model(
+    tmp_path, monkeypatch
+):
+    """A failure the open form shows inline has no settle callback, so only the page's close
+    disposes the view model. Closing the form after the failure must dispose it.
+    """
+    from aws_tui.domain.filesystem import PermissionDeniedError
+
+    ctx, fake = context(tmp_path, monkeypatch)
+    fake.start_job_run_exc = PermissionDeniedError("refused")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(80, 24)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            await start_form(app, pilot, ctx, "key")
+            modal = await review_valid(app, pilot)
+            vm = modal.vm
+            await modal.submit_job()
+            assert modal.inline_failure_shown
+            assert not vm._disposed
+
+            await pilot.press("escape")
+            await drain_workers(app)
+
+            assert vm._disposed
+    finally:
+        ctx.root_vm.dispose()
+        fake.dispose()

@@ -221,6 +221,13 @@ class JobRunDetail:
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
 
 
+class JobRunIdMissingError(ProviderUnreachableError):
+    """AWS answered a submission without a job run id, so the job may already be queued.
+
+    It is an unknown outcome, not a rejection: the caller must check the run list before retrying.
+    """
+
+
 class EmrServerlessClientProtocol(Protocol):
     """Structural client boundary consumed by the EMR viewmodels."""
 
@@ -742,9 +749,9 @@ class EmrServerlessClient:
         # A missing id is not a rejection: AWS may already have queued the run.
         job_run_id = resp.get("jobRunId") if isinstance(resp, dict) else None
         if not isinstance(job_run_id, str) or not job_run_id:
-            # The outcome is unknown, not rejected: the form tells the user to retry with the
-            # same token, and this error is not a ValidationError that says the settings are wrong.
-            raise ProviderUnreachableError(
+            # The outcome is unknown, not rejected: the clone form tells the user to check the run
+            # list, and this is not a ValidationError that says the settings are wrong.
+            raise JobRunIdMissingError(
                 "AWS returned no job run id; the job may have started, "
                 "so check the run list before retrying"
             )

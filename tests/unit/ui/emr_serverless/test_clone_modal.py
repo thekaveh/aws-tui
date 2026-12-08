@@ -819,3 +819,18 @@ async def test_an_in_flight_submission_stays_visible_to_the_app_after_the_form_c
     finally:
         release.set()
         vm.dispose()
+
+
+def test_a_missing_job_run_id_is_told_to_check_the_run_list() -> None:
+    """The form said the run was unreachable, which tells the user to retry with the same token.
+
+    The job may already be queued under an id the form never received, so the user must check the
+    run list first.
+    """
+    from aws_tui.domain.emr_serverless import JobRunIdMissingError
+    from aws_tui.ui.widgets.emr_serverless.clone_modal import _submission_error
+
+    message = _submission_error(JobRunIdMissingError("AWS returned no job run id"))
+
+    assert "run list" in message
+    assert "same token" not in message

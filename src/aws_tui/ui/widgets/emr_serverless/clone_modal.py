@@ -15,6 +15,7 @@ from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static, TextArea
 
+from aws_tui.domain.emr_serverless import JobRunIdMissingError
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
     PermissionDeniedError,
@@ -34,6 +35,11 @@ def _submission_error(exc: Exception) -> str:
     # Keep actionable categories without copying those strings into diagnostics.
     if isinstance(exc, ConnectionProtectedError):
         return PROTECTED_MESSAGE
+    if isinstance(exc, JobRunIdMissingError):
+        return (
+            "AWS returned no job run id, so the job may already be queued. "
+            "Check the run list before retrying."
+        )
     if isinstance(exc, AuthRequiredError):
         return "Authentication required. Reauthenticate the selected profile (SSO: aws sso login), then retry."
     if isinstance(exc, PermissionDeniedError):
