@@ -2861,7 +2861,9 @@ async def test_an_interrupt_while_the_drained_task_runs_reports_its_failure(
         with pytest.raises(KeyboardInterrupt):
             await cross_fs._durably_run(operation())
         release.set()
-        for _ in range(5):
+        for _ in range(1000):
+            if reported:
+                break
             await asyncio.sleep(0)
     finally:
         loop.set_exception_handler(None)

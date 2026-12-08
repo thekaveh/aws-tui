@@ -78,6 +78,7 @@ from aws_tui.domain.s3_versions import (
     versioning_state,
 )
 from aws_tui.domain.sync_checksum import SyncChecksum, check_sync_cancellation
+from aws_tui.domain.task_outcome import report_abandoned_outcome
 
 # Family of transport-layer failures that the user should see as
 # "endpoint unreachable" rather than a generic provider error. We
@@ -132,7 +133,7 @@ def endpoint_without_userinfo(endpoint: str | None) -> str | None:
     """The endpoint with any ``user:password@`` removed, and every other character kept.
 
     The text is edited, not re-serialised, so a spelling that is accepted as given (an upper-case
-    scheme, a trailing ``?``) keeps the same identity. A fingerprint hashed from it must not change.
+    scheme, a trailing ``?``) keeps the identity the released build records for it, byte for byte.
     """
     if endpoint is None:
         return None
@@ -2415,6 +2416,13 @@ async def _drain_task(task: asyncio.Task[Any]) -> tuple[Any, bool]:
             if current_count > cancellation_count:
                 cancelled = True
                 cancellation_count = current_count
+        except BaseException:
+            # A failure while the task is still pending came from outside it, such as a
+            # KeyboardInterrupt. The task is not cancelled, since it may be half applied; its
+            # outcome is reported when it finishes.
+            if not task.done():
+                task.add_done_callback(report_abandoned_outcome)
+                raise
     return task.result(), cancelled
 
 

@@ -667,8 +667,7 @@ async def test_conditional_multipart_retries_only_its_parts_and_publishes_once(
     """The routing of a conditional multipart write: only the parts use the retrying client.
 
     Every call of a conditional multipart write used the single-attempt client, so one transient
-    error on a part failed the whole copy. Sending parts and aborting are idempotent and use the
-    retrying client. Creating the upload and the completion are not: a retried create that
+    error on a part failed the whole copy. Sending parts is idempotent and uses the retrying client. Creating the upload and the completion are not: a retried create that
     succeeded first leaves an upload nothing aborts, and a retried completion finds its own earlier
     success as a 412. Both stay single-attempt. The fakes never fail, so this checks routing, not
     the retry itself.
@@ -701,3 +700,49 @@ async def test_conditional_multipart_retries_only_its_parts_and_publishes_once(
         IfNoneMatch="*",
     )
     retrying.complete_multipart_upload.assert_not_awaited()
+
+
+async def test_an_interrupt_while_the_s3_drain_waits_reports_the_abandoned_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The S3 drain had no interrupt branch, so a failure of the abandoned mutation went unread."""
+    from aws_tui.domain import s3_fs
+
+    release = asyncio.Event()
+
+    async def operation() -> None:
+        await release.wait()
+        raise RuntimeError("remote mutation failed after the interrupt")
+
+    task = asyncio.create_task(operation())
+    calls: list[int] = []
+
+    async def interrupted_shield(awaitable: object) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        await asyncio.sleep(0)
+
+    reported: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    monkeypatch.setattr(s3_fs.asyncio, "shield", interrupted_shield)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            await s3_fs._drain_task(task)
+        release.set()
+        await _until(lambda: any("after its caller" in str(c.get("message")) for c in reported))
+    finally:
+        loop.set_exception_handler(None)
+
+    [context] = [c for c in reported if "after its caller was interrupted" in str(c.get("message"))]
+    assert isinstance(context["exception"], RuntimeError)
+
+
+async def _until(predicate, *, attempts: int = 1000) -> None:
+    """Yield to the loop until ``predicate`` holds, so the test waits on the event, not a count."""
+    for _ in range(attempts):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the condition never held")

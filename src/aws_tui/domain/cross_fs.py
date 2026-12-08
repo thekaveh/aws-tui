@@ -67,6 +67,7 @@ from aws_tui.domain.filesystem import (
     UnsupportedSourceError,
 )
 from aws_tui.domain.mutation_guard import ensure_mutation_allowed
+from aws_tui.domain.task_outcome import report_abandoned_outcome
 
 #: Maximum ``" (N)"`` suffixes the ``RENAME`` conflict resolver will try
 #: before giving up. 1000 is plenty for any plausible user-driven copy
@@ -105,25 +106,6 @@ class _OwnedStage:
     manifest: tuple[StageManifestEntry, ...] = ()
 
 
-def _report_abandoned_outcome(task: asyncio.Task[object]) -> None:
-    """Report an abandoned mutation's failure through the loop's exception handler.
-
-    Its caller had already been interrupted, so nothing else would read the failure. The loop's
-    handler logs it with a message that names the situation.
-    """
-    if task.cancelled():
-        return
-    error = task.exception()
-    if error is not None:
-        task.get_loop().call_exception_handler(
-            {
-                "message": "mutation failed after its caller was interrupted",
-                "exception": error,
-                "task": task,
-            }
-        )
-
-
 async def _durably_run(
     operation: Coroutine[Any, Any, object],
 ) -> _DurableResult:
@@ -147,7 +129,7 @@ async def _durably_run(
             # cancelled, since a mutation may be half applied: it runs on, and its
             # outcome is read when it finishes so no failure goes unretrieved.
             if not task.done():
-                task.add_done_callback(_report_abandoned_outcome)
+                task.add_done_callback(report_abandoned_outcome)
                 raise
     error: BaseException | None = None
     value: object | None = None
