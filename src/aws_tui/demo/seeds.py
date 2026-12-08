@@ -123,7 +123,7 @@ _PROD_OBJECTS: tuple[tuple[str, int], ...] = (
 )
 
 
-DEMO_MAX_OBJECT_BYTES = 16_000_000
+DEMO_MAX_OBJECT_BYTES = 14_000_000
 
 _SHARED_OBJECTS: tuple[tuple[str, int], ...] = (
     ("demo-shared/shared_lake/shared_metrics_iceberg/metadata/v3.metadata.json", 4_096),
@@ -148,7 +148,7 @@ _SHARED_OBJECTS: tuple[tuple[str, int], ...] = (
     ("assets/report-2026Q2.pdf", 4_200_000),
     ("assets/style-guide.md", 18_400),
     # Demo downloads write their full declared size, so the archives stay small. The largest is
-    # bounded by DEMO_MAX_OBJECT_BYTES, which the seed tests check.
+    # bounded by DEMO_MAX_OBJECT_BYTES (14 MB), which the seed tests check.
     ("archive/backup-01.tar.gz", 12_000_000),
     ("archive/backup-02.tar.gz", 13_000_000),
     ("archive/backup-03.tar.gz", 14_000_000),
