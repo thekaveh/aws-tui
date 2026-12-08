@@ -11,7 +11,7 @@ from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
 from aws_tui.infra.config_store import ConnectionEntry
-from aws_tui.infra.redaction import safe_endpoint_display
+from aws_tui.infra.redaction import redact_text, safe_endpoint_display
 from aws_tui.ui.widgets.confirm_modal import ask_with_scratch_confirmation
 from aws_tui.ui.widgets.settings.connection_form import (
     ConnectionFormCancelled,
@@ -348,7 +348,7 @@ class S3ConnectionsPanel(Widget):
             # remove() call (concurrent edit, file corruption, etc.).
             # Surface the failure rather than letting it crash the worker.
             self._surface_error_toast(
-                f"Could not delete {name!r}: {exc}",
+                f"Could not delete {name!r}: {redact_text(str(exc))}",
                 toast_id=f"delete-error-{name}",
             )
             return
@@ -433,7 +433,7 @@ class S3ConnectionsPanel(Widget):
                     form.clear_submitting()
                 if self.is_attached:
                     self._surface_error_toast(
-                        f"Could not save {event.form.name!r}: {exc}",
+                        f"Could not save {event.form.name!r}: {redact_text(str(exc))}",
                         toast_id=f"add-error-{event.form.name}",
                     )
                 return
@@ -458,7 +458,7 @@ class S3ConnectionsPanel(Widget):
                     form.clear_submitting()
                 if self.is_attached:
                     self._surface_error_toast(
-                        f"Could not save {event.form.name!r}: {exc}",
+                        f"Could not save {event.form.name!r}: {redact_text(str(exc))}",
                         toast_id=f"edit-error-{event.form.name}",
                     )
                 return
@@ -470,7 +470,7 @@ class S3ConnectionsPanel(Widget):
         except Exception as exc:
             if self.is_attached:
                 self._surface_error_toast(
-                    f"Connection saved, but the list could not refresh: {exc}",
+                    f"Connection saved, but the list could not refresh: {redact_text(str(exc))}",
                     toast_id="save-refresh-error",
                 )
 

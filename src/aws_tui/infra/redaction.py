@@ -129,6 +129,7 @@ def _is_key_name(token: str) -> bool:
     return re.fullmatch(r"[A-Za-z0-9_.-]+", token) is not None and is_sensitive_key(token)
 
 
+_ATTACHED_TOKEN = re.compile(r"[^\s,;}]*")
 _NEXT_TOKEN = re.compile(r"[^\S\r\n]+(?P<token>[^\s,;}]+)")
 
 
@@ -185,9 +186,11 @@ def _redact_key_values(text: str) -> str:
             if container_end is not None:
                 # The unquoted token can run past the closing bracket (``[x]TAIL``); the whole
                 # token is the value, so the scan resumes after whichever ends later.
+                # A token attached to the closing bracket is part of the value too: ``[a b]TAIL``.
+                attached = _ATTACHED_TOKEN.match(text, container_end)
                 pieces.append(text[pos:value_start])
                 pieces.append(_REDACTED)
-                pos = max(container_end, value_end)
+                pos = max(attached.end() if attached else container_end, value_end)
                 continue
             # Unbalanced (a truncated line): redact the rest of the line, which is fail-closed.
             line_end = text.find("\n", value_start)

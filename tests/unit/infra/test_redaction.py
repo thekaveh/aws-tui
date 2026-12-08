@@ -329,3 +329,20 @@ def test_redact_text_skips_an_escaped_quote_inside_a_quoted_container_value() ->
     assert "a\\" not in out
     assert "b" not in out.replace("REDACTED", "")
     assert out.endswith(" tail")
+
+
+def test_redact_text_does_not_print_text_attached_to_a_bracketed_value_with_a_space() -> None:
+    """The value stopped at the space inside the bracket, so the text attached after the closing
+    bracket was printed. The attached text belongs to the value.
+    """
+    out = redact_text("password=[a b]SECRETTAIL")
+
+    assert "SECRETTAIL" not in out
+    assert "a b" not in out
+
+
+def test_redact_text_does_not_print_text_attached_to_a_nested_object_value() -> None:
+    out = redact_text('password={"a": 1}SECRETTAIL next')
+
+    assert "SECRETTAIL" not in out
+    assert out.endswith(" next")

@@ -83,6 +83,14 @@ async def test_refresh_rows_safe_post_mount(tmp_path: Path) -> None:
         s3_vm.dispose()
 
 
+def _saves_settled(pilot) -> bool:
+    """True once no connection save is still running, so a negative assertion is not premature."""
+    return not any(
+        worker.group == "s3-connections-save" and not worker.is_finished
+        for worker in pilot.app.workers
+    )
+
+
 async def _settle_until(predicate, pilot, *, what: str, timeout: float = 30.0) -> None:
     """Wait for ``predicate`` to hold rather than assuming one pause covers it.
 
@@ -302,7 +310,7 @@ async def test_duplicate_name_keeps_form_open_and_surfaces_error(tmp_path: Path)
             # The name field is already marked invalid when the form opens empty, so wait for the
             # save itself to fail, then for the worker to finish marking the form.
             await _settle_until(add_failed.is_set, pilot, what="the duplicate add to fail")
-            await pilot.pause(0.05)
+            await _settle_until(lambda: _saves_settled(pilot), pilot, what="the save to finish")
             # Form must still be open
             assert form.has_class("-open")
             # The duplicate itself must be reported: the name is marked and the toast names it.
@@ -376,7 +384,7 @@ async def test_a_save_finishing_after_edit_opens_leaves_the_edit_form_alone(tmp_
                 pilot,
                 what="the pending add to persist",
             )
-            await pilot.pause(0.05)
+            await _settle_until(lambda: _saves_settled(pilot), pilot, what="the save to finish")
 
             assert form.has_class("-open")
             assert name_input.value == "beta"
@@ -513,4 +521,49 @@ async def test_a_pending_keychain_write_does_not_hold_the_message_loop(tmp_path:
             )
     finally:
         gate.set()
+        s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_delete_failure_toast_redacts_the_provider_text(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The delete toast interpolated the raw exception, and a keychain error can carry a secret."""
+    from aws_tui.ui.widgets.settings import s3_connections_panel as panel_module
+
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(_entry("doomed"))
+    resolver = ConnectionResolver(config_store=store)
+    hub = new_hub()
+    s3_vm = S3ConnectionsVM(
+        resolver=resolver, config_store=store, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+    s3_vm.construct()
+
+    async def refused(_name: str) -> None:
+        raise OSError("keychain refused password=[ab]SECRETTAIL")
+
+    async def confirmed(*_args, **_kwargs) -> bool:
+        return True
+
+    s3_vm.remove_async = refused  # type: ignore[method-assign]
+    monkeypatch.setattr(panel_module, "ask_with_scratch_confirmation", confirmed)
+    panel = S3ConnectionsPanel(vm=s3_vm, hub=hub)
+    toasts: list[str] = []
+    surface_toast = panel._surface_error_toast
+
+    def recording_toast(message: str, **kwargs: object) -> None:
+        toasts.append(message)
+        surface_toast(message, **kwargs)  # type: ignore[arg-type]
+
+    panel._surface_error_toast = recording_toast  # type: ignore[method-assign]
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            await pilot.pause()
+            panel._do_delete("doomed")
+            await _settle_until(lambda: bool(toasts), pilot, what="the delete failure toast")
+
+        assert toasts[0].startswith("Could not delete 'doomed': ")
+        assert "SECRETTAIL" not in toasts[0]
+    finally:
         s3_vm.dispose()
