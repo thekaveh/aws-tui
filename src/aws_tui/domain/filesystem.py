@@ -194,6 +194,22 @@ class DirectoryNavigationVerifier(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class BrowseListing:
+    """A display listing. ``omitted_prefixes`` holds at most 10 literal provider prefixes."""
+
+    entries: tuple[FileEntry, ...]
+    omitted_prefixes: tuple[str, ...] = ()
+    omitted_count: int = 0
+
+
+@runtime_checkable
+class BrowseListingProvider(Protocol):
+    """Providers whose display listing can omit entries that ``list()`` must refuse."""
+
+    async def list_for_browse(self, path: PathRef) -> BrowseListing: ...
+
+
 @runtime_checkable
 class AtomicNoReplacePublisher(Protocol):
     """Provider capability for atomic publication of a staged entry."""

@@ -665,6 +665,10 @@ class Pane(Widget):
         self._rows = []
 
         vm = self._vm.viewmodel
+        if vm.listing_notice is not None:
+            # Not a row: the zebra stripe and the cursor index count only rows.
+            # ``markup=False``: prefixes come from the provider and may contain brackets.
+            body.mount(Static(vm.listing_notice, classes="pane-placeholder -warning", markup=False))
         if vm.placeholder_text is not None:
             placeholder_class = "pane-placeholder"
             if vm.placeholder_severity:

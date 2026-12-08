@@ -1940,3 +1940,95 @@ async def test_cursor_bar_beats_the_stripe_on_a_striped_row() -> None:
     finally:
         vm.dispose()
         hub.dispose()
+
+
+class _BrowseOmitFS(InMemoryFS):
+    """Lists like InMemoryFS and omits the given prefixes from its browse listing."""
+
+    def __init__(self, omitted: tuple[str, ...]) -> None:
+        super().__init__()
+        self.omitted = omitted
+
+    async def list_for_browse(self, path: PathRef) -> Any:
+        from aws_tui.domain.filesystem import BrowseListing
+
+        entries = await self.list(path)
+        return BrowseListing(
+            entries=tuple(entries),
+            omitted_prefixes=self.omitted[:10],
+            omitted_count=len(self.omitted),
+        )
+
+
+async def _mount_browse_pane(
+    fs: InMemoryFS, app_holder: list[Any]
+) -> tuple[PaneVM, MessageHub[Message]]:
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="pane.notice")
+    vm.construct()
+    await vm.setup()
+
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Pane(vm, hub=hub, id="pane")
+
+    app_holder.append(_App())
+    return vm, hub
+
+
+async def test_pane_listing_notice_is_first_and_rows_keep_their_zebra_stripe() -> None:
+    fs = _BrowseOmitFS(("/",))
+    await fs.mkdir(PathRef(("alpha",)))
+    await fs.mkdir(PathRef(("beta",)))
+    holder: list[Any] = []
+    vm, _hub = await _mount_browse_pane(fs, holder)
+    app = holder[0]
+    try:
+        async with app.run_test(size=(120, 30)):
+            await wait_until(lambda: len(app.query(EntryRow)) == 2, what="rows mounted")
+            body = app.query_one("#pane-body", VerticalScroll)
+            first = body.children[0]
+            assert "pane-placeholder" in first.classes
+            assert "Hidden: 1 prefix" in str(first.render())
+            rows = list(app.query(EntryRow))
+            assert [("-alt" in row.classes) for row in rows] == [False, True]
+    finally:
+        vm.dispose()
+
+
+async def test_pane_listing_notice_with_placeholder_shows_both() -> None:
+    fs = _BrowseOmitFS(("/",))
+    holder: list[Any] = []
+    vm, _hub = await _mount_browse_pane(fs, holder)
+    app = holder[0]
+    try:
+        async with app.run_test(size=(120, 30)) as pilot:
+            await wait_until(
+                lambda: vm.viewmodel.placeholder_text is not None,
+                what="empty placeholder shown",
+            )
+            await pilot.pause()
+            body = app.query_one("#pane-body", VerticalScroll)
+            texts = [str(child.render()) for child in body.children]
+            assert any("Hidden: 1 prefix" in text for text in texts)
+            assert any("pane-placeholder" in child.classes for child in body.children)
+    finally:
+        vm.dispose()
+
+
+async def test_pane_listing_notice_shows_brackets_and_escapes_control_characters() -> None:
+    fs = _BrowseOmitFS(("[b]x//", "tab\there//"))
+    await fs.mkdir(PathRef(("alpha",)))
+    holder: list[Any] = []
+    vm, _hub = await _mount_browse_pane(fs, holder)
+    app = holder[0]
+    try:
+        async with app.run_test(size=(120, 30)):
+            await wait_until(lambda: len(app.query(EntryRow)) == 1, what="rows mounted")
+            body = app.query_one("#pane-body", VerticalScroll)
+            text = str(body.children[0].render())
+            assert "'[b]x//'" in text
+            assert "tab\\x09here//" in text
+            assert "\t" not in text
+    finally:
+        vm.dispose()

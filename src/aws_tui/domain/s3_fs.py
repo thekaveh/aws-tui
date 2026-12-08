@@ -44,6 +44,7 @@ from aws_tui.domain.aws_auth import AWS_AUTH_ERROR_CODES, AWS_CREDENTIAL_EXCEPTI
 from aws_tui.domain.aws_transport import AWS_TRANSPORT_EXCEPTIONS
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
+    BrowseListing,
     ConflictError,
     EntryKind,
     FileEntry,
@@ -118,6 +119,8 @@ _S3_REVISION_PREFIX = "s3:v1:"
 # remote traversal bounded until that protocol grows an explicit continuation
 # contract; fail instead of presenting a partial listing as complete.
 _MAX_LISTING_ENTRIES: int = 10_000
+# A browse listing keeps this many omitted prefixes for its notice; the count covers them all.
+_BROWSE_PREFIXES_RETAINED: int = 10
 _MAX_LISTING_PAGES: int = 100
 
 # Alias for the builtin ``list`` so internal method annotations don't
@@ -309,6 +312,26 @@ class S3FS:
     # ------------------------------------------------------------------
 
     async def list(self, path: PathRef) -> list[FileEntry]:
+        # Strict: copy, move and recursive delete walk trees with this, so an
+        # empty path component refuses the whole listing rather than skipping it.
+        return await self._list_path(path)
+
+    async def list_for_browse(self, path: PathRef) -> BrowseListing:
+        """List a folder for display, omitting prefixes that ``list()`` must refuse.
+
+        Each omitted prefix is reported, so the pane can say what it did not show.
+        """
+        omitted: list[str] = []
+        entries = await self._list_path(path, omitted=omitted)
+        return BrowseListing(
+            entries=tuple(entries),
+            omitted_prefixes=tuple(omitted[:_BROWSE_PREFIXES_RETAINED]),
+            omitted_count=len(omitted),
+        )
+
+    async def _list_path(
+        self, path: PathRef, *, omitted: _List[str] | None = None
+    ) -> _List[FileEntry]:
         # bucket-less (service-root) S3FS: at root we list buckets; any
         # deeper path is interpreted with the first segment as the bucket
         # so the same provider can drive a single-pane "buckets → objects"
@@ -323,11 +346,11 @@ class S3FS:
             # part of the key, not that delimiter. Even ("",) lists "/".
             if prefix or sub.segments:
                 prefix = f"{prefix}/"
-            return await self._list_objects(prefix, bucket=bucket)
+            return await self._list_objects(prefix, bucket=bucket, omitted=omitted)
         prefix = self._key_for(path)
         if prefix or path.segments:
             prefix = f"{prefix}/"
-        return await self._list_objects(prefix)
+        return await self._list_objects(prefix, omitted=omitted)
 
     async def _list_buckets(self) -> _List[FileEntry]:
         entries: list[FileEntry] = []
@@ -375,7 +398,14 @@ class S3FS:
         entries.sort(key=lambda e: e.name)
         return entries
 
-    async def _list_objects(self, prefix: str, *, bucket: str | None = None) -> _List[FileEntry]:
+    async def _list_objects(
+        self,
+        prefix: str,
+        *,
+        bucket: str | None = None,
+        omitted: _List[str] | None = None,
+    ) -> _List[FileEntry]:
+        # ``omitted`` is the browse path's sink. ``None`` keeps the strict refusal.
         # When the caller passes ``bucket`` explicitly (virtual-root navigation
         # via the bucketless service FS), use that instead of ``self._bucket``.
         target_bucket = bucket if bucket is not None else self._bucket
@@ -412,10 +442,13 @@ class S3FS:
                         key = cp["Prefix"]
                         name = key[len(prefix) :].removesuffix("/")
                         if not name or "/" in name:
-                            raise ProviderError(
-                                "S3 listing contains an empty or unsupported path component; "
-                                "inspect the literal keys with the AWS console / CLI"
-                            )
+                            if omitted is None:
+                                raise ProviderError(
+                                    "S3 listing contains an empty or unsupported path component; "
+                                    "inspect the literal keys with the AWS console / CLI"
+                                )
+                            omitted.append(key)
+                            continue
                         entries.append(
                             FileEntry(
                                 name=name,
@@ -439,7 +472,9 @@ class S3FS:
                                 etag=_s3_revision_token(obj),
                             )
                         )
-                    if len(entries) > _MAX_LISTING_ENTRIES:
+                    # Omitted prefixes count too, so a browse listing has the same ceiling.
+                    counted = len(entries) + (len(omitted) if omitted is not None else 0)
+                    if counted > _MAX_LISTING_ENTRIES:
                         raise ProviderError("S3 object listing exceeded the listing safety limit")
                     if not resp.get("IsTruncated"):
                         break
