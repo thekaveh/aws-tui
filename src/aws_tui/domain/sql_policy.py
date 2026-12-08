@@ -540,6 +540,15 @@ class ReadOnlySqlPolicy:
             # pass. Any such relation is refused, fail closed.
             if isinstance(node, exp.Table) and isinstance(node.this, exp.Anonymous):
                 raise QueryRejectedError("table functions are not allowed in a read-only query")
+            # LATERAL names its relation after the same parse: LATERAL system.query(...) is a
+            # table function too. A LATERAL subquery holds no function call at the relation.
+            if (
+                isinstance(node, exp.Lateral)
+                and node.this is not None
+                and not isinstance(node.this, exp.Subquery)
+                and any(isinstance(part, exp.Anonymous) for part in node.this.walk())
+            ):
+                raise QueryRejectedError("table functions are not allowed in a read-only query")
 
 
 def quote_athena_identifier(value: str) -> str:

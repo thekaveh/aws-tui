@@ -815,6 +815,10 @@ def test_table_function_passthrough_cannot_smuggle_a_write() -> None:
         "SELECT * FROM my_fn('DELETE FROM t')",
         "SELECT * FROM \"TABLE\"(system.query(query => 'DELETE FROM t'))",
         "SELECT * FROM t CROSS JOIN system.query(query => 'DROP TABLE t')",
+        "SELECT * FROM t JOIN LATERAL system.query(query => 'DELETE FROM t') AS q ON true",
+        "SELECT * FROM t, LATERAL system.query(query => 'DELETE FROM t') q",
+        "SELECT * FROM t CROSS JOIN LATERAL my_fn(1) AS q",
+        "SELECT * FROM t WHERE EXISTS (SELECT 1 FROM LATERAL system.query(query => 'x') q)",
     ],
 )
 def test_any_table_function_relation_is_refused(sql: str) -> None:
@@ -832,6 +836,7 @@ def test_any_table_function_relation_is_refused(sql: str) -> None:
         "SELECT count(*), upper(name) FROM db.t WHERE id IN (SELECT id FROM u)",
         "SELECT x FROM UNNEST(ARRAY[1, 2]) AS t(x)",
         "SELECT * FROM t CROSS JOIN UNNEST(ARRAY[1]) AS u(y)",
+        "SELECT * FROM t, LATERAL (SELECT upper(name) AS n FROM u) q",
     ],
 )
 def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
