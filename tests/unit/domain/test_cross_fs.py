@@ -2830,16 +2830,13 @@ async def test_durable_run_propagates_process_control_raised_while_it_waits(
     await asyncio.sleep(0)
 
 
-async def test_an_interrupt_while_the_drained_task_runs_still_retrieves_its_failure(
+async def test_an_interrupt_while_the_drained_task_runs_reports_its_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The interrupted wait re-raised, and the drained mutation then failed unretrieved.
+    """The interrupted wait re-raised, and the drained mutation then failed with no reader.
 
-    Its failure was reported by the event loop as never retrieved. The failure is now read when
-    the task finishes, after the interrupt has propagated.
+    The failure is reported through the loop's exception handler, so it is still observable.
     """
-    import gc
-
     from aws_tui.domain import cross_fs
 
     release = asyncio.Event()
@@ -2866,9 +2863,8 @@ async def test_an_interrupt_while_the_drained_task_runs_still_retrieves_its_fail
         release.set()
         for _ in range(5):
             await asyncio.sleep(0)
-        gc.collect()
-        await asyncio.sleep(0)
     finally:
         loop.set_exception_handler(None)
 
-    assert not [context for context in reported if "never retrieved" in str(context.get("message"))]
+    [context] = [c for c in reported if "after its caller was interrupted" in str(c.get("message"))]
+    assert isinstance(context["exception"], RuntimeError)
