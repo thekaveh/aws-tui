@@ -215,8 +215,8 @@ class ExportStage:
         self._bytes = 0
         self._published = False
         try:
-            sweep_orphaned_stages(destination.path.parent, ".aws-tui-export-")
-            name = stage_prefix(".aws-tui-export-") + secrets.token_hex(16)
+            sweep_orphaned_stages(destination.path.parent, ".aws-tui-export-", ".stage")
+            name = stage_prefix(".aws-tui-export-") + secrets.token_hex(16) + ".stage"
             self._fd = os.open(
                 destination.path.parent / name if parent_fd is None else name,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),

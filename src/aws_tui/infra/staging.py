@@ -36,7 +36,7 @@ def sweep_orphaned_stages(directory: Path, prefix: str, suffix: str = "") -> int
         if not name.startswith(prefix) or (suffix and not name.endswith(suffix)):
             continue
         pid_text = name[len(prefix) :].partition("-")[0]
-        if not pid_text.isdigit() or not _owner_has_exited(int(pid_text)):
+        if not (pid_text.isascii() and pid_text.isdigit()) or not _owner_has_exited(int(pid_text)):
             continue
         if entry.is_symlink() or not entry.is_file():
             continue
@@ -47,7 +47,8 @@ def sweep_orphaned_stages(directory: Path, prefix: str, suffix: str = "") -> int
 
 
 def _owner_has_exited(pid: int) -> bool:
-    if pid <= 0 or pid == os.getpid():
+    # A digit string too large for a pid is not a live process of ours; it is never swept.
+    if pid <= 0 or pid >= 2**31 or pid == os.getpid():
         return False
     try:
         os.kill(pid, 0)

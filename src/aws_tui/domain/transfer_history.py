@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from aws_tui.fsync import fsync_directory
+
 Operation = Literal["copy", "move", "delete"]
 HistoryStatus = Literal["completed", "skipped", "failed", "cancelled", "outcome_unknown"]
 Publication = Literal["never_attempted", "possibly_published", "confirmed_terminal"]
@@ -337,16 +339,6 @@ def parse_metadata_json(raw: str) -> Any:
     return json.loads(raw, object_pairs_hook=unique_object)
 
 
-def fsync_directory(path: Path) -> None:
-    if os.name != "posix":
-        return
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 class TransferHistoryStore:
     """Serialized metadata storage; writes fail visibly, bad reads are skipped."""
 
@@ -403,10 +395,10 @@ class TransferHistoryStore:
                     stream.flush()
                     os.fsync(stream.fileno())
                 staging.replace(target)
-                fsync_directory(self.base_dir)
+                fsync_directory(self.base_dir, strict=True)
                 for expired in self._load_all()[self.retention_limit :]:
                     self._remove_owned(expired)
-                fsync_directory(self.base_dir)
+                fsync_directory(self.base_dir, strict=True)
             finally:
                 staging.unlink(missing_ok=True)
 
@@ -443,4 +435,4 @@ class TransferHistoryStore:
             for record in self._load_all():
                 if record.id not in exclude_ids:
                     self._remove_owned(record)
-            fsync_directory(self.base_dir)
+            fsync_directory(self.base_dir, strict=True)

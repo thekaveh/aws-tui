@@ -47,7 +47,6 @@ from aws_tui.domain.transfer_history import (
     descriptor_from_json,
     descriptor_to_json,
     ensure_private_directory,
-    fsync_directory,
     open_regular_metadata,
     parse_metadata_json,
     read_metadata,
@@ -301,7 +300,7 @@ class TransferJournal:
                     record = self._safe_state(path)
                     if record is not None and self._safe_state(path) == record:
                         self.purge(record.id)
-            fsync_directory(self._dir)
+            _fsync_directory(self._dir, strict=True)
 
     def _safe_state(self, path: Path) -> TransferHistoryRecord | None:
         try:
