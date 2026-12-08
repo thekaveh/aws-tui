@@ -15,6 +15,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 
 - An unreadable `~/.aws/config` or credentials file contributes no profiles, as the AWS CLI rejects it; the app reports the file as invalid instead of listing the profiles parsed before the bad line.
+- Demo S3 objects are 14 MB or less, so a demo download writes at most that much to disk. The largest seeded object was 1.3 GB, and the install guide's "142 MB" was wrong.
+
 ### Removed
 
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
@@ -113,6 +115,21 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Log and crash-dump redaction now covers a quoted `Authorization` value. Previously the credential after a quoted scheme could be printed.
 - Log and crash-dump redaction now covers `Authorization` headers written without a delimiter (`Authorization Bearer <token>`), the `Token` scheme (`Authorization: token <PAT>`), and credential schemes after a non-bare key (`api_key: Bearer <token>`, `headers.Authorization: Bearer <token>`).
 - A failed service-view content mount records its traceback in the application log, and a failure after its host was replaced is still logged.
+- Log and crash-dump redaction no longer leaves the tail of a bracketed value visible, such as `password=[ab]SECRETTAIL`, and ignores brackets inside quoted values.
+- A delete failure's message and toast redact credentials from the provider's error text.
+- A Glue column-statistics result that is partial says which columns are missing, instead of showing the rows that succeeded as the whole set.
+- An EMR submission that returns no job run id is reported as an unknown outcome, not as rejected settings, so the form says to retry with the same token.
+- A failed EMR submission that the open form shows inline releases its view model when the form closes, and a submission still in flight keeps the app's active-work guard until it settles.
+- EMR job run logs in follow mode keep following when a wide lag read hits the CloudWatch read limit. The lag window is read every 30 seconds, not every poll.
+- A conditional S3 multipart upload retries its parts and creates its upload with the retrying client. Only the final publish is a single attempt.
+- Doctor reports an SSO session whose access token has lapsed, but can be refreshed, as connected, which matches the app.
+- A connection save that finishes after Edit has reopened the form no longer closes the Edit form or discards its edits.
+- A credential retry refused because an operation is busy reports only the wait, not also that no pane uses the source.
+- The Athena save message describes the text that was saved, and hides once the editor has changed.
+- A provider switch whose listing is cancelled no longer keeps the previous provider's rows under the new provider.
+- Saving through a symlinked config file no longer changes the mode of the directory the link points into.
+- Stale SQL and export staging files are swept only when their names match the app's own staging names.
+
 
 ## [0.9.0] - 2026-11-12
 
