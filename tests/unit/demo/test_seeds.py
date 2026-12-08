@@ -9,6 +9,10 @@ from datetime import timedelta
 import pytest
 
 from aws_tui.demo.seeds import (
+    _DEV_OBJECTS,
+    _PROD_OBJECTS,
+    _SHARED_OBJECTS,
+    DEMO_MAX_OBJECT_BYTES,
     seeded_demo_athena,
     seeded_demo_emr,
     seeded_demo_fs,
@@ -495,3 +499,14 @@ async def test_seeded_object_downloads_and_previews_its_declared_size() -> None:
     session = await fs.open_preview(path, budget=PreviewBudget.start())
     assert session.snapshot.size == 2_140_000
     assert await session.read_range(2_000_000, 16) == bytes(16)
+
+
+def test_every_seeded_object_is_within_the_demo_size_ceiling() -> None:
+    """A demo download writes the object's full declared size to the user's disk.
+
+    The largest seed was 1.3 GB, which the install guide understated as 142 MB. Every seeded
+    object now stays under DEMO_MAX_OBJECT_BYTES.
+    """
+    sizes = [size for seeds in (_DEV_OBJECTS, _PROD_OBJECTS, _SHARED_OBJECTS) for _, size in seeds]
+
+    assert max(sizes) <= DEMO_MAX_OBJECT_BYTES
