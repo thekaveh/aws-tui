@@ -544,13 +544,10 @@ class ReadOnlySqlPolicy:
                 not isinstance(node.this, exp.Identifier) or _is_call_shaped(node)
             ):
                 raise QueryRejectedError("table functions are not allowed in a read-only query")
-            # LATERAL names its relation after the same parse: LATERAL system.query(...) is a
-            # table function too. A LATERAL subquery holds no function call at the relation.
-            if (
-                isinstance(node, exp.Lateral)
-                and node.this is not None
-                and not isinstance(node.this, exp.Subquery)
-                and any(isinstance(part, exp.Anonymous) for part in node.this.walk())
+            # A LATERAL target is a subquery or UNNEST. Anything else is a call: LATERAL system.query(...)
+            # and LATERAL execute('...') name the call, so the table-function check is not reached.
+            if isinstance(node, exp.Lateral) and not isinstance(
+                node.this, (exp.Subquery, exp.Unnest)
             ):
                 raise QueryRejectedError("table functions are not allowed in a read-only query")
 
