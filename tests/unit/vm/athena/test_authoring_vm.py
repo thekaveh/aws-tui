@@ -667,3 +667,16 @@ def test_owned_actions_cannot_form_a_shutdown_join_cycle(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr or "Owned shutdown actions did not drain"
+
+
+async def test_a_save_message_shows_while_the_editor_is_unchanged(tmp_path):
+    """The positive control for the message-hiding test: with no edit during the save, the message
+    the save set is shown.
+    """
+    vm, query, _ = make_authoring(tmp_path)
+    try:
+        query.set_sql("SELECT 1")
+        assert await vm.save_sql(tmp_path / "query.sql", confirm=yes)
+        assert vm.status_message.startswith("SQL file saved")
+    finally:
+        await close(vm, query)

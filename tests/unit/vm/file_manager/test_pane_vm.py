@@ -1462,3 +1462,28 @@ async def test_listing_notice_with_empty_folder_keeps_the_placeholder() -> None:
         "Hidden: 1 prefix with an empty path component: '/'. Inspect it with the AWS CLI."
     )
     pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pane_delete_failure_message_redacts_provider_text() -> None:
+    """The single-pane multi-entry delete message carried the raw provider text.
+
+    A provider error can carry a credential. The message now redacts it, as the dual-pane path does.
+    """
+
+    class _RefusingFS(InMemoryFS):
+        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
+            raise PermissionDeniedError("refused, password=[ab]SECRETTAIL")
+
+    fs = _RefusingFS()
+    await fs.write_stream(PathRef(("a.txt",)), _astream(b"a"))
+    await fs.write_stream(PathRef(("b.txt",)), _astream(b"b"))
+    pane = await _make_pane(fs)
+    for entry in pane.entries:
+        entry.set_marked(True)
+
+    with pytest.raises(ProviderError, match="failed to delete") as caught:
+        await pane.delete_marked()
+
+    assert "SECRETTAIL" not in str(caught.value)
+    pane.dispose()

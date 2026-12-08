@@ -1817,11 +1817,14 @@ async def test_a_lag_sweep_at_the_read_limit_is_skipped_and_the_follow_keeps_run
     original = fake.read_cloudwatch_events
     armed = False
 
+    wide_reads: list[dict] = []
+
     async def limited(**kwargs):
         if (
             armed
             and kwargs["end_time_ms"] - kwargs["start_time_ms"] > 2 * module._CW_POLL_WINDOW_MS
         ):
+            wide_reads.append(kwargs)
             raise ProviderError("CloudWatch log read limit exceeded")
         return await original(**kwargs)
 
@@ -1838,6 +1841,9 @@ async def test_a_lag_sweep_at_the_read_limit_is_skipped_and_the_follow_keeps_run
     ticks.put_nowait(None)
     await wait_until(lambda: "ERROR fresh" in vm.lines, what="fresh event after a skipped sweep")
 
+    # The lag sweep was attempted and skipped: without it the limit never fires, and the test
+    # would pass for the wrong reason.
+    assert wide_reads
     assert vm.following
     assert vm.failure_kind is None
     vm.stop_follow()

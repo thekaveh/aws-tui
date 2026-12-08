@@ -744,7 +744,7 @@ def test_a_lapsed_access_token_with_valid_refresh_material_is_ok_like_the_app(pa
     """Doctor read the lapsed cache expiry and said expired_sso for a session the app connects.
 
     The app probe reports a refreshable session as connected, and the live path refreshes it. The
-    doctor's cache verdict now agrees, and it reads no network or credential provider.
+    doctor's cache verdict now agrees with that.
     """
     from aws_tui.infra.connection_resolver import Connection
     from aws_tui.infra.doctor import _sso_result
