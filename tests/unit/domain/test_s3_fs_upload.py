@@ -595,6 +595,17 @@ async def test_conditional_create_uses_the_single_attempt_client(
     client.put_object.assert_awaited_once()
 
 
+def test_endpoint_without_userinfo_edits_only_the_userinfo() -> None:
+    """A re-serialised endpoint changed its identity, so a spelling accepted as given moved."""
+    from aws_tui.domain.s3_fs import endpoint_without_userinfo
+
+    assert endpoint_without_userinfo("HTTP://Minio:9000/") == "HTTP://Minio:9000/"
+    assert endpoint_without_userinfo("https://u:p@h:9000/x?y") == "https://h:9000/x?y"
+    assert endpoint_without_userinfo("http://a:b@[::1]:9000?") == "http://[::1]:9000?"
+    assert endpoint_without_userinfo("localhost:4566") == "localhost:4566"
+    assert endpoint_without_userinfo(None) is None
+
+
 def test_storage_identity_carries_no_endpoint_userinfo() -> None:
     """The storage identity was hashed into an on-disk fingerprint with an endpoint password.
 
@@ -650,13 +661,17 @@ async def test_an_http_client_failure_while_listing_is_reported_as_unreachable(
         await fs.list(PathRef.from_posix("/folder"))
 
 
-async def test_conditional_multipart_retries_its_parts_and_publishes_once(
+async def test_conditional_multipart_retries_only_its_parts_and_publishes_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every call of a conditional multipart write used the single-attempt client.
+    """The routing of a conditional multipart write: only the parts use the retrying client.
 
-    One transient error on a part then failed the whole copy. Only the completion is the final
-    write that must not retry; creating the upload and sending its parts use the retrying client.
+    Every call of a conditional multipart write used the single-attempt client, so one transient
+    error on a part failed the whole copy. Sending parts and aborting are idempotent and use the
+    retrying client. Creating the upload and the completion are not: a retried create that
+    succeeded first leaves an upload nothing aborts, and a retried completion finds its own earlier
+    success as a 412. Both stay single-attempt. The fakes never fail, so this checks routing, not
+    the retry itself.
     """
     retrying = _SuccessfulMultipartClient()
     publisher = _SuccessfulMultipartClient()
@@ -674,9 +689,9 @@ async def test_conditional_multipart_retries_its_parts_and_publishes_once(
     monkeypatch.setattr(fs, "_upload_client", publish_context)
     await fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
 
-    retrying.create_multipart_upload.assert_awaited_once()
     retrying.upload_part.assert_awaited_once()
-    publisher.create_multipart_upload.assert_not_awaited()
+    retrying.create_multipart_upload.assert_not_awaited()
+    publisher.create_multipart_upload.assert_awaited_once()
     publisher.upload_part.assert_not_awaited()
     publisher.complete_multipart_upload.assert_awaited_once_with(
         Bucket="bucket",

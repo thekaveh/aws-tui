@@ -7,13 +7,13 @@ import json
 import shlex
 from dataclasses import dataclass
 from enum import StrEnum
-from urllib.parse import urlsplit
 
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
     PermissionDeniedError,
     ProviderUnreachableError,
 )
+from aws_tui.domain.s3_fs import endpoint_without_userinfo
 from aws_tui.domain.transfer_history import TransferConnectionIdentity
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection
@@ -49,18 +49,6 @@ class RecoveryGuidance:
     retryable: bool
 
 
-def _endpoint_without_userinfo(endpoint: str | None) -> str | None:
-    """The endpoint with any userinfo removed, so a password never reaches the identity hash.
-
-    The storage identity strips it the same way; config loading refuses such endpoints, but the
-    routing identity is hashed on disk, so it does not rely on that.
-    """
-    if endpoint is None:
-        return None
-    parsed = urlsplit(endpoint)
-    return parsed._replace(netloc=parsed.netloc.rpartition("@")[2]).geturl()
-
-
 def connection_binding_identity(connection: Connection) -> ConnectionBindingIdentity:
     """Return the stable, non-secret routing identity of one connection.
 
@@ -76,7 +64,7 @@ def connection_binding_identity(connection: Connection) -> ConnectionBindingIden
         connection.region,
         connection.source,
         connection.profile,
-        _endpoint_without_userinfo(connection.endpoint_url),
+        endpoint_without_userinfo(connection.endpoint_url),
         connection.force_path_style,
         connection.verify_tls,
     )

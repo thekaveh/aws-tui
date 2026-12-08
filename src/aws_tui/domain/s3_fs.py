@@ -128,6 +128,26 @@ _MAX_LISTING_PAGES: int = 100
 _List = list
 
 
+def endpoint_without_userinfo(endpoint: str | None) -> str | None:
+    """The endpoint with any ``user:password@`` removed, and every other character kept.
+
+    The text is edited, not re-serialised, so a spelling that is accepted as given (an upper-case
+    scheme, a trailing ``?``) keeps the same identity. A fingerprint hashed from it must not change.
+    """
+    if endpoint is None:
+        return None
+    scheme, separator, rest = endpoint.partition("://")
+    if not separator:
+        return endpoint
+    end = min(
+        (index for index in (rest.find(mark) for mark in "/?#") if index >= 0), default=len(rest)
+    )
+    authority, tail = rest[:end], rest[end:]
+    if "@" not in authority:
+        return endpoint
+    return f"{scheme}{separator}{authority.rpartition('@')[2]}{tail}"
+
+
 class S3FS:
     """A FileSystemProvider over an S3 bucket (or service root).
 
@@ -196,11 +216,7 @@ class S3FS:
     def storage_identity(self) -> tuple[str, str | None, str | None, str]:
         # The identity is hashed into an on-disk transfer fingerprint, so it carries no
         # userinfo: a password in the endpoint must not be recoverable from that hash.
-        endpoint = self._endpoint_url
-        if endpoint is not None:
-            parsed = urlsplit(endpoint)
-            endpoint = parsed._replace(netloc=parsed.netloc.rpartition("@")[2]).geturl()
-        return ("s3", endpoint, self._bucket, self._prefix)
+        return ("s3", endpoint_without_userinfo(self._endpoint_url), self._bucket, self._prefix)
 
     def canonical_storage_path(
         self, path: PathRef
@@ -1683,8 +1699,9 @@ class S3FS:
         try:
             # The publish of a conditional write is a final write: a retried request that finds its
             # own earlier success gets a 412 and is reported as a conflict, so it gets one attempt.
-            # Creating the upload and sending its parts retry like any other request. Their client
-            # opens only when a multipart upload begins, so an empty conditional write opens one.
+            # Creating the upload gets one attempt too: a retried create that succeeded first leaves
+            # an upload nothing aborts. Sending parts and aborting are idempotent and retry. Their
+            # client opens only when a part or an abort needs it, so an empty write never opens it.
             conditional = _upload is not None or not overwrite
             async with AsyncExitStack() as stack:
                 publisher = await stack.enter_async_context(
@@ -1751,7 +1768,7 @@ class S3FS:
                             raise cancellation
                         return
                     create_task = asyncio.create_task(
-                        (await parts_client()).create_multipart_upload(
+                        publisher.create_multipart_upload(
                             Bucket=bucket, Key=key, **creation_metadata
                         )
                     )
