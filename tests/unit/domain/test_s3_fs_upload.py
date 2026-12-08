@@ -625,3 +625,41 @@ def test_every_http_client_failure_is_a_transport_failure() -> None:
     from aws_tui.domain.aws_transport import AWS_TRANSPORT_EXCEPTIONS
 
     assert issubclass(HTTPClientError, AWS_TRANSPORT_EXCEPTIONS)
+
+
+async def test_conditional_multipart_retries_its_parts_and_publishes_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every call of a conditional multipart write used the single-attempt client.
+
+    One transient error on a part then failed the whole copy. Only the completion is the final
+    write that must not retry; creating the upload and sending its parts use the retrying client.
+    """
+    retrying = _SuccessfulMultipartClient()
+    publisher = _SuccessfulMultipartClient()
+
+    @asynccontextmanager
+    async def retrying_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        yield retrying
+
+    @asynccontextmanager
+    async def publish_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        yield publisher
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", retrying_context)
+    monkeypatch.setattr(fs, "_upload_client", publish_context)
+    await fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
+
+    retrying.create_multipart_upload.assert_awaited_once()
+    retrying.upload_part.assert_awaited_once()
+    publisher.create_multipart_upload.assert_not_awaited()
+    publisher.upload_part.assert_not_awaited()
+    publisher.complete_multipart_upload.assert_awaited_once_with(
+        Bucket="bucket",
+        Key="key",
+        UploadId="upload-1",
+        MultipartUpload={"Parts": [{"ETag": '"etag-1"', "PartNumber": 1}]},
+        IfNoneMatch="*",
+    )
+    retrying.complete_multipart_upload.assert_not_awaited()

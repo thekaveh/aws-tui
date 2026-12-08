@@ -1681,11 +1681,22 @@ class S3FS:
                 progress(TransferProgress(bytes_transferred=bytes_written, bytes_total=total_size))
 
         try:
-            # A conditional create is a final write: a retried request that finds its own earlier
-            # success gets a 412 and is reported as a conflict, so it gets one attempt.
-            async with (
-                self._upload_client() if (_upload is not None or not overwrite) else self._client()
-            ) as s3:
+            # The publish of a conditional write is a final write: a retried request that finds its
+            # own earlier success gets a 412 and is reported as a conflict, so it gets one attempt.
+            # Creating the upload and sending its parts retry like any other request. Their client
+            # opens only when a multipart upload begins, so an empty conditional write opens one.
+            conditional = _upload is not None or not overwrite
+            async with AsyncExitStack() as stack:
+                publisher = await stack.enter_async_context(
+                    self._upload_client() if conditional else self._client()
+                )
+                part_clients: list[Any] = [] if conditional else [publisher]
+
+                async def parts_client() -> Any:
+                    if not part_clients:
+                        part_clients.append(await stack.enter_async_context(self._client()))
+                    return part_clients[0]
+
                 upload_id: str | None = None
                 try:
                     chunk = await reader.read(part_size)
@@ -1706,7 +1717,7 @@ class S3FS:
                             put_args["IfNoneMatch"] = "*"
                         if _upload is not None:
                             _upload.publication.attempted = True
-                        put_task = asyncio.create_task(s3.put_object(**put_args))
+                        put_task = asyncio.create_task(publisher.put_object(**put_args))
                         try:
                             put_response, put_cancelled = await _drain_publication_task(put_task)
                         except BaseException as exc:
@@ -1731,7 +1742,7 @@ class S3FS:
                             cancellation = asyncio.CancelledError()
                             if publication is None:
                                 await _rollback_cancelled_upload(
-                                    s3,
+                                    publisher,
                                     bucket=bucket,
                                     key=key,
                                     response=put_response,
@@ -1740,7 +1751,9 @@ class S3FS:
                             raise cancellation
                         return
                     create_task = asyncio.create_task(
-                        s3.create_multipart_upload(Bucket=bucket, Key=key, **creation_metadata)
+                        (await parts_client()).create_multipart_upload(
+                            Bucket=bucket, Key=key, **creation_metadata
+                        )
                     )
                     try:
                         created = await asyncio.shield(create_task)
@@ -1778,7 +1791,7 @@ class S3FS:
                                 "S3 multipart upload exceeded 10,000 parts; provide total_size "
                                 "so aws-tui can choose a valid part size"
                             )
-                        response = await s3.upload_part(
+                        response = await (await parts_client()).upload_part(
                             Bucket=bucket,
                             Key=key,
                             UploadId=upload_id,
@@ -1819,7 +1832,7 @@ class S3FS:
                     if _upload is not None:
                         _upload.publication.attempted = True
                     complete_task = asyncio.create_task(
-                        s3.complete_multipart_upload(**complete_args)
+                        publisher.complete_multipart_upload(**complete_args)
                     )
                     try:
                         complete_response, complete_cancelled = await _drain_publication_task(
@@ -1848,7 +1861,7 @@ class S3FS:
                         cancellation = asyncio.CancelledError()
                         if publication is None:
                             await _rollback_cancelled_upload(
-                                s3,
+                                publisher,
                                 bucket=bucket,
                                 key=key,
                                 response=complete_response,
@@ -1862,7 +1875,7 @@ class S3FS:
                         current = asyncio.current_task()
                         cancellation_count = current.cancelling() if current is not None else 0
                         abort_task = asyncio.create_task(
-                            s3.abort_multipart_upload(
+                            (await parts_client()).abort_multipart_upload(
                                 Bucket=bucket,
                                 Key=key,
                                 UploadId=upload_id,
