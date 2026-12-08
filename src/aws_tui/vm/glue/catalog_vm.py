@@ -213,7 +213,7 @@ class GlueCatalogVM(IsolatedComponentVM):
 
     @property
     def statistics_incomplete_text(self) -> str | None:
-        """Why some columns have no statistics, when the computed set is partial."""
+        """Why some columns could not be loaded, when the statistics set is partial."""
         return self._statistics_incomplete_text
 
     @property

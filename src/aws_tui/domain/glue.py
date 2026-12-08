@@ -523,14 +523,14 @@ class GlueClient:
         # rendering as "no statistics".
         if not rows and first_error is not None:
             raise first_error
-        # Each computed column has one row, so the shortfall is the columns with no statistics. The
-        # error text is a fixed category with a redaction marker, so the count is what the user needs.
+        # Each computed column has one row. The shortfall includes columns a failed batch never
+        # requested, so "could not be loaded" is the accurate phrase for all of them.
         missing = len(columns) - len(rows)
         incomplete = rows and first_error is not None and missing > 0
         return ColumnStatisticsResult(
             tuple(rows),
             incomplete_reason=(
-                f"{missing} of {len(columns)} columns have no statistics" if incomplete else None
+                f"{missing} of {len(columns)} columns could not be loaded" if incomplete else None
             ),
         )
 

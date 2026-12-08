@@ -117,11 +117,11 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A failed service-view content mount records its traceback in the application log, and a failure after its host was replaced is still logged.
 - Log and crash-dump redaction no longer leaves the tail of a bracketed value visible, such as `password=[ab]SECRETTAIL`, and ignores brackets inside quoted values.
 - A delete failure's message and toast redact credentials from the provider's error text, in the file manager and the S3 connections panel.
-- A Glue column-statistics result that is partial says how many columns have no statistics, instead of showing the rows that succeeded as the whole set.
+- A Glue column-statistics result that is partial says how many columns could not be loaded, instead of showing the rows that succeeded as the whole set.
 - An EMR submission that returns no job run id is reported as an unknown outcome, not as rejected settings, so the form says to check the run list.
 - A failed EMR submission that the open form shows inline releases its view model when the form closes, and a submission still in flight keeps the app's active-work guard until it settles.
-- EMR job run logs in follow mode keep following when a wide lag read hits the CloudWatch read limit. The lag window is read every 30 seconds, not every poll.
-- A conditional S3 multipart upload retries its parts and creates its upload with the retrying client. Only the final publish is a single attempt.
+- EMR job run logs in follow mode keep following when a wide lag read hits the CloudWatch read limit. The lag window is read every 30 seconds, not every poll. A skipped lag read can miss events CloudWatch ingests late.
+- A conditional S3 multipart upload retries its parts. Its create and its final publish are single attempts, because a retried create or publish can leave an orphaned upload or a false conflict.
 - Doctor reports an SSO session whose access token has lapsed, but can be refreshed, as connected, which matches the app.
 - A connection save that finishes after Edit has reopened the form no longer closes the Edit form or discards its edits.
 - A credential retry refused because an operation is busy reports only the wait, not also that no pane uses the source. A retry that cannot be applied because the pane changed says so.

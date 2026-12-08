@@ -2034,10 +2034,10 @@ def test_a_partial_statistics_row_names_the_shortfall_beside_the_count() -> None
         "2",
         state=PaneState.IDLE,
         error_text=None,
-        note="1 of 3 columns have no statistics",
+        note="1 of 3 columns could not be loaded",
     )
 
-    assert row.value == "2 (incomplete: 1 of 3 columns have no statistics)"
+    assert row.value == "2 (incomplete: 1 of 3 columns could not be loaded)"
 
     complete = _supplement_value("Statistics", "3", state=PaneState.IDLE, error_text=None)
     assert complete.value == "3"

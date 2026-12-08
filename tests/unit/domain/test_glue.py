@@ -662,9 +662,11 @@ async def test_get_column_statistics_keeps_earlier_batches_when_a_later_one_is_t
         _client_error("ThrottlingException", operation="GetColumnStatisticsForTable"),
     ]
 
-    result = (await client.get_column_statistics(ref, columns)).rows
+    result = await client.get_column_statistics(ref, columns)
 
-    assert result == (ColumnStatistics("column_0", "bigint", NOW, (("NumberOfNulls", "2"),)),)
+    assert result.rows == (ColumnStatistics("column_0", "bigint", NOW, (("NumberOfNulls", "2"),)),)
+    # The 100 columns of the failed batch and the one never requested are not loaded.
+    assert result.incomplete_reason == "100 of 101 columns could not be loaded"
     assert glue.get_column_statistics_for_table.await_count == 2
 
 
@@ -898,7 +900,7 @@ async def test_get_column_statistics_keeps_the_columns_that_succeeded() -> None:
 
     assert [row.column_name for row in result.rows] == ["computed"]
     # The kept rows are not the whole set: the reason says so, and it does not echo the secret.
-    assert result.incomplete_reason is not None
+    assert result.incomplete_reason == "1 of 2 columns could not be loaded"
     assert "column-secret" not in result.incomplete_reason
 
 
