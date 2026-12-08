@@ -113,8 +113,8 @@ class S3ConnectionsPanel(Widget):
         """Build the body's children as constructed widget instances.
 
         Safe to call OUTSIDE compose() (no context-manager state required).
+        Advancing the edit generation is the caller's decision (``refresh_rows``), not a side effect.
         """
-        self._edit_generation += 1
         # Rows require metadata only. A locked keychain must not prevent the
         # user from opening Settings; malformed configuration still needs a
         # guarded compose path.
@@ -196,15 +196,20 @@ class S3ConnectionsPanel(Widget):
         children.append(_AddButton("+ Add s3-compatible connection", id="add-populated"))
         return children
 
-    async def refresh_rows(self) -> None:
+    async def refresh_rows(self, *, invalidate_edits: bool = True) -> None:
         """Tear down + re-render the body container after a CRUD op.
 
         ``remove_children()`` returns an ``AwaitRemove``; awaiting it
         ensures the old widgets are fully unmounted before the new ones
         are mounted, preventing ``DuplicateIds`` errors.
+
+        A save passes ``invalidate_edits=False``: a newer Edit that is still
+        loading is not stale because a save finished, and bumping the
+        generation would discard it without opening its form.
         """
-        self._edit_generation += 1
-        self._set_read_status("")
+        if invalidate_edits:
+            self._edit_generation += 1
+            self._set_read_status("")
         body = self.query_one("#panel-body", Vertical)
         await body.remove_children()
         await body.mount_all(self._render_children())
@@ -391,15 +396,22 @@ class S3ConnectionsPanel(Widget):
         entry = self._vm.entry_from_form(event.form)
         # The keychain and the config file run in a worker, so the message loop keeps handling
         # keys and the form's own controls while a prompt or lock is pending.
-        self._save_submitted(event, form, entry, form.intent_revision)
+        self._save_submitted(event, form, entry, form.intent_revision, self._edit_generation)
 
-    def _form_is_live(self, form: ConnectionFormInline, revision: int) -> bool:
-        """The panel, its form and this save's form intent are still current.
+    def _form_is_live(self, form: ConnectionFormInline, revision: int, generation: int) -> bool:
+        """The panel, its form and this save's intent are still current.
 
-        Add and Edit reopen the same widget while a save is pending, advancing its revision. A save
-        that finishes after that must not close, or mark, the newer intent's form.
+        Add and Edit reopen the same widget while a save is pending, advancing its revision. An Edit
+        that is still loading has not reopened the form yet, so it advances only the panel's edit
+        generation. A save that finishes after either must not close, or mark, the newer intent's
+        form.
         """
-        return self.is_attached and form.is_attached and form.intent_revision == revision
+        return (
+            self.is_attached
+            and form.is_attached
+            and form.intent_revision == revision
+            and self._edit_generation == generation
+        )
 
     @work(exclusive=False, group="s3-connections-save")
     async def _save_submitted(
@@ -408,13 +420,14 @@ class S3ConnectionsPanel(Widget):
         form: ConnectionFormInline,
         entry: ConnectionEntry,
         revision: int,
+        generation: int,
     ) -> None:
         if event.mode == "add":
             try:
                 await self._vm.add_async(entry)
             except ValueError:
                 # Duplicate name — keep form open, mark the field invalid.
-                if self._form_is_live(form, revision):
+                if self._form_is_live(form, revision, generation):
                     form.mark_name_invalid()
                 if self.is_attached:
                     self._surface_error_toast(
@@ -429,7 +442,7 @@ class S3ConnectionsPanel(Widget):
                 # the error so they understand why it didn't save.
                 # ``clear_submitting()`` re-arms the re-entrancy flag so the
                 # user can retry after fixing the underlying problem.
-                if self._form_is_live(form, revision):
+                if self._form_is_live(form, revision, generation):
                     form.clear_submitting()
                 if self.is_attached:
                     self._surface_error_toast(
@@ -448,13 +461,13 @@ class S3ConnectionsPanel(Widget):
                         "Could not save: the edit form did not report which connection it was editing.",
                         toast_id="edit-error-missing-original-name",
                     )
-                if self._form_is_live(form, revision):
+                if self._form_is_live(form, revision, generation):
                     form.clear_submitting()
                 return
             try:
                 await self._vm.update_async(event.original_name, entry)
             except Exception as exc:
-                if self._form_is_live(form, revision):
+                if self._form_is_live(form, revision, generation):
                     form.clear_submitting()
                 if self.is_attached:
                     self._surface_error_toast(
@@ -463,10 +476,10 @@ class S3ConnectionsPanel(Widget):
                     )
                 return
         # Persistence succeeded — close the form and refresh the list.
-        if self._form_is_live(form, revision):
+        if self._form_is_live(form, revision, generation):
             form.close()
         try:
-            await self.refresh_rows()
+            await self.refresh_rows(invalidate_edits=False)
         except Exception as exc:
             if self.is_attached:
                 self._surface_error_toast(

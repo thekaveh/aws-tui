@@ -567,3 +567,133 @@ async def test_a_delete_failure_toast_redacts_the_provider_text(
         assert "SECRETTAIL" not in toasts[0]
     finally:
         s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_save_finishing_while_edit_loads_does_not_discard_the_edit(tmp_path: Path) -> None:
+    """A save that finished while a newer Edit was still loading bumped the edit generation, so
+    the Edit's load found itself stale and opened nothing, and the click did nothing.
+    """
+    import asyncio
+
+    from textual.widgets import Input
+
+    release_add, release_find = asyncio.Event(), asyncio.Event()
+    hub = new_hub()
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(_entry("beta"))
+    resolver = ConnectionResolver(config_store=store)
+    s3_vm = S3ConnectionsVM(
+        resolver=resolver, config_store=store, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+    s3_vm.construct()
+    original_add = s3_vm.add_async
+    original_find = s3_vm.find_by_name_async
+
+    async def gated_add(entry):  # type: ignore[no-untyped-def]
+        await release_add.wait()
+        return await original_add(entry)
+
+    async def gated_find(name):  # type: ignore[no-untyped-def]
+        await release_find.wait()
+        return await original_find(name)
+
+    s3_vm.add_async = gated_add  # type: ignore[method-assign]
+    s3_vm.find_by_name_async = gated_find  # type: ignore[method-assign]
+    panel = S3ConnectionsPanel(vm=s3_vm, hub=hub)
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            await pilot.pause()
+            form = panel.query_one(ConnectionFormInline)
+            form.open_for_add()
+            await pilot.pause()
+            form.post_message(
+                ConnectionFormSubmitted(
+                    form=S3CompatForm(
+                        name="gamma",
+                        endpoint_url="http://localhost:9999",
+                        region="us-east-1",
+                        access_key_id="K",
+                        secret_access_key="S",
+                        force_path_style=True,
+                        verify_tls=True,
+                    ),
+                    mode="add",
+                    original_name=None,
+                )
+            )
+            await pilot.pause()
+            panel._on_edit_clicked("beta")
+            await pilot.pause()
+
+            release_add.set()
+            await _settle_until(
+                lambda: any(entry.name == "gamma" for entry in store.load().connections.values()),
+                pilot,
+                what="the pending add to persist",
+            )
+            await _settle_until(lambda: _saves_settled(pilot), pilot, what="the save to finish")
+            release_find.set()
+
+            name_input = pilot.app.query_one("#form-name", Input)
+            await _settle_until(
+                lambda: name_input.value == "beta",
+                pilot,
+                what="the Edit form to open for beta after the save finished",
+            )
+            assert form.has_class("-open")
+    finally:
+        s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_save_failure_toast_redacts_the_provider_text(tmp_path: Path, monkeypatch) -> None:
+    """A save that failed with a provider error showed the raw exception in its toast."""
+    store = ConfigStore(path=tmp_path / "config.toml")
+    resolver = ConnectionResolver(config_store=store)
+    hub = new_hub()
+    s3_vm = S3ConnectionsVM(
+        resolver=resolver, config_store=store, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+    s3_vm.construct()
+
+    async def refused(_entry) -> None:  # type: ignore[no-untyped-def]
+        raise OSError("disk refused password=[ab]SECRETTAIL")
+
+    s3_vm.add_async = refused  # type: ignore[method-assign]
+    panel = S3ConnectionsPanel(vm=s3_vm, hub=hub)
+    toasts: list[str] = []
+    surface_toast = panel._surface_error_toast
+
+    def recording_toast(message: str, **kwargs: object) -> None:
+        toasts.append(message)
+        surface_toast(message, **kwargs)  # type: ignore[arg-type]
+
+    panel._surface_error_toast = recording_toast  # type: ignore[method-assign]
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            await pilot.pause()
+            form = panel.query_one(ConnectionFormInline)
+            form.open_for_add()
+            await pilot.pause()
+            form.post_message(
+                ConnectionFormSubmitted(
+                    form=S3CompatForm(
+                        name="fresh",
+                        endpoint_url="http://localhost:9999",
+                        region="us-east-1",
+                        access_key_id="K",
+                        secret_access_key="S",
+                        force_path_style=True,
+                        verify_tls=True,
+                    ),
+                    mode="add",
+                    original_name=None,
+                )
+            )
+            await _settle_until(lambda: bool(toasts), pilot, what="the save failure toast")
+
+        assert toasts[0].startswith("Could not save 'fresh': ")
+        assert "SECRETTAIL" not in toasts[0]
+    finally:
+        s3_vm.dispose()
