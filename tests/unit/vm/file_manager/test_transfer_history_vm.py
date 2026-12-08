@@ -1359,3 +1359,26 @@ async def test_overlapping_loads_keep_the_newer_result(tmp_path, monkeypatch):
     assert [record.id for record in vm.records] == [tid]
     await vm.shutdown()
     dual.dispose()
+
+
+@pytest.mark.parametrize("entry_count", [1, 2])
+async def test_delete_failure_message_redacts_secrets_from_the_provider(
+    tmp_path, monkeypatch, entry_count
+):
+    """Provider text can carry a credential. The raised message must not repeat it."""
+    dual, _, _, source, _ = await make_dual(tmp_path)
+    names = [TRANSFER_NAME, "b.txt"][:entry_count]
+    for name in names:
+        (source / name).write_bytes(b"payload")
+    await dual.left.refresh()
+    dual.left.select_all_command.execute()
+
+    async def delete(path, **kwargs):
+        raise PermissionDeniedError("refused, password=[ab]SECRETTAIL")
+
+    monkeypatch.setattr(dual.left.provider, "delete", delete)
+    with pytest.raises(PermissionDeniedError if entry_count == 1 else ProviderError) as caught:
+        await dual.delete_in_focused()
+
+    assert "SECRETTAIL" not in str(caught.value)
+    assert "password=[REDACTED]" in str(caught.value)

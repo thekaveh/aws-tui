@@ -32,6 +32,7 @@ from aws_tui.domain.cross_fs import ConflictResolution, CrossFsCopy, CrossFsMove
 from aws_tui.domain.filesystem import EntryKind, FileSystemProvider, PathRef, ProviderError
 from aws_tui.domain.transfer_history import TransferHistoryDescriptor
 from aws_tui.domain.transfer_journal import TransferJournal
+from aws_tui.infra.redaction import redact_text
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
@@ -584,11 +585,14 @@ class DualPaneVM(IsolatedComponentVM):
             first_name, first_exc = failures[0]
             if len(failures) == 1:
                 raise type(first_exc)(
-                    f"failed to delete {first_name!r}: {first_exc}"
+                    redact_text(f"failed to delete {first_name!r}: {first_exc}")
                 ) from first_exc
             names = ", ".join(name for name, _ in failures)
             raise ProviderError(
-                f"failed to delete {len(failures)} of {len(targets)} entries: {names}; first failure: {first_exc}"
+                redact_text(
+                    f"failed to delete {len(failures)} of {len(targets)} entries: {names}; "
+                    f"first failure: {first_exc}"
+                )
             ) from first_exc
 
     async def _mark_transfer_completed(self, transfer_id: str, entry: EntryVM) -> None:

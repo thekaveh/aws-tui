@@ -6508,7 +6508,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 toast_id="delete-failed",
                 subject="Transfer",
-                message=f"delete failed: {exc}",
+                message=f"delete failed: {redact_text(str(exc))}",
             )
         finally:
             self._refresh_transfer_history()

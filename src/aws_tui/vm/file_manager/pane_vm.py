@@ -1164,11 +1164,14 @@ class PaneVM(IsolatedComponentVM):
             first_name, first_exc = failures[0]
             if len(failures) == 1:
                 raise type(first_exc)(
-                    f"failed to delete {first_name!r}: {first_exc}"
+                    redact_text(f"failed to delete {first_name!r}: {first_exc}")
                 ) from first_exc
             names = ", ".join(n for n, _ in failures)
             raise ProviderError(
-                f"failed to delete {len(failures)} of {len(targets)} entries: {names}; first failure: {first_exc}"
+                redact_text(
+                    f"failed to delete {len(failures)} of {len(targets)} entries: {names}; "
+                    f"first failure: {first_exc}"
+                )
             ) from first_exc
 
     async def make_directory(self, name: str) -> None:
