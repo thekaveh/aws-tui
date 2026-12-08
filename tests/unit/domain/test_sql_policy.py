@@ -806,3 +806,35 @@ def test_table_function_passthrough_cannot_smuggle_a_write() -> None:
     with pytest.raises(QueryRejectedError, match="table functions"):
         policy.validate("SELECT * FROM TABLE(system.query(query => 'DELETE FROM t'))")
     assert policy.validate("SELECT * FROM db.t")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM system.query(query => 'DELETE FROM t')",
+        "SELECT * FROM my_fn('DELETE FROM t')",
+        "SELECT * FROM \"TABLE\"(system.query(query => 'DELETE FROM t'))",
+        "SELECT * FROM t CROSS JOIN system.query(query => 'DROP TABLE t')",
+    ],
+)
+def test_any_table_function_relation_is_refused(sql: str) -> None:
+    """The earlier refusal named only TABLE(...), so system.query and other functions passed."""
+    from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
+
+    with pytest.raises(QueryRejectedError, match="table functions"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM t",
+        "SELECT count(*), upper(name) FROM db.t WHERE id IN (SELECT id FROM u)",
+        "SELECT x FROM UNNEST(ARRAY[1, 2]) AS t(x)",
+        "SELECT * FROM t CROSS JOIN UNNEST(ARRAY[1]) AS u(y)",
+    ],
+)
+def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
+    from aws_tui.domain.sql_policy import ReadOnlySqlPolicy
+
+    assert ReadOnlySqlPolicy().validate(sql)
