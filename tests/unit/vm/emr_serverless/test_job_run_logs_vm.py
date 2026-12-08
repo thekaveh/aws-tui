@@ -1777,11 +1777,69 @@ async def test_follow_keeps_an_event_ingested_minutes_after_its_timestamp(monkey
         event=CloudWatchLogEvent("lagged", late_timestamp, base + 5_000, "ERROR lagged"),
     )
     clock[0] = base + 5_000
-    ticks.put_nowait(None)
-    await wait_until(lambda: vm.last_successful_read_at_ms == base + 5_000, what="lagged poll")
-    assert "ERROR lagged" in vm.lines
+    from aws_tui.vm.emr_serverless.job_run_logs_vm import _CW_LAG_EVERY_POLLS
+
+    # The wide lookback is read once per _CW_LAG_EVERY_POLLS polls, so the lag sweep has to run.
+    for _ in range(_CW_LAG_EVERY_POLLS):
+        ticks.put_nowait(None)
+    await wait_until(lambda: "ERROR lagged" in vm.lines, what="lag sweep")
     vm.stop_follow()
     with pytest.raises(asyncio.CancelledError):
         await task
     await vm.shutdown()
     vm.dispose()
+
+
+async def test_a_lag_sweep_at_the_read_limit_is_skipped_and_the_follow_keeps_running(monkeypatch):
+    """A busy job can exceed the read limit over the wide lag window.
+
+    The follow stopped on that error. The lag sweep is skipped instead, and fresh events still arrive.
+    """
+    from aws_tui.domain.emr_cloudwatch_logs import CloudWatchLogEvent
+    from aws_tui.domain.filesystem import ProviderError
+    from aws_tui.vm.emr_serverless import job_run_logs_vm as module
+    from tests.helpers import wait_until
+
+    vm, fake, names = _cw_vm(monkeypatch)
+    base = 400_000
+    clock = [base]
+    monkeypatch.setattr(module, "_now_ms", lambda: clock[0])
+    monkeypatch.setattr(module, "_CW_LAG_EVERY_POLLS", 1)
+    ticks = asyncio.Queue()
+
+    async def sleep(_delay):
+        await ticks.get()
+
+    monkeypatch.setattr(module, "_sleep", sleep)
+    fake._cloudwatch_events[("/aws/emr-serverless", names[0])] = (
+        CloudWatchLogEvent("start", base - 60_000, base - 60_000, "ERROR boundary"),
+    )
+    original = fake.read_cloudwatch_events
+    armed = False
+
+    async def limited(**kwargs):
+        if (
+            armed
+            and kwargs["end_time_ms"] - kwargs["start_time_ms"] > 2 * module._CW_POLL_WINDOW_MS
+        ):
+            raise ProviderError("CloudWatch log read limit exceeded")
+        return await original(**kwargs)
+
+    monkeypatch.setattr(fake, "read_cloudwatch_events", limited)
+    task = asyncio.create_task(vm.follow())
+    await wait_until(lambda: vm.state is LogsState.READY, what="initial boundary event")
+    armed = True
+    fake.append_cloudwatch_event(
+        log_group_name="/aws/emr-serverless",
+        stream_name=names[0],
+        event=CloudWatchLogEvent("fresh", base + 1_000, base + 1_000, "ERROR fresh"),
+    )
+    clock[0] = base + 2_000
+    ticks.put_nowait(None)
+    await wait_until(lambda: "ERROR fresh" in vm.lines, what="fresh event after a skipped sweep")
+
+    assert vm.following
+    assert vm.failure_kind is None
+    vm.stop_follow()
+    with pytest.raises(asyncio.CancelledError):
+        await task

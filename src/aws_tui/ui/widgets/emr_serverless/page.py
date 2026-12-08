@@ -564,8 +564,9 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
         finally:
             if modal.is_attached and modal.is_active:
                 modal.action_cancel()
-            # A submission that started may still be in flight; its settle callback disposes.
-            if not modal.submission_started:
+            # A submission that started may still be in flight; its settle callback disposes. A
+            # failure the open form showed inline has no settle callback, so the form's close does.
+            if not modal.submission_started or modal.inline_failure_shown:
                 vm.dispose()
 
     def _settle_new_job(
@@ -681,8 +682,9 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
         finally:
             if modal.is_attached and modal.is_active:
                 modal.action_cancel()
-            # A submission that started may still be in flight; its settle callback disposes.
-            if not modal.submission_started:
+            # A submission that started may still be in flight; its settle callback disposes. A
+            # failure the open form showed inline has no settle callback, so the form's close does.
+            if not modal.submission_started or modal.inline_failure_shown:
                 clone_vm.dispose()
 
     def _settle_clone(

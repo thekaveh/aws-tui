@@ -742,7 +742,9 @@ class EmrServerlessClient:
         # A missing id is not a rejection: AWS may already have queued the run.
         job_run_id = resp.get("jobRunId") if isinstance(resp, dict) else None
         if not isinstance(job_run_id, str) or not job_run_id:
-            raise ValidationError(
+            # The outcome is unknown, not rejected: the form tells the user to retry with the
+            # same token, and this error is not a ValidationError that says the settings are wrong.
+            raise ProviderUnreachableError(
                 "AWS returned no job run id; the job may have started, "
                 "so check the run list before retrying"
             )

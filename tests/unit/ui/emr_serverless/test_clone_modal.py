@@ -735,3 +735,87 @@ async def test_a_failed_submission_after_the_form_closed_reports_once() -> None:
     finally:
         release.set()
         vm.dispose()
+
+
+async def test_an_inline_failure_is_flagged_so_closing_the_form_releases_the_view_model() -> None:
+    """A failure the open form shows inline has no settle callback, so nothing disposed the VM.
+
+    The page disposes a view model whose submission failed inline when the form closes, and this
+    flag is how it knows.
+    """
+    import asyncio
+
+    from aws_tui.domain.filesystem import ProviderError
+
+    settled: list[tuple[str | None, str | None]] = []
+    vm = _make_vm()
+
+    async def submit() -> str:
+        raise ProviderError("the job was refused")
+
+    vm.submit = submit
+    try:
+        host = _CloneModalHostApp(
+            vm, MessageHub(), on_settled=lambda new_id, error: settled.append((new_id, error))
+        )
+        async with host.run_test() as pilot:
+            modal = pilot.app.screen
+            modal.action_review()
+            await modal.submit_job()
+            for _ in range(200):
+                if modal.inline_failure_shown:
+                    break
+                await asyncio.sleep(0.01)
+
+            assert modal.inline_failure_shown
+            assert settled == []
+    finally:
+        vm.dispose()
+
+
+async def test_an_in_flight_submission_stays_visible_to_the_app_after_the_form_closes() -> None:
+    """Closing the form cancelled the only worker that held an in-flight AWS call.
+
+    The active-work guard reads the app's workers, so after the close it saw nothing and let the
+    user navigate while the job was still being submitted. The app now holds a worker until the
+    call settles.
+    """
+    import asyncio
+    import contextlib
+
+    started, release = asyncio.Event(), asyncio.Event()
+    vm = _make_vm()
+
+    async def submit() -> str:
+        started.set()
+        await release.wait()
+        return "r-accepted"
+
+    vm.submit = submit
+    try:
+        host = _CloneModalHostApp(vm, MessageHub())
+        async with host.run_test() as pilot:
+            modal = pilot.app.screen
+            modal.action_review()
+            submitting = asyncio.create_task(modal.submit_job())
+            await asyncio.wait_for(started.wait(), timeout=5)
+            modal.action_cancel()
+            await pilot.pause()
+            submitting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await submitting
+            await pilot.pause()
+
+            held = [w for w in host.workers if w.group == "emr-clone-submit"]
+            assert held
+            assert not any(w.is_finished for w in held)
+
+            release.set()
+            for _ in range(200):
+                if all(w.is_finished for w in held):
+                    break
+                await asyncio.sleep(0.01)
+            assert all(w.is_finished for w in held)
+    finally:
+        release.set()
+        vm.dispose()

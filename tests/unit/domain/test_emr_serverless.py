@@ -589,7 +589,7 @@ async def test_start_job_run_without_job_run_id_warns_that_the_job_may_have_star
     stub = _StubClient()
     stub.start_job_run.return_value = {"ResponseMetadata": {"HTTPStatusCode": 200}}
     client = EmrServerlessClient(session=_StubSession(stub))  # type: ignore[arg-type]
-    with pytest.raises(ValidationError) as excinfo:
+    with pytest.raises(ProviderUnreachableError) as excinfo:
         await client.start_job_run(
             "00abc",
             execution_role_arn="arn",
