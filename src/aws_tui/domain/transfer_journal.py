@@ -331,7 +331,8 @@ class TransferJournal:
                 # A wall clock that steps back is ordinary; only a different zone is corruption.
                 if timestamp.utcoffset() != started.utcoffset():
                     return None
-                updated = timestamp
+                # A wall clock that steps back keeps the latest stamp, never an earlier one.
+                updated = max(updated, timestamp)
                 if line.get("kind") == "attempted":
                     attempted = True
                 elif line.get("kind") == "destination":

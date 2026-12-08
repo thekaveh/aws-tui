@@ -413,3 +413,41 @@ async def test_renaming_a_marked_entry_keeps_its_mark_under_the_new_name() -> No
     marked = [entry.entry.name for entry in vm.entries if entry.is_marked]
     assert marked == ["alpha-renamed.txt"]
     vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_provider_swap_does_not_keep_the_old_providers_rows() -> None:
+    """A swap cancelled before its listing returned kept the previous provider's rows.
+
+    The pane was then bound to the new provider while it still showed the old provider's names,
+    so a mark or delete acted on entries the user had not been shown. A swap now drops those rows
+    before its listing starts.
+    """
+    import asyncio
+
+    old = await _seed()
+    new = await _seed()
+    vm = PaneVM(provider=old, hub=MessageHub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    await vm.setup()
+    assert vm.entries
+    started, release = asyncio.Event(), asyncio.Event()
+    original_list = new.list
+
+    async def blocked_list(path: PathRef):  # type: ignore[no-untyped-def]
+        started.set()
+        await release.wait()
+        return await original_list(path)
+
+    new.list = blocked_list  # type: ignore[method-assign]
+    try:
+        swap = asyncio.create_task(vm.swap_provider(new, identity_label="B", path_protocol=""))
+        await started.wait()
+        swap.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await swap
+
+        assert vm.entries == ()
+        assert vm.state is PaneState.EMPTY
+    finally:
+        release.set()

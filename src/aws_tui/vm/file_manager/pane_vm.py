@@ -981,6 +981,8 @@ class PaneVM(IsolatedComponentVM):
         that existed when the App tracked keys in separate instance vars.
         """
         self._provider = provider
+        # The rows on screen are the old provider's. A cancelled swap must not keep them.
+        self._entries_path = None
         if identity_label is not None:
             self._identity_label = identity_label
         if path_protocol is not None:

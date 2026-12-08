@@ -6494,6 +6494,21 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 self._file_confirmation_invalidated()
                 return
             await delete_in_focused()
+        except asyncio.CancelledError:
+            # Cancelled by navigation or a worker-group cancel. Report it, then cancel as asked.
+            with contextlib.suppress(Exception):
+                ctx.log_sink.info(
+                    "app.delete.cancelled",
+                    file_count=len(targets),
+                    **_mutation_log_context(dual),
+                )
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Transfer",
+                    message="delete was cancelled before it finished",
+                    toast_id="delete-cancelled",
+                )
+            raise
         except Exception as exc:
             ctx.log_sink.error(
                 "app.delete.failed",

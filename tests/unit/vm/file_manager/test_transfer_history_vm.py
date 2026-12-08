@@ -1382,3 +1382,62 @@ async def test_delete_failure_message_redacts_secrets_from_the_provider(
 
     assert "SECRETTAIL" not in str(caught.value)
     assert "password=[REDACTED]" in str(caught.value)
+
+
+async def test_a_failed_write_under_cancellation_reports_the_lost_record_before_cancelling() -> (
+    None
+):
+    """A terminal write that failed while its owner was cancelled was not reported.
+
+    The owner was cancelled, so the failure surfaced only as the cancellation, and the notice
+    that a record could not be saved never reached the user.
+    """
+    from aws_tui.vm.file_manager.transfer_runtime import OwnedDiskOperations
+
+    reported: list[bool] = []
+    disk = OwnedDiskOperations(on_failure=lambda: reported.append(True))
+    started, release = threading.Event(), threading.Event()
+
+    def failing_write() -> None:
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    caller = asyncio.create_task(disk.call(failing_write))
+    await asyncio.to_thread(started.wait, 5)
+    caller.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    assert reported == [True]
+
+
+async def test_labels_of_live_transfers_survive_the_label_cap(tmp_path) -> None:
+    """Eviction took the oldest remembered label, even when that transfer was still running.
+
+    Pending transfers are registered before they run, so a live label could be the oldest and was
+    dropped, and its direction lost. Only released transfers are evicted now.
+    """
+    from aws_tui.vm.file_manager import transfer_runtime
+
+    dual, _, _, _, _ = await make_dual(tmp_path)
+    runtime = dual.transfer_runtime
+    try:
+        live = await runtime.begin(
+            source_uri="/live-source", destination_uri="/live-destination", bytes_total=1
+        )
+        for index in range(transfer_runtime._MAX_REMEMBERED_LABELS + 8):
+            tid = await runtime.begin(
+                source_uri=f"/source-{index}",
+                destination_uri=f"/destination-{index}",
+                bytes_total=1,
+            )
+            runtime.release(tid)
+
+        assert live in runtime._labels
+        assert runtime._labels[live] == ("/live-source", "/live-destination")
+        assert len(runtime._labels) == transfer_runtime._MAX_REMEMBERED_LABELS
+    finally:
+        await dual.shutdown()
+        dual.dispose()

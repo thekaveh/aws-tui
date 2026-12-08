@@ -327,3 +327,50 @@ async def test_discarding_a_candidate_whose_shutdown_is_cancelled_still_propagat
         await app._discard_staged_service_recovery(_Candidate())
 
     assert disposed == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_delete_is_logged_and_noticed_and_still_propagates(monkeypatch) -> None:
+    """A delete cancelled by navigation was dropped without a log line or a notice.
+
+    The runner caught only Exception, so the cancellation left no trace, unlike a copy or move.
+    It is logged and noticed now, and the cancellation still propagates.
+    """
+    logged: list[str] = []
+    toasts: list[str] = []
+
+    class _Log:
+        def error(self, event: str, **fields: object) -> None:
+            del fields
+            logged.append(event)
+
+        def info(self, event: str, **fields: object) -> None:
+            del fields
+            logged.append(event)
+
+    async def cancelled_delete() -> None:
+        raise asyncio.CancelledError
+
+    def record_notice(stack: object, **kwargs: object) -> None:
+        del stack
+        toasts.append(str(kwargs.get("toast_id")))
+
+    monkeypatch.setattr(app_module.notifications, "advise", record_notice)
+    monkeypatch.setattr(AwsTuiApp, "_refresh_transfer_history", lambda self: None)
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            log_sink=_Log(),
+            root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+        ),
+    )
+    dual = SimpleNamespace(delete_in_focused=cancelled_delete)
+
+    with pytest.raises(asyncio.CancelledError):
+        await app._run_delete(dual, None, [object()], False, lambda: True)
+
+    assert "app.delete.cancelled" in logged
+    assert "app.delete.failed" not in logged
+    assert "delete-cancelled" in toasts
