@@ -282,7 +282,13 @@ def _sso_result(connection: Connection, profile: str, key: str, paths: DoctorPat
         # never accept the probe's non-SSO CONNECTED shortcut as freshness.
         if session._sso_cache_key_for_profile(profile) == cache_file.stem:
             probe = session.probe_token(replace(connection, profile=profile))
-            if probe.state != TokenState.CONNECTED or probe.expires_at is not None:
+            # A refreshable session is connected: the same probe the app uses reports it so, and the
+            # live path refreshes the access token. Reading the lapsed cache expiry would disagree.
+            if (
+                probe.state != TokenState.CONNECTED
+                or probe.expires_at is not None
+                or probe.refreshable
+            ):
                 return {
                     TokenState.CONNECTED: "ok",
                     TokenState.EXPIRED: "expired_sso",

@@ -50,6 +50,9 @@ class TokenState(StrEnum):
 class TokenProbeResult:
     state: TokenState
     expires_at: datetime | None = None
+    # True when the access token has lapsed but the cached refresh material is still valid, so
+    # the live path refreshes it. The probe reports that as connected, without an expiry.
+    refreshable: bool = False
 
 
 class AuthExpiredError(Exception):
@@ -139,7 +142,7 @@ class AwsSession:
                 # botocore refreshes an expired access token from the cached refresh token while
                 # the client registration is valid. That session is not expired; the live path
                 # performs the refresh and reports any real failure.
-                return TokenProbeResult(state=TokenState.CONNECTED)
+                return TokenProbeResult(state=TokenState.CONNECTED, refreshable=True)
             return TokenProbeResult(state=TokenState.EXPIRED, expires_at=expires_at)
         return TokenProbeResult(state=TokenState.CONNECTED, expires_at=expires_at)
 
