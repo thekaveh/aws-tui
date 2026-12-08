@@ -1849,3 +1849,51 @@ async def test_a_lag_sweep_at_the_read_limit_is_skipped_and_the_follow_keeps_run
     vm.stop_follow()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+async def test_a_lag_sweep_denied_access_fails_the_follow_instead_of_being_skipped(monkeypatch):
+    """Only a read-limit error skips a lag sweep. Any other error is the follow's failure: a denial
+    skipped as if it were a limit would hide that the follow can no longer read the log.
+    """
+    from aws_tui.domain.emr_cloudwatch_logs import CloudWatchLogEvent
+    from aws_tui.domain.filesystem import PermissionDeniedError
+    from aws_tui.vm.emr_serverless import job_run_logs_vm as module
+    from tests.helpers import wait_until
+
+    vm, fake, names = _cw_vm(monkeypatch)
+    base = 400_000
+    clock = [base]
+    monkeypatch.setattr(module, "_now_ms", lambda: clock[0])
+    monkeypatch.setattr(module, "_CW_LAG_EVERY_POLLS", 1)
+    ticks = asyncio.Queue()
+
+    async def sleep(_delay):
+        await ticks.get()
+
+    monkeypatch.setattr(module, "_sleep", sleep)
+    fake._cloudwatch_events[("/aws/emr-serverless", names[0])] = (
+        CloudWatchLogEvent("start", base - 60_000, base - 60_000, "ERROR boundary"),
+    )
+    original = fake.read_cloudwatch_events
+    armed = False
+
+    async def denied_on_wide_reads(**kwargs):
+        if (
+            armed
+            and kwargs["end_time_ms"] - kwargs["start_time_ms"] > 2 * module._CW_POLL_WINDOW_MS
+        ):
+            raise PermissionDeniedError("denied")
+        return await original(**kwargs)
+
+    monkeypatch.setattr(fake, "read_cloudwatch_events", denied_on_wide_reads)
+    task = asyncio.create_task(vm.follow())
+    await wait_until(lambda: vm.state is LogsState.READY, what="initial boundary event")
+    armed = True
+    ticks.put_nowait(None)
+    await wait_until(lambda: not vm.following, what="the follow to stop on the denial")
+
+    assert vm.failure_kind is not None
+    # The follow ends by itself on the failure, so its task finishes rather than being cancelled.
+    await asyncio.wait_for(task, timeout=5)
+    await vm.shutdown()
+    vm.dispose()

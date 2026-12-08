@@ -88,21 +88,28 @@ def test_beginning_an_export_removes_a_stage_left_by_an_exited_writer(tmp_path: 
 
 
 @posix_only
-def test_sweep_never_treats_a_non_ascii_or_oversized_digit_string_as_a_pid(tmp_path: Path) -> None:
-    """Arabic-Indic digits pass str.isdigit(), and an oversized number overflows os.kill.
-
-    Either would have swept a file whose owner was never identified, or raised out of the sweep
-    and failed the save that ran it. Only an ASCII pid below the limit is probed.
+def test_sweep_never_treats_a_non_ascii_digit_string_as_a_pid(tmp_path: Path) -> None:
+    """Arabic-Indic digits pass str.isdigit() and int() reads them as a pid, so the sweep probed an
+    owner that was never identified and removed a file that was not a stage of this app.
     """
     arabic = tmp_path / ".config-\u0661\u0662\u0663-aaaa.toml.tmp"
     arabic.write_bytes(b"not a stage")
+
+    removed = sweep_orphaned_stages(tmp_path, ".config-", ".toml.tmp")
+
+    assert removed == 0
+    assert arabic.exists()
+
+
+@posix_only
+def test_sweep_never_probes_an_oversized_digit_string_as_a_pid(tmp_path: Path) -> None:
+    """A pid too large for os.kill raised out of the sweep, and the save that ran it failed."""
     oversized = tmp_path / ".config-99999999999999999999-bbbb.toml.tmp"
     oversized.write_bytes(b"not a stage")
 
     removed = sweep_orphaned_stages(tmp_path, ".config-", ".toml.tmp")
 
     assert removed == 0
-    assert arabic.exists()
     assert oversized.exists()
 
 

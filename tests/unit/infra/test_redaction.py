@@ -307,7 +307,7 @@ def test_redact_text_does_not_print_the_tail_of_a_bracketed_value() -> None:
     assert "ab" not in out
 
 
-def test_redact_text_keeps_the_text_after_a_bracketed_value_separated_by_a_space() -> None:
+def test_redact_text_keeps_the_text_after_a_space_that_follows_a_bracketed_value() -> None:
     out = redact_text("secret=[x]WJALRtail next")
 
     assert "WJALRtail" not in out
@@ -326,9 +326,7 @@ def test_redact_text_ignores_brackets_inside_a_quoted_value() -> None:
 def test_redact_text_skips_an_escaped_quote_inside_a_quoted_container_value() -> None:
     out = redact_text('secret={"k": "a\\"}b"} tail')
 
-    assert "a\\" not in out
-    assert "b" not in out.replace("REDACTED", "")
-    assert out.endswith(" tail")
+    assert out == "secret=[REDACTED] tail"
 
 
 def test_redact_text_does_not_print_text_attached_to_a_bracketed_value_with_a_space() -> None:

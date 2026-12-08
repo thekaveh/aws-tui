@@ -357,6 +357,7 @@ def test_byte_count_rolls_over_at_the_displayed_boundary() -> None:
     assert format_byte_count(1023) == "1023 B"
     assert format_byte_count(1024) == "1.0 K"
     assert format_byte_count(1 << 50) == "1.0 P"
+    assert format_byte_count(1 << 60) == "1.0 E"
 
 
 @pytest.mark.asyncio
