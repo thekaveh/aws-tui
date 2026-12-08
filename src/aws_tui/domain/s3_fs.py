@@ -132,6 +132,9 @@ _List = list
 def endpoint_without_userinfo(endpoint: str | None) -> str | None:
     """The endpoint with any ``user:password@`` removed, and every other character kept.
 
+    A credential must be percent-encoded in the URL, as any URL requires: a raw ``#``, ``/`` or ``?``
+    ends the authority, so the part after it is not treated as userinfo.
+
     The text is edited, not re-serialised, so a spelling that is accepted as given (an upper-case
     scheme, a trailing ``?``) keeps the identity the released build records for it, byte for byte.
     """
@@ -1701,8 +1704,9 @@ class S3FS:
             # The publish of a conditional write is a final write: a retried request that finds its
             # own earlier success gets a 412 and is reported as a conflict, so it gets one attempt.
             # Creating the upload gets one attempt too: a retried create that succeeded first leaves
-            # an upload nothing aborts. Sending parts and aborting are idempotent and retry. Their
-            # client opens only when a part or an abort needs it, so an empty write never opens it.
+            # an upload nothing aborts. Sending parts is idempotent and retries; its client opens only
+            # when a part is sent, so an empty write never opens it. Aborting uses the publisher, which
+            # is already open, so a cancel before any part still aborts the upload.
             conditional = _upload is not None or not overwrite
             async with AsyncExitStack() as stack:
                 publisher = await stack.enter_async_context(
@@ -1893,7 +1897,7 @@ class S3FS:
                         current = asyncio.current_task()
                         cancellation_count = current.cancelling() if current is not None else 0
                         abort_task = asyncio.create_task(
-                            (await parts_client()).abort_multipart_upload(
+                            publisher.abort_multipart_upload(
                                 Bucket=bucket,
                                 Key=key,
                                 UploadId=upload_id,

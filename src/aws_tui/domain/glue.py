@@ -523,16 +523,17 @@ class GlueClient:
         # rendering as "no statistics".
         if not rows and first_error is not None:
             raise first_error
-        # Each computed column has one row. The shortfall includes columns a failed batch never
-        # requested, so "could not be loaded" is the accurate phrase for all of them.
+        # Each computed column has one row. A shortfall after an error includes the columns a failed
+        # batch never requested, so "could not be loaded" is accurate. A shortfall in a successful
+        # response is columns Glue did not return, which have no statistics as far as the user sees.
         missing = len(columns) - len(rows)
-        incomplete = rows and first_error is not None and missing > 0
-        return ColumnStatisticsResult(
-            tuple(rows),
-            incomplete_reason=(
-                f"{missing} of {len(columns)} columns could not be loaded" if incomplete else None
-            ),
-        )
+        reason: str | None = None
+        if rows and missing > 0:
+            if first_error is not None:
+                reason = f"{missing} of {len(columns)} columns could not be loaded"
+            else:
+                reason = f"{missing} of {len(columns)} columns have no statistics"
+        return ColumnStatisticsResult(tuple(rows), incomplete_reason=reason)
 
     async def _list_jobs_page_operation(
         self,
