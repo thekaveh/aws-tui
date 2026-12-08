@@ -65,7 +65,7 @@ async def test_a_busy_retry_is_not_also_reported_as_no_pane(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("service_id", ["s3", "athena"])
+@pytest.mark.parametrize("service_id", ["s3", "athena", "glue", "emr-serverless"])
 async def test_a_source_hosted_in_no_pane_reports_no_pane_to_the_handler(service_id) -> None:
     """The producers returned None for "no pane" as well as for "busy", so the notice was lost."""
     connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
@@ -160,4 +160,48 @@ async def test_an_s3_retry_the_pane_changed_under_says_so(monkeypatch) -> None:
     )
 
     assert result is None
-    assert toasts == ["The pane changed during the retry; retry the credentials again."]
+    assert toasts == ["The view changed during the retry; retry the credentials again."]
+
+
+def test_announce_retry_not_applied_speaks_for_the_same_source_only(monkeypatch) -> None:
+    """A view change on the same source must be announced; a source that moved on stays silent."""
+    toasts: list[str] = []
+    monkeypatch.setattr(
+        app_module.notifications, "advise", lambda _stack, **kw: toasts.append(kw["message"])
+    )
+    app = object.__new__(app_module.AwsTuiApp)
+    app._source_revision = 1  # type: ignore[attr-defined]
+    app._app_ctx = SimpleNamespace(  # type: ignore[attr-defined]
+        root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+    )
+
+    app._announce_retry_not_applied(1)
+    app._announce_retry_not_applied(0)
+
+    assert toasts == ["The view changed during the retry; retry the credentials again."]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_the_caller_already_swallowed_does_not_cancel_the_discard() -> None:
+    """The discard compared the cumulative cancel count, so a cancel the caller had swallowed made
+    an internal shutdown cancel re-raise into the caller.
+    """
+    import asyncio
+    import contextlib
+
+    class _Candidate:
+        async def shutdown(self) -> None:
+            raise asyncio.CancelledError
+
+        def dispose(self) -> None:
+            return None
+
+    app = object.__new__(app_module.AwsTuiApp)
+    current = asyncio.current_task()
+    assert current is not None
+    current.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        # Swallowed here: the task's cancelling() count stays raised.
+        await asyncio.sleep(0)
+
+    await app._discard_staged_service_recovery(_Candidate())

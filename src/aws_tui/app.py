@@ -5203,6 +5203,21 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if isinstance(message, ConnectionChangedMessage):
             self._source_revision += 1
 
+    def _announce_retry_not_applied(self, revision: int) -> None:
+        """Say a credential retry did not apply because the view changed under it.
+
+        A source that moved on (a different connection) stays silent: the user has left it. A view
+        change on the same source would otherwise end with no sign that the retry had no effect.
+        """
+        if self._source_revision != revision:
+            return
+        notifications.advise(
+            self._app_ctx.root_vm.chrome.toast_stack,
+            subject="Auth",
+            message="The view changed during the retry; retry the credentials again.",
+            toast_id="credential-recovery-stale",
+        )
+
     def _credential_recovery_is_current(
         self,
         *,
@@ -5359,6 +5374,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         ):
             if isinstance(recovery, _StagedServiceRecovery):
                 await self._discard_staged_service_recovery(recovery.vm)
+            self._announce_retry_not_applied(revision)
             return
 
         if isinstance(recovery, _StagedServiceRecovery):
@@ -5380,6 +5396,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 async with self.service_navigation.service_lock:
                     if not is_current():
                         await self._discard_staged_service_recovery(recovery.vm)
+                        self._announce_retry_not_applied(revision)
                         return
                     if not await self._commit_staged_service_recovery(
                         recovery,
@@ -5596,6 +5613,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     async def _discard_staged_service_recovery(self, candidate: object) -> None:
         """Drain and dispose an off-screen candidate that was not adopted."""
+        current = asyncio.current_task()
+        # The count on entry: a cancel the caller already swallowed stays in the cumulative count.
+        entry_cancellations = current.cancelling() if current is not None else 0
         shutdown = getattr(candidate, "shutdown", None)
         cancelled = False
         if callable(shutdown):
@@ -5610,9 +5630,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 pass
         with contextlib.suppress(Exception):
             candidate.dispose()  # type: ignore[attr-defined]
-        current = asyncio.current_task()
-        # Only the caller's own cancellation is re-raised; re-raising the other one would cancel it.
-        if cancelled and current is not None and current.cancelling():
+        # Only a cancellation the caller received during this discard is re-raised; re-raising the
+        # other one would cancel the caller.
+        if cancelled and current is not None and current.cancelling() > entry_cancellations:
             raise asyncio.CancelledError
 
     async def _commit_staged_service_recovery(
@@ -5870,16 +5890,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             service_id="s3",
             hosted=hosted,
         ):
+            self._announce_retry_not_applied(revision)
             return None
         if not all(pane.can_commit_provider_recovery(candidate) for pane, candidate in staged):
-            # The pane changed during the staged listing, so the retry was not applied. Say so; the
-            # user is still on this source and can retry.
-            notifications.advise(
-                self._app_ctx.root_vm.chrome.toast_stack,
-                subject="Auth",
-                message="The pane changed during the retry; retry the credentials again.",
-                toast_id="credential-recovery-stale",
-            )
+            # The pane changed during the staged listing, so the retry was not applied.
+            self._announce_retry_not_applied(revision)
             return None
         for pane, candidate in staged:
             pane.commit_provider_recovery(candidate)
@@ -6234,7 +6249,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 toast_id=f"{operation}-failed",
                 subject="Transfer",
-                message=f"{operation} failed: {exc}",
+                message=f"{operation} failed: {redact_text(str(exc))}",
             )
         finally:
             self._refresh_transfer_history()
@@ -6412,7 +6427,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 toast_id="file-mutation-failed",
                 subject="Transfer",
-                message=f"{operation} failed: {exc}",
+                message=f"{operation} failed: {redact_text(str(exc))}",
             )
 
     async def action_delete(self) -> None:
