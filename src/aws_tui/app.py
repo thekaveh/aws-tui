@@ -5869,7 +5869,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             revision=revision,
             service_id="s3",
             hosted=hosted,
-        ) or not all(pane.can_commit_provider_recovery(candidate) for pane, candidate in staged):
+        ):
+            return None
+        if not all(pane.can_commit_provider_recovery(candidate) for pane, candidate in staged):
+            # The pane changed during the staged listing, so the retry was not applied. Say so; the
+            # user is still on this source and can retry.
+            notifications.advise(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Auth",
+                message="The pane changed during the retry; retry the credentials again.",
+                toast_id="credential-recovery-stale",
+            )
             return None
         for pane, candidate in staged:
             pane.commit_provider_recovery(candidate)

@@ -1441,3 +1441,32 @@ async def test_labels_of_live_transfers_survive_the_label_cap(tmp_path) -> None:
     finally:
         await dual.shutdown()
         dual.dispose()
+
+
+async def test_a_lost_record_under_cancellation_is_reported_by_the_runtime(tmp_path) -> None:
+    """The disk wrapper's feedback is wired into the runtime, so the user sees the notice.
+
+    Removing the wiring left the wrapper test passing, because it supplied its own callback.
+    """
+    dual, _, _, _, _ = await make_dual(tmp_path)
+    runtime = dual.transfer_runtime
+    started, release = threading.Event(), threading.Event()
+
+    def failing_write() -> None:
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    try:
+        caller = asyncio.create_task(runtime.disk.call(failing_write))
+        await asyncio.to_thread(started.wait, 5)
+        caller.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        assert runtime.error_text == "Transfer history could not be saved."
+    finally:
+        release.set()
+        await dual.shutdown()
+        dual.dispose()

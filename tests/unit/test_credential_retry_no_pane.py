@@ -62,3 +62,37 @@ async def test_a_busy_retry_is_not_also_reported_as_no_pane(monkeypatch) -> None
     await app._recover_active_source()
 
     assert toasts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ["s3", "athena"])
+async def test_a_source_hosted_in_no_pane_reports_no_pane_to_the_handler(service_id) -> None:
+    """The producers returned None for "no pane" as well as for "busy", so the notice was lost."""
+    connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
+    app = object.__new__(app_module.AwsTuiApp)
+
+    result = await app._refresh_source_for_credential_recovery(
+        connection=connection,
+        resolved=connection,
+        revision=0,
+        service_id=service_id,
+        hosted=object(),
+    )
+
+    assert result is app_module._NO_PANE_FOR_SOURCE
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_source_service_reports_no_pane_to_the_handler() -> None:
+    connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
+    app = object.__new__(app_module.AwsTuiApp)
+
+    result = await app._refresh_source_for_credential_recovery(
+        connection=connection,
+        resolved=connection,
+        revision=0,
+        service_id="not-a-source",
+        hosted=object(),
+    )
+
+    assert result is app_module._NO_PANE_FOR_SOURCE
