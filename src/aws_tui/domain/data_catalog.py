@@ -173,6 +173,18 @@ class ColumnStatistics:
         object.__setattr__(self, "values", tuple(sorted(self.values, key=lambda item: item[0])))
 
 
+@dataclass(frozen=True, slots=True)
+class ColumnStatisticsResult:
+    """The statistics that were computed, and why the set is incomplete when it is.
+
+    A partial answer keeps its rows, so the pane can say that some columns are missing rather than
+    showing the rows as the whole set.
+    """
+
+    rows: tuple[ColumnStatistics, ...]
+    incomplete_reason: str | None = None
+
+
 __all__ = [
     "CatalogRef",
     "Column",

@@ -17,6 +17,7 @@ from aws_tui.domain.aws_transport import AWS_TRANSPORT_EXCEPTIONS
 from aws_tui.domain.data_catalog import (
     Column,
     ColumnStatistics,
+    ColumnStatisticsResult,
     DatabaseRef,
     DatabaseSummary,
     PartitionSummary,
@@ -374,9 +375,9 @@ class GlueClient:
         self,
         ref: TableRef,
         columns: Sequence[str],
-    ) -> tuple[ColumnStatistics, ...]:
+    ) -> ColumnStatisticsResult:
         if not columns:
-            return ()
+            return ColumnStatisticsResult(())
         return await _run_glue_operation(
             lambda: self._get_column_statistics_operation(ref, columns)
         )
@@ -489,7 +490,7 @@ class GlueClient:
         self,
         ref: TableRef,
         columns: Sequence[str],
-    ) -> tuple[ColumnStatistics, ...]:
+    ) -> ColumnStatisticsResult:
         rows: list[ColumnStatistics] = []
         first_error: ProviderError | None = None
         async with await self._aws_session.client(self._connection, "glue") as client:
@@ -522,6 +523,10 @@ class GlueClient:
         # rendering as "no statistics".
         if not rows and first_error is not None:
             raise first_error
+        return ColumnStatisticsResult(
+            tuple(rows),
+            incomplete_reason=str(first_error) if rows and first_error is not None else None,
+        )
         return tuple(rows)
 
     async def _list_jobs_page_operation(
