@@ -697,3 +697,78 @@ async def test_a_save_failure_toast_redacts_the_provider_text(tmp_path: Path, mo
         assert "SECRETTAIL" not in toasts[0]
     finally:
         s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_delete_during_a_pending_save_does_not_strand_the_save_form(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Delete advanced the edit generation, which the save read as a newer intent. The form then
+    stayed open in its submitting state after the save succeeded: Save was disabled and Cancel did
+    nothing, until Add or Edit was clicked.
+    """
+    import asyncio
+
+    from textual.widgets import Button
+
+    from aws_tui.ui.widgets.settings import s3_connections_panel as panel_module
+
+    release_add = asyncio.Event()
+    hub = new_hub()
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(_entry("beta"))
+    resolver = ConnectionResolver(config_store=store)
+    s3_vm = S3ConnectionsVM(
+        resolver=resolver, config_store=store, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+    s3_vm.construct()
+    original_add = s3_vm.add_async
+
+    async def gated_add(entry):  # type: ignore[no-untyped-def]
+        await release_add.wait()
+        return await original_add(entry)
+
+    async def declined(*_args, **_kwargs) -> bool:
+        return False
+
+    s3_vm.add_async = gated_add  # type: ignore[method-assign]
+    monkeypatch.setattr(panel_module, "ask_with_scratch_confirmation", declined)
+    panel = S3ConnectionsPanel(vm=s3_vm, hub=hub)
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            await pilot.pause()
+            form = panel.query_one(ConnectionFormInline)
+            form.open_for_add()
+            await pilot.pause()
+            form.post_message(
+                ConnectionFormSubmitted(
+                    form=S3CompatForm(
+                        name="gamma",
+                        endpoint_url="http://localhost:9999",
+                        region="us-east-1",
+                        access_key_id="K",
+                        secret_access_key="S",
+                        force_path_style=True,
+                        verify_tls=True,
+                    ),
+                    mode="add",
+                    original_name=None,
+                )
+            )
+            await pilot.pause()
+            delete_button = panel.query(".row-chip-delete").first()
+            assert isinstance(delete_button, Button)
+            delete_button.press()
+            await pilot.pause()
+
+            release_add.set()
+            await _settle_until(
+                lambda: any(entry.name == "gamma" for entry in store.load().connections.values()),
+                pilot,
+                what="the pending add to persist",
+            )
+            await _settle_until(lambda: _saves_settled(pilot), pilot, what="the save to finish")
+
+            assert not form.has_class("-open")
+    finally:
+        s3_vm.dispose()

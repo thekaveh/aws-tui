@@ -89,6 +89,9 @@ class S3ConnectionsPanel(Widget):
         # character. Rebuilt on every render in ``_render_children``.
         self._id_to_name: dict[str, str] = {}
         self._edit_generation = 0
+        # Advanced only when the form is reopened for a different intent (Add or Edit). A save compares
+        # against it; Delete and list refreshes do not reopen the form, so they must not strand a save.
+        self._intent_generation = 0
         self._edit_form_revision: int | None = None
 
     @property
@@ -221,6 +224,7 @@ class S3ConnectionsPanel(Widget):
 
     def _on_add_clicked(self) -> None:
         self._edit_generation += 1
+        self._intent_generation += 1
         self._set_read_status("")
         form = self.query_one(ConnectionFormInline)
         form.open_for_add()
@@ -247,6 +251,7 @@ class S3ConnectionsPanel(Widget):
         if name not in self._id_to_name.values():
             return
         self._edit_generation += 1
+        self._intent_generation += 1
         form = self.query_one(ConnectionFormInline)
         self._edit_form_revision = form.intent_revision
         self._set_read_status("Loading connection. Unlock the keychain if prompted.")
@@ -396,7 +401,7 @@ class S3ConnectionsPanel(Widget):
         entry = self._vm.entry_from_form(event.form)
         # The keychain and the config file run in a worker, so the message loop keeps handling
         # keys and the form's own controls while a prompt or lock is pending.
-        self._save_submitted(event, form, entry, form.intent_revision, self._edit_generation)
+        self._save_submitted(event, form, entry, form.intent_revision, self._intent_generation)
 
     def _form_is_live(self, form: ConnectionFormInline, revision: int, generation: int) -> bool:
         """The panel, its form and this save's intent are still current.
@@ -410,7 +415,7 @@ class S3ConnectionsPanel(Widget):
             self.is_attached
             and form.is_attached
             and form.intent_revision == revision
-            and self._edit_generation == generation
+            and self._intent_generation == generation
         )
 
     @work(exclusive=False, group="s3-connections-save")

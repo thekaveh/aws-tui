@@ -684,10 +684,7 @@ async def test_closing_the_form_does_not_abandon_an_accepted_submission() -> Non
             with contextlib.suppress(asyncio.CancelledError):
                 await submitting
             release.set()
-            for _ in range(200):
-                if settled:
-                    break
-                await asyncio.sleep(0.01)
+            await wait_until(lambda: bool(settled), what="the submission to settle")
             assert finished == ["r-accepted"]
             assert settled == [("r-accepted", None)]
     finally:
@@ -725,10 +722,7 @@ async def test_a_failed_submission_after_the_form_closed_reports_once() -> None:
             with contextlib.suppress(asyncio.CancelledError):
                 await submitting
             release.set()
-            for _ in range(200):
-                if settled:
-                    break
-                await asyncio.sleep(0.01)
+            await wait_until(lambda: bool(settled), what="the submission to settle")
             assert len(settled) == 1
             assert settled[0][0] is None
             assert settled[0][1]
@@ -743,7 +737,6 @@ async def test_an_inline_failure_is_flagged_so_closing_the_form_releases_the_vie
     The page disposes a view model whose submission failed inline when the form closes, and this
     flag is how it knows.
     """
-    import asyncio
 
     from aws_tui.domain.filesystem import ProviderError
 
@@ -762,10 +755,7 @@ async def test_an_inline_failure_is_flagged_so_closing_the_form_releases_the_vie
             modal = pilot.app.screen
             modal.action_review()
             await modal.submit_job()
-            for _ in range(200):
-                if modal.inline_failure_shown:
-                    break
-                await asyncio.sleep(0.01)
+            await wait_until(lambda: modal.inline_failure_shown, what="the inline failure")
 
             assert modal.inline_failure_shown
             assert settled == []
@@ -811,10 +801,9 @@ async def test_an_in_flight_submission_stays_visible_to_the_app_after_the_form_c
             assert not any(w.is_finished for w in held)
 
             release.set()
-            for _ in range(200):
-                if all(w.is_finished for w in held):
-                    break
-                await asyncio.sleep(0.01)
+            await wait_until(
+                lambda: all(w.is_finished for w in held), what="the held submission to finish"
+            )
             assert all(w.is_finished for w in held)
     finally:
         release.set()
