@@ -2828,3 +2828,47 @@ async def test_durable_run_propagates_process_control_raised_while_it_waits(
     # Let the scheduled task run to completion so the test leaves no pending work.
     await asyncio.sleep(0)
     await asyncio.sleep(0)
+
+
+async def test_an_interrupt_while_the_drained_task_runs_still_retrieves_its_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The interrupted wait re-raised, and the drained mutation then failed unretrieved.
+
+    Its failure was reported by the event loop as never retrieved. The failure is now read when
+    the task finishes, after the interrupt has propagated.
+    """
+    import gc
+
+    from aws_tui.domain import cross_fs
+
+    release = asyncio.Event()
+
+    async def operation() -> None:
+        await release.wait()
+        raise RuntimeError("mutation failed after the interrupt")
+
+    calls: list[int] = []
+
+    async def interrupted_shield(awaitable: object) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        await asyncio.sleep(0)
+
+    reported: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    monkeypatch.setattr(cross_fs.asyncio, "shield", interrupted_shield)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            await cross_fs._durably_run(operation())
+        release.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(None)
+
+    assert not [context for context in reported if "never retrieved" in str(context.get("message"))]

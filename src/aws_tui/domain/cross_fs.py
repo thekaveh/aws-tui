@@ -105,6 +105,12 @@ class _OwnedStage:
     manifest: tuple[StageManifestEntry, ...] = ()
 
 
+def _read_outcome(task: asyncio.Task[object]) -> None:
+    """Retrieve an abandoned task's failure, so it is not reported as never retrieved."""
+    if not task.cancelled():
+        task.exception()
+
+
 async def _durably_run(
     operation: Coroutine[Any, Any, object],
 ) -> _DurableResult:
@@ -124,8 +130,11 @@ async def _durably_run(
         except BaseException:
             # The task finished with its own failure, which is read below. A
             # failure while the task is still pending came from outside it, such
-            # as a KeyboardInterrupt, and must not be swallowed.
+            # as a KeyboardInterrupt, and must not be swallowed. The task is not
+            # cancelled, since a mutation may be half applied: it runs on, and its
+            # outcome is read when it finishes so no failure goes unretrieved.
             if not task.done():
+                task.add_done_callback(_read_outcome)
                 raise
     error: BaseException | None = None
     value: object | None = None
