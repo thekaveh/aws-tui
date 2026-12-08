@@ -228,6 +228,32 @@ async def test_edit_during_save_keeps_new_text_dirty_against_written_text(tmp_pa
         await close(vm, query)
 
 
+async def test_a_save_message_is_hidden_once_the_editor_moved_on_during_the_write(tmp_path):
+    """The save message was stamped with the editor revision at the time it was set.
+
+    Text typed while the write was pending then made "SQL file saved" show beside text the save
+    never wrote. The message now carries the revision the save started with.
+    """
+    files = GatedFiles()
+    vm, query, _ = make_authoring(tmp_path, files=files)
+    saving = None
+    path = tmp_path / "query.sql"
+    try:
+        query.set_sql("SELECT 1")
+        saving = asyncio.create_task(vm.save_sql(path, confirm=yes))
+        await wait_until(files.entered.is_set, what="SQL file worker started")
+        query.set_sql("SELECT 2")
+        files.release.set()
+        assert await saving
+        assert path.read_text() == "SELECT 1"
+        assert vm.status_message == ""
+    finally:
+        files.release.set()
+        if saving is not None:
+            await asyncio.gather(saving, return_exceptions=True)
+        await close(vm, query)
+
+
 @pytest.mark.parametrize("after_publish", [False, True])
 async def test_cancelled_save_drains_and_acknowledges_actual_publication(tmp_path, after_publish):
     files = GatedFiles(after_publish=after_publish)
