@@ -339,6 +339,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         self._selected_table_name = None
         self._table_detail = None
         self._column_statistics = ()
+        self._statistics_incomplete_text = None
         self._replace_table_pager(database_name)
         self._replace_partition_pager(None)
         self._tables_error_text = None
@@ -806,6 +807,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         self._selected_table_name = None
         self._table_detail = None
         self._column_statistics = ()
+        self._statistics_incomplete_text = None
         self._replace_table_pager(None)
         self._replace_partition_pager(None)
         self._tables_error_text = None

@@ -1675,11 +1675,11 @@ async def test_a_partial_statistics_result_keeps_its_rows_and_says_why_it_is_inc
     rows = tuple(fake.statistics[ref])
 
     async def partial(_ref, _columns):
-        return ColumnStatisticsResult(rows, "Glue could not compute statistics for 1 column")
+        return ColumnStatisticsResult(rows, "1 of 2 columns have no statistics")
 
     fake.get_column_statistics = partial  # type: ignore[method-assign]
     await vm.select_table("events")
 
     assert vm.column_statistics == rows
-    assert vm.statistics_incomplete_text == "Glue could not compute statistics for 1 column"
+    assert vm.statistics_incomplete_text == "1 of 2 columns have no statistics"
     assert vm.statistics_state is PaneState.IDLE

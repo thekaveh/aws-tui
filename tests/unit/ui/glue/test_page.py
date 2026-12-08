@@ -2022,3 +2022,22 @@ async def test_load_more_action_routes_peek_through_the_widgets_own_worker_group
         # Exactly one extra scan, at exactly one step up: no double bump.
         assert len(port.queries) == 2
         assert port.queries[1][0].endswith("LIMIT 1000")
+
+
+def test_a_partial_statistics_row_names_the_shortfall_beside_the_count() -> None:
+    """The statistics row showed only the count, so partial rows read as the whole set."""
+    from aws_tui.ui.widgets.glue.catalog_view import _supplement_value
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    row = _supplement_value(
+        "Statistics",
+        "2",
+        state=PaneState.IDLE,
+        error_text=None,
+        note="1 of 3 columns have no statistics",
+    )
+
+    assert row.value == "2 (incomplete: 1 of 3 columns have no statistics)"
+
+    complete = _supplement_value("Statistics", "3", state=PaneState.IDLE, error_text=None)
+    assert complete.value == "3"
