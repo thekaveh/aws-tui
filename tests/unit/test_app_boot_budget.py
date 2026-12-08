@@ -395,3 +395,33 @@ async def test_a_cancelled_delete_is_logged_and_noticed_and_still_propagates(mon
     assert "app.delete.cancelled" in logged
     assert "app.delete.failed" not in logged
     assert "delete-cancelled" in toasts
+
+
+@pytest.mark.asyncio
+async def test_a_failed_delete_toast_redacts_the_provider_text(monkeypatch) -> None:
+    """The app's delete toast interpolated the raw exception, and a provider error can carry a
+    credential. The toast and the log now redact it.
+    """
+    messages: list[str] = []
+
+    async def refused() -> None:
+        raise PermissionError("refused, password=[ab]SECRETTAIL")
+
+    monkeypatch.setattr(
+        app_module.notifications, "error", lambda _stack, **kw: messages.append(kw["message"])
+    )
+    monkeypatch.setattr(AwsTuiApp, "_refresh_transfer_history", lambda self: None)
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            log_sink=SimpleNamespace(error=lambda *_a, **_k: None, info=lambda *_a, **_k: None),
+            root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+        ),
+    )
+    dual = SimpleNamespace(delete_in_focused=refused)
+
+    await app._run_delete(dual, None, [object()], False, lambda: True)
+
+    assert messages == ["delete failed: refused, password=[REDACTED]"]

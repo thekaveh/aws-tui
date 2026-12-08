@@ -29,6 +29,7 @@ def test_a_strict_fsync_refuses_a_symlinked_directory(tmp_path: Path) -> None:
     link = tmp_path / "link"
     link.symlink_to(real)
 
-    with pytest.raises(OSError, match=r".") as caught:
+    # The errno is the assertion; the message text differs by platform.
+    with pytest.raises(OSError) as caught:  # noqa: PT011
         fsync_directory(link, strict=True)
     assert caught.value.errno == errno.ELOOP

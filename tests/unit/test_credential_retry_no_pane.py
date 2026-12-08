@@ -96,3 +96,68 @@ async def test_an_unknown_source_service_reports_no_pane_to_the_handler() -> Non
     )
 
     assert result is app_module._NO_PANE_FOR_SOURCE
+
+
+@pytest.mark.asyncio
+async def test_an_s3_retry_with_no_pane_on_the_source_reports_no_pane() -> None:
+    """The S3 producer returned None for "no pane", which the handler then dropped, so the notice
+    for a source hosted by no pane was lost on this path.
+    """
+    connection = SimpleNamespace(kind="sso", name="dev")
+    hosted = SimpleNamespace(
+        left=SimpleNamespace(current_connection_key=("sso", "other")),
+        right=SimpleNamespace(current_connection_key=None),
+    )
+    app = object.__new__(app_module.AwsTuiApp)
+    app.service_navigation = SimpleNamespace(local_fallback=False)  # type: ignore[attr-defined]
+
+    result = await app._recover_s3_credentials(
+        connection=connection, resolved=connection, revision=0, hosted=hosted
+    )
+
+    assert result is app_module._NO_PANE_FOR_SOURCE
+
+
+@pytest.mark.asyncio
+async def test_an_s3_retry_the_pane_changed_under_says_so(monkeypatch) -> None:
+    """A staged retry that could not be applied because the pane changed was dropped silently,
+    so the user had no sign that the retry had not taken effect.
+    """
+    from aws_tui.infra.connection_resolver import Connection
+
+    connection = Connection(name="dev", kind="aws", region="us-east-1", source="aws-config")
+    toasts: list[str] = []
+    monkeypatch.setattr(
+        app_module.notifications, "advise", lambda _stack, **kw: toasts.append(kw["message"])
+    )
+
+    class _Pane:
+        current_connection_key = ("aws", "dev")
+        path = None
+
+        async def stage_provider_recovery(self, *_args, **_kwargs):
+            return object()
+
+        def can_commit_provider_recovery(self, _candidate) -> bool:
+            return False
+
+    pane = _Pane()
+    hosted = SimpleNamespace(left=pane, right=SimpleNamespace(current_connection_key=None))
+    app = object.__new__(app_module.AwsTuiApp)
+    app.service_navigation = SimpleNamespace(local_fallback=False)  # type: ignore[attr-defined]
+    app._source_revision = 0  # type: ignore[attr-defined]
+    app._make_s3_provider_for_connection = lambda _resolved: object()  # type: ignore[attr-defined]
+    app._app_ctx = SimpleNamespace(  # type: ignore[attr-defined]
+        root_vm=SimpleNamespace(
+            active_connection=connection,
+            content_host=SimpleNamespace(current_id="s3", current=hosted),
+            chrome=SimpleNamespace(toast_stack=object()),
+        ),
+    )
+
+    result = await app._recover_s3_credentials(
+        connection=connection, resolved=connection, revision=0, hosted=hosted
+    )
+
+    assert result is None
+    assert toasts == ["The pane changed during the retry; retry the credentials again."]
