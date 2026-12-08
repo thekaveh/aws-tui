@@ -102,6 +102,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A config, SQL or export save that was killed mid-write leaves a staging file; the next save of the same file removes it once its writer has exited.
 - Sending Athena results to S3 is refused, with a notice, when the Athena page cannot be captured; it no longer starts a handoff without a rollback.
 - A copy that reached its destination before its cancel took effect is recorded as completed in transfer history; the live row still shows cancelled.
+- A folder whose S3 listing has a prefix with an empty path component lists its other entries and names the omitted prefix in a notice, instead of showing an error. Copy, move and delete still refuse such a tree.
 - Byte sizes just below a unit boundary are labelled in the next unit (1048575 bytes is 1.0 MB, not 1024.0 kB).
 - Athena SQL completion replaces only the token under the cursor, even when text is selected. Previously the whole selection was replaced.
 - Opening an S3 location no longer crashes the application when restoring the previous Glue page fails. The failure is logged, and the handoff failure is reported.
