@@ -25,7 +25,7 @@ from aws_tui.domain.filesystem import (
     ValidationError,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
-from aws_tui.ui.widgets._worker import DeferredWorkerMixin
+from aws_tui.ui.widgets._worker import DeferredWorkerMixin, run_owned_awaitable
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneInput, JobRunCloneVM
 
@@ -346,8 +346,8 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
         self._submission.add_done_callback(self._submission_done)
         # The app holds a worker for the in-flight call. This form's own worker is cancelled when
         # the form closes, and the active-work guard must still see the AWS call until it settles.
-        self.app.run_worker(
-            _hold_until_settled(self._submission), group="emr-clone-submit", exit_on_error=False
+        run_owned_awaitable(
+            self.app, _hold_until_settled(self._submission), group="emr-clone-submit"
         )
         try:
             new_id = await asyncio.shield(self._submission)
