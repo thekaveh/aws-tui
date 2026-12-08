@@ -305,12 +305,11 @@ async def test_a_cancelled_file_transfer_is_reported_and_still_cancels(
 
 
 @pytest.mark.asyncio
-async def test_discarding_a_candidate_whose_shutdown_is_cancelled_still_propagates_the_cancel() -> (
-    None
-):
-    """A cancel during a discarded candidate's shutdown was suppressed, and the caller returned.
+async def test_a_cancel_inside_a_candidates_shutdown_does_not_cancel_the_discard_caller() -> None:
+    """A cancel raised inside a discarded candidate's shutdown cancelled the caller's task.
 
-    The discard now disposes the candidate, then re-raises the cancellation, as the other drains do.
+    The discard re-raised it, so the caller ended as cancelled although nothing had cancelled it.
+    The candidate is still disposed, and the discard completes.
     """
     disposed: list[bool] = []
 
@@ -323,9 +322,31 @@ async def test_discarding_a_candidate_whose_shutdown_is_cancelled_still_propagat
 
     app = object.__new__(AwsTuiApp)
 
-    with pytest.raises(asyncio.CancelledError):
-        await app._discard_staged_service_recovery(_Candidate())
+    await app._discard_staged_service_recovery(_Candidate())
 
+    assert disposed == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_caller_cancelled_during_a_candidates_shutdown_still_sees_the_cancel() -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    disposed: list[bool] = []
+
+    class _Candidate:
+        async def shutdown(self) -> None:
+            started.set()
+            await release.wait()
+
+        def dispose(self) -> None:
+            disposed.append(True)
+
+    app = object.__new__(AwsTuiApp)
+    discard = asyncio.create_task(app._discard_staged_service_recovery(_Candidate()))
+    await started.wait()
+    discard.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await discard
     assert disposed == [True]
 
 

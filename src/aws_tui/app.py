@@ -5593,13 +5593,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 if isinstance(result, Awaitable):
                     await result
             except asyncio.CancelledError:
-                # Dispose the candidate, then report the cancellation to the caller.
+                # A cancel raised inside the candidate's own shutdown is not a cancel of the caller.
                 cancelled = True
             except Exception:
                 pass
         with contextlib.suppress(Exception):
             candidate.dispose()  # type: ignore[attr-defined]
-        if cancelled:
+        current = asyncio.current_task()
+        # Only the caller's own cancellation is re-raised; re-raising the other one would cancel it.
+        if cancelled and current is not None and current.cancelling():
             raise asyncio.CancelledError
 
     async def _commit_staged_service_recovery(
