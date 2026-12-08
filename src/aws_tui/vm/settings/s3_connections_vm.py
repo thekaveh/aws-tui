@@ -13,7 +13,7 @@ from aws_tui.infra.connection_resolver import (
     Connection,
     ConnectionNotFound,
     ConnectionResolver,
-    _blank_to_none,
+    blank_to_none,
 )
 from aws_tui.infra.keychain import (
     KeychainBackend,
@@ -34,7 +34,7 @@ def entry_from_s3_form(form: S3CompatForm) -> ConnectionEntry:
         credentials="static",
         access_key_id=form.access_key_id.strip(),
         secret_access_key=form.secret_access_key.strip(),
-        session_token=_blank_to_none(form.session_token),
+        session_token=blank_to_none(form.session_token),
         force_path_style=form.force_path_style,
         verify_tls=form.verify_tls,
     )
