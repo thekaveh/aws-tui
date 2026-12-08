@@ -374,7 +374,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
         revision = self._query.editor_revision
         target = path if path is not None else self.path
         if target is None:
-            self._set_status_message("Choose a .sql path with Save As", revision=revision)
+            self._set_status_message("Choose a .sql path with Save As")
             return False
         async with self._action_lock:
             if not self._can_admit() or not self._owns(owner):
@@ -382,16 +382,14 @@ class AthenaAuthoringVM(IsolatedComponentVM):
             try:
                 previous, cancelled = await self._io(lambda: self._files.inspect(target))
                 if cancelled or not self._owns(owner):
-                    self._set_status_message(
-                        "SQL Save cancelled or no longer current", revision=revision
-                    )
+                    self._set_status_message("SQL Save cancelled or no longer current")
                     return False
                 if previous is not None and not await confirm(
                     "Replace the existing SQL file with this editor text?"
                 ):
                     return False
                 if not self._can_admit() or not self._owns(owner):
-                    self._set_status_message("SQL Save is no longer current", revision=revision)
+                    self._set_status_message("SQL Save is no longer current")
                     return False
                 permit = SqlWritePermit()
                 saved, cancelled = await self._io(
@@ -418,7 +416,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
                 self._set_status_message(message, revision=revision)
                 return True
             except SqlStorageError as error:
-                self._set_status_message(str(error), revision=revision)
+                self._set_status_message(str(error))
                 return False
 
     @_owned_action
@@ -463,7 +461,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
             )
             return True
         except SqlSnippetError as error:
-            self._set_status_message(str(error), revision=revision)
+            self._set_status_message(str(error))
             return False
 
     def snippet_sql(self, snippet_id: str) -> str | None:

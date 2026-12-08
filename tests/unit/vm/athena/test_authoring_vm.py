@@ -680,3 +680,24 @@ async def test_a_save_message_shows_while_the_editor_is_unchanged(tmp_path):
         assert vm.status_message.startswith("SQL file saved")
     finally:
         await close(vm, query)
+
+
+async def test_a_refused_save_stays_visible_when_the_editor_moved_on(tmp_path):
+    """A refusal records that nothing was written. Scoping it to the text that was refused would
+    hide it, so the user would see no sign that the save did not happen.
+    """
+    vm, query, _ = make_authoring(tmp_path)
+    path = tmp_path / "query.sql"
+    path.write_text("OLD")
+    try:
+        query.set_sql("SELECT 1")
+
+        async def replace_after_an_edit(_message):
+            query.set_sql("SELECT 2")
+            return True
+
+        assert not await vm.save_sql(path, confirm=replace_after_an_edit)
+        assert path.read_text() == "OLD"
+        assert vm.status_message == "SQL Save is no longer current"
+    finally:
+        await close(vm, query)
