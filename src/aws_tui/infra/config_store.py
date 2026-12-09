@@ -641,9 +641,9 @@ class ConfigStore:
         # surfaced via logs upstream but is not fatal to the save.
         # A symlinked config is a link into a dotfiles repository: write the real file, so the
         # link is kept instead of being replaced by a regular file.
-        target = self._path.resolve()
         with contextlib.suppress(OSError, NotImplementedError):
-            target.parent.chmod(0o700)
+            self._path.parent.chmod(0o700)
+        target = self._path.resolve()
         payload = self._serialize(config)
 
         # Same-directory temp ensures os.replace is a true atomic rename.

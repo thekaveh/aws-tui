@@ -228,6 +228,32 @@ async def test_edit_during_save_keeps_new_text_dirty_against_written_text(tmp_pa
         await close(vm, query)
 
 
+async def test_a_save_message_is_hidden_once_the_editor_moved_on_during_the_write(tmp_path):
+    """The save message was stamped with the editor revision at the time it was set.
+
+    Text typed while the write was pending then made "SQL file saved" show beside text the save
+    never wrote. The message now carries the revision the save started with.
+    """
+    files = GatedFiles()
+    vm, query, _ = make_authoring(tmp_path, files=files)
+    saving = None
+    path = tmp_path / "query.sql"
+    try:
+        query.set_sql("SELECT 1")
+        saving = asyncio.create_task(vm.save_sql(path, confirm=yes))
+        await wait_until(files.entered.is_set, what="SQL file worker started")
+        query.set_sql("SELECT 2")
+        files.release.set()
+        assert await saving
+        assert path.read_text() == "SELECT 1"
+        assert vm.status_message == ""
+    finally:
+        files.release.set()
+        if saving is not None:
+            await asyncio.gather(saving, return_exceptions=True)
+        await close(vm, query)
+
+
 @pytest.mark.parametrize("after_publish", [False, True])
 async def test_cancelled_save_drains_and_acknowledges_actual_publication(tmp_path, after_publish):
     files = GatedFiles(after_publish=after_publish)
@@ -641,3 +667,37 @@ def test_owned_actions_cannot_form_a_shutdown_join_cycle(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr or "Owned shutdown actions did not drain"
+
+
+async def test_a_save_message_shows_while_the_editor_is_unchanged(tmp_path):
+    """The positive control for the message-hiding test: with no edit during the save, the message
+    the save set is shown.
+    """
+    vm, query, _ = make_authoring(tmp_path)
+    try:
+        query.set_sql("SELECT 1")
+        assert await vm.save_sql(tmp_path / "query.sql", confirm=yes)
+        assert vm.status_message.startswith("SQL file saved")
+    finally:
+        await close(vm, query)
+
+
+async def test_a_refused_save_stays_visible_when_the_editor_moved_on(tmp_path):
+    """A refusal records that nothing was written. Scoping it to the text that was refused would
+    hide it, so the user would see no sign that the save did not happen.
+    """
+    vm, query, _ = make_authoring(tmp_path)
+    path = tmp_path / "query.sql"
+    path.write_text("OLD")
+    try:
+        query.set_sql("SELECT 1")
+
+        async def replace_after_an_edit(_message):
+            query.set_sql("SELECT 2")
+            return True
+
+        assert not await vm.save_sql(path, confirm=replace_after_an_edit)
+        assert path.read_text() == "OLD"
+        assert vm.status_message == "SQL Save is no longer current"
+    finally:
+        await close(vm, query)

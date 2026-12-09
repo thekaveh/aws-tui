@@ -305,12 +305,11 @@ async def test_a_cancelled_file_transfer_is_reported_and_still_cancels(
 
 
 @pytest.mark.asyncio
-async def test_discarding_a_candidate_whose_shutdown_is_cancelled_still_propagates_the_cancel() -> (
-    None
-):
-    """A cancel during a discarded candidate's shutdown was suppressed, and the caller returned.
+async def test_a_cancel_inside_a_candidates_shutdown_does_not_cancel_the_discard_caller() -> None:
+    """A cancel raised inside a discarded candidate's shutdown cancelled the caller's task.
 
-    The discard now disposes the candidate, then re-raises the cancellation, as the other drains do.
+    The discard re-raised it, so the caller ended as cancelled although nothing had cancelled it.
+    The candidate is still disposed, and the discard completes.
     """
     disposed: list[bool] = []
 
@@ -323,7 +322,106 @@ async def test_discarding_a_candidate_whose_shutdown_is_cancelled_still_propagat
 
     app = object.__new__(AwsTuiApp)
 
-    with pytest.raises(asyncio.CancelledError):
-        await app._discard_staged_service_recovery(_Candidate())
+    await app._discard_staged_service_recovery(_Candidate())
 
     assert disposed == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_caller_cancelled_during_a_candidates_shutdown_still_sees_the_cancel() -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    disposed: list[bool] = []
+
+    class _Candidate:
+        async def shutdown(self) -> None:
+            started.set()
+            await release.wait()
+
+        def dispose(self) -> None:
+            disposed.append(True)
+
+    app = object.__new__(AwsTuiApp)
+    discard = asyncio.create_task(app._discard_staged_service_recovery(_Candidate()))
+    await started.wait()
+    discard.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await discard
+    assert disposed == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_delete_is_logged_and_noticed_and_still_propagates(monkeypatch) -> None:
+    """A delete cancelled by navigation was dropped without a log line or a notice.
+
+    The runner caught only Exception, so the cancellation left no trace, unlike a copy or move.
+    It is logged and noticed now, and the cancellation still propagates.
+    """
+    logged: list[str] = []
+    toasts: list[str] = []
+
+    class _Log:
+        def error(self, event: str, **fields: object) -> None:
+            del fields
+            logged.append(event)
+
+        def info(self, event: str, **fields: object) -> None:
+            del fields
+            logged.append(event)
+
+    async def cancelled_delete() -> None:
+        raise asyncio.CancelledError
+
+    def record_notice(stack: object, **kwargs: object) -> None:
+        del stack
+        toasts.append(str(kwargs.get("toast_id")))
+
+    monkeypatch.setattr(app_module.notifications, "advise", record_notice)
+    monkeypatch.setattr(AwsTuiApp, "_refresh_transfer_history", lambda self: None)
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            log_sink=_Log(),
+            root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+        ),
+    )
+    dual = SimpleNamespace(delete_in_focused=cancelled_delete)
+
+    with pytest.raises(asyncio.CancelledError):
+        await app._run_delete(dual, None, [object()], False, lambda: True)
+
+    assert "app.delete.cancelled" in logged
+    assert "app.delete.failed" not in logged
+    assert "delete-cancelled" in toasts
+
+
+@pytest.mark.asyncio
+async def test_a_failed_delete_toast_redacts_the_provider_text(monkeypatch) -> None:
+    """The app's delete toast interpolated the raw exception, and a provider error can carry a
+    credential. The toast and the log now redact it.
+    """
+    messages: list[str] = []
+
+    async def refused() -> None:
+        raise PermissionError("refused, password=[ab]SECRETTAIL")
+
+    monkeypatch.setattr(
+        app_module.notifications, "error", lambda _stack, **kw: messages.append(kw["message"])
+    )
+    monkeypatch.setattr(AwsTuiApp, "_refresh_transfer_history", lambda self: None)
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            log_sink=SimpleNamespace(error=lambda *_a, **_k: None, info=lambda *_a, **_k: None),
+            root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+        ),
+    )
+    dual = SimpleNamespace(delete_in_focused=refused)
+
+    await app._run_delete(dual, None, [object()], False, lambda: True)
+
+    assert messages == ["delete failed: refused, password=[REDACTED]"]

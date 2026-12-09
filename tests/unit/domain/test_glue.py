@@ -603,7 +603,7 @@ async def test_get_column_statistics_batches_at_glue_limit_and_maps_values() -> 
         },
     ]
 
-    result = await client.get_column_statistics(ref, columns)
+    result = (await client.get_column_statistics(ref, columns)).rows
 
     assert result == (
         ColumnStatistics(
@@ -664,7 +664,9 @@ async def test_get_column_statistics_keeps_earlier_batches_when_a_later_one_is_t
 
     result = await client.get_column_statistics(ref, columns)
 
-    assert result == (ColumnStatistics("column_0", "bigint", NOW, (("NumberOfNulls", "2"),)),)
+    assert result.rows == (ColumnStatistics("column_0", "bigint", NOW, (("NumberOfNulls", "2"),)),)
+    # The first batch returned one of its 100 columns, and the failed batch held the 101st.
+    assert result.incomplete_reason == "100 of 101 columns could not be loaded"
     assert glue.get_column_statistics_for_table.await_count == 2
 
 
@@ -683,7 +685,7 @@ async def test_get_column_statistics_with_no_columns_makes_no_request() -> None:
     client, glue, _, _ = _client()
     ref = TableRef("AwsDataCatalog", "analytics", "events", "dev", "us-east-1")
 
-    assert await client.get_column_statistics(ref, ()) == ()
+    assert (await client.get_column_statistics(ref, ())).rows == ()
     glue.get_column_statistics_for_table.assert_not_awaited()
 
 
@@ -706,7 +708,7 @@ async def test_get_column_statistics_accepts_empty_glue_column_type() -> None:
         ],
     }
 
-    result = await client.get_column_statistics(ref, ("untyped",))
+    result = (await client.get_column_statistics(ref, ("untyped",))).rows
 
     assert result == (
         ColumnStatistics(
@@ -825,7 +827,7 @@ async def test_get_column_statistics_maps_supported_payload_variants(
         ],
     }
 
-    result = await client.get_column_statistics(ref, ("value",))
+    result = (await client.get_column_statistics(ref, ("value",))).rows
 
     assert result == (
         ColumnStatistics(
@@ -896,7 +898,10 @@ async def test_get_column_statistics_keeps_the_columns_that_succeeded() -> None:
 
     result = await client.get_column_statistics(ref, ("computed", "secret_column"))
 
-    assert [row.column_name for row in result] == ["computed"]
+    assert [row.column_name for row in result.rows] == ["computed"]
+    # The kept rows are not the whole set: the reason says so, and it does not echo the secret.
+    assert result.incomplete_reason == "1 of 2 columns could not be loaded"
+    assert "column-secret" not in result.incomplete_reason
 
 
 async def test_get_column_statistics_still_raises_when_nothing_succeeded() -> None:
@@ -2300,3 +2305,27 @@ def test_crawler_targets_include_every_target_family() -> None:
     assert "s3://lake/ice1" in targets
     assert "s3://lake/hudi1" in targets
     assert "s3://a/b" in targets
+
+
+async def test_a_successful_response_that_omits_columns_says_they_have_no_statistics() -> None:
+    """A response with rows for part of the request and no error was reported as complete."""
+    client, glue, _, _ = _client()
+    ref = TableRef("AwsDataCatalog", "analytics", "events", "dev", "us-east-1")
+    glue.get_column_statistics_for_table.return_value = {
+        "ColumnStatisticsList": [
+            {
+                "ColumnName": "computed",
+                "ColumnType": "string",
+                "AnalyzedTime": NOW,
+                "StatisticsData": {
+                    "Type": "STRING",
+                    "StringColumnStatisticsData": {"NumberOfNulls": 0},
+                },
+            }
+        ],
+    }
+
+    result = await client.get_column_statistics(ref, ("computed", "not_returned"))
+
+    assert [row.column_name for row in result.rows] == ["computed"]
+    assert result.incomplete_reason == "1 of 2 columns have no statistics"

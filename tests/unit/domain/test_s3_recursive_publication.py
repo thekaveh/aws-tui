@@ -68,6 +68,7 @@ def fs_and_client(monkeypatch):
         yield client
 
     monkeypatch.setattr(fs, "_upload_client", context)
+    monkeypatch.setattr(fs, "_client", context)
     return fs, client
 
 

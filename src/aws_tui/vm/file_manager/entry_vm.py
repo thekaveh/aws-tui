@@ -31,27 +31,30 @@ from aws_tui.domain.filesystem import EntryKind, FileEntry
 from aws_tui.vm._observable import ObserverSafeSubject, send_value_free
 
 
+def format_byte_count(size: int) -> str:
+    """Compact binary size with one decimal, shared by rows and the summary line.
+
+    A value that rounds to the next unit rolls over, so 1023.96 K prints as "1.0 M". The last unit
+    is E, so no size in a 64-bit count runs past the label.
+    """
+    if size < 1024:
+        return f"{size} B"
+    value = float(size)
+    for unit in ("K", "M", "G", "T", "P", "E"):
+        value /= 1024.0
+        # Compare the displayed value: 1023.96 would print as "1024.0 K" otherwise.
+        if round(value, 1) < 1024.0:
+            return f"{value:.1f} {unit}"
+    return f"{value:.1f} E"
+
+
 def _format_size(size: int | None, kind: EntryKind) -> str:
     """Human-readable size string. ``<DIR>`` for directories; ``?`` for unknown."""
     if kind is EntryKind.DIRECTORY:
         return "<DIR>"
     if size is None:
         return "?"
-    if size < 1024:
-        return f"{size} B"
-    value = float(size)
-    for unit in ("K", "M", "G", "T"):
-        value /= 1024.0
-        # Compare the displayed value: 1023.96 would print as "1024.0 K" otherwise.
-        if round(value, 1) < 1024.0:
-            return f"{value:.1f} {unit}"
-    # The loop divides once per unit it offers, so reaching here means the value
-    # is still in tebibytes; the petabyte label needs its own division. Without
-    # it a 1 PiB entry rendered "1024.0 P". Unreachable through S3, whose
-    # objects cap at 5 TiB (``s3_fs._MAX_OBJECT_SIZE``), but reachable in
-    # principle through LocalFS.
-    value /= 1024.0
-    return f"{value:.1f} P"
+    return format_byte_count(size)
 
 
 def _format_modified(when: datetime | None) -> str:

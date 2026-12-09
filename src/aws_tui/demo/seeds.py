@@ -81,8 +81,8 @@ _DEV_OBJECTS: tuple[tuple[str, int], ...] = (
     ("etl-input/raw/events/2026-06-27.json.gz", 2_310_000),
     ("etl-input/inbox/manifest.csv", 12_345),
     ("etl-input/inbox/schema.json", 4_200),
-    ("etl-staging/processed/customers.parquet", 18_000_000),
-    ("etl-staging/processed/orders.parquet", 41_000_000),
+    ("etl-staging/processed/customers.parquet", 14_000_000),
+    ("etl-staging/processed/orders.parquet", 14_000_000),
     ("etl-staging/processed/_SUCCESS", 0),
     ("etl-staging/dlq/2026-06-26.txt", 8_900),
     ("etl-staging/dlq/2026-06-27.txt", 11_200),
@@ -110,18 +110,20 @@ _PROD_OBJECTS: tuple[tuple[str, int], ...] = (
         "prod-sales-0001.parquet",
         16_384,
     ),
-    ("data-lake/silver/customers/year=2026/month=06/part-0000.parquet", 142_000_000),
-    ("data-lake/silver/customers/year=2026/month=06/part-0001.parquet", 138_000_000),
+    ("data-lake/silver/customers/year=2026/month=06/part-0000.parquet", 14_000_000),
+    ("data-lake/silver/customers/year=2026/month=06/part-0001.parquet", 14_000_000),
     ("data-lake/silver/customers/year=2026/month=06/_SUCCESS", 0),
-    ("data-lake/silver/orders/year=2026/month=06/part-0000.parquet", 510_000_000),
+    ("data-lake/silver/orders/year=2026/month=06/part-0000.parquet", 14_000_000),
     ("data-lake/silver/orders/year=2026/month=06/_SUCCESS", 0),
-    ("data-lake/gold/marts/sales/snapshot.parquet", 88_000_000),
-    ("data-lake/gold/marts/customers/snapshot.parquet", 24_000_000),
+    ("data-lake/gold/marts/sales/snapshot.parquet", 14_000_000),
+    ("data-lake/gold/marts/customers/snapshot.parquet", 14_000_000),
     ("etl-output/exports/2026-06-27/customers.csv.gz", 14_000_000),
-    ("etl-output/exports/2026-06-27/orders.csv.gz", 67_000_000),
+    ("etl-output/exports/2026-06-27/orders.csv.gz", 14_000_000),
     ("etl-output/manifest.json", 2_400),
 )
 
+
+DEMO_MAX_OBJECT_BYTES = 14_000_000
 
 _SHARED_OBJECTS: tuple[tuple[str, int], ...] = (
     ("demo-shared/shared_lake/shared_metrics_iceberg/metadata/v3.metadata.json", 4_096),
@@ -145,9 +147,11 @@ _SHARED_OBJECTS: tuple[tuple[str, int], ...] = (
     ("assets/logo.png", 84_000),
     ("assets/report-2026Q2.pdf", 4_200_000),
     ("assets/style-guide.md", 18_400),
-    ("archive/backup-01.tar.gz", 1_280_000_000),
-    ("archive/backup-02.tar.gz", 1_290_000_000),
-    ("archive/backup-03.tar.gz", 1_300_000_000),
+    # Demo downloads write their full declared size, so the archives stay small. The largest is
+    # bounded by DEMO_MAX_OBJECT_BYTES (14 MB), which the seed tests check.
+    ("archive/backup-01.tar.gz", 12_000_000),
+    ("archive/backup-02.tar.gz", 13_000_000),
+    ("archive/backup-03.tar.gz", 14_000_000),
 )
 
 

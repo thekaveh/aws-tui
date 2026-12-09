@@ -26,10 +26,17 @@ from aws_tui.vm.glue.page_vm import GluePageVM
 
 
 def _supplement_value(
-    label: str, count: str, *, state: PaneState, error_text: str | None
+    label: str,
+    count: str,
+    *,
+    state: PaneState,
+    error_text: str | None,
+    note: str | None = None,
 ) -> DetailValue:
     placeholder = state_placeholder(state, error_text=error_text, empty_text=count)
     value, classes = placeholder if placeholder is not None else (count, "")
+    if placeholder is None and note is not None:
+        value = f"{count} (incomplete: {note})"
     # Detail rows use the existing danger class; -error styles placeholders.
     return DetailValue(label, value, "-state-failed" if classes == "-error" else classes)
 
@@ -200,6 +207,7 @@ class GlueCatalogView(DeferredWorkerMixin, Widget):
                 str(len(self._vm.column_statistics)),
                 state=self._vm.statistics_state,
                 error_text=self._vm.statistics_error_text,
+                note=self._vm.statistics_incomplete_text,
             )
         )
         return tuple(rows)

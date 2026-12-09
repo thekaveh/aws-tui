@@ -170,5 +170,10 @@ async def test_settings_form_session_token_input_is_present_and_reachable() -> N
         await pilot.pause()
         field = app.query_one("#form-session_token", Input)
         field.scroll_visible()
-        await pilot.pause()
+        # Scrolling lays out asynchronously, so wait for the field to land inside the screen. A
+        # non-empty region is not proof of visibility; it can sit below the fold.
+        await wait_until(
+            lambda: field.region.height > 0 and app.screen.region.contains_region(field.region),
+            what="the session-token field inside the screen",
+        )
         assert field.region.height > 0

@@ -148,9 +148,15 @@ class AthenaAuthoringVM(IsolatedComponentVM):
     def _publish_document(self) -> None:
         self._publish("path", "dirty", "ownership_revision", "replacement_revision")
 
-    def _set_status_message(self, message: str) -> None:
+    def _set_status_message(self, message: str, *, revision: int | None = None) -> None:
+        """Show ``message`` while the editor is at ``revision``.
+
+        A save describes the text it started with, so it passes the revision captured at its start.
+        Text typed while the write was pending then hides the message, instead of the message
+        describing text it never saw.
+        """
         self._status_message = message
-        self._status_revision = self._query.editor_revision
+        self._status_revision = self._query.editor_revision if revision is None else revision
         if not self._closed:
             self._publish("status_message")
 
@@ -365,6 +371,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
         if not self._can_admit():
             return False
         owner = self._owner()
+        revision = self._query.editor_revision
         target = path if path is not None else self.path
         if target is None:
             self._set_status_message("Choose a .sql path with Save As")
@@ -406,7 +413,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
                     message += " for the earlier document"
                 if saved.version is None:
                     message += "; inspect its version before the next overwrite"
-                self._set_status_message(message)
+                self._set_status_message(message, revision=revision)
                 return True
             except SqlStorageError as error:
                 self._set_status_message(str(error))
@@ -436,6 +443,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
             return False
         owner = self._owner()
         origin = self._document.origin
+        revision = self._query.editor_revision
         provenance = f"{origin} · {owner.context.connection_name} · {owner.context.region}"
         if len(provenance) > 256:
             provenance = provenance[:255] + "…"
@@ -448,7 +456,8 @@ class AthenaAuthoringVM(IsolatedComponentVM):
             if self._alive():
                 await self.load_snippets()
             self._set_status_message(
-                "Local snippet saved before cancellation" if cancelled else "Local snippet saved"
+                "Local snippet saved before cancellation" if cancelled else "Local snippet saved",
+                revision=revision,
             )
             return True
         except SqlSnippetError as error:

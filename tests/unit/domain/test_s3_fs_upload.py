@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -595,6 +596,22 @@ async def test_conditional_create_uses_the_single_attempt_client(
     client.put_object.assert_awaited_once()
 
 
+def test_endpoint_without_userinfo_edits_only_the_userinfo() -> None:
+    """A re-serialised endpoint changed its identity, so a spelling accepted as given moved.
+
+    A credential in a URL must be percent-encoded, as any URL requires; a raw ``#``, ``/`` or ``?``
+    ends the authority, so it is not part of the userinfo that is removed.
+    """
+    from aws_tui.domain.s3_fs import endpoint_without_userinfo
+
+    assert endpoint_without_userinfo("HTTP://Minio:9000/") == "HTTP://Minio:9000/"
+    assert endpoint_without_userinfo("https://u:p@h:9000/x?y") == "https://h:9000/x?y"
+    assert endpoint_without_userinfo("http://a:b@[::1]:9000?") == "http://[::1]:9000?"
+    assert endpoint_without_userinfo("localhost:4566") == "localhost:4566"
+    assert endpoint_without_userinfo("https://u:p%23ss@h:9000/") == "https://h:9000/"
+    assert endpoint_without_userinfo(None) is None
+
+
 def test_storage_identity_carries_no_endpoint_userinfo() -> None:
     """The storage identity was hashed into an on-disk fingerprint with an endpoint password.
 
@@ -625,3 +642,149 @@ def test_every_http_client_failure_is_a_transport_failure() -> None:
     from aws_tui.domain.aws_transport import AWS_TRANSPORT_EXCEPTIONS
 
     assert issubclass(HTTPClientError, AWS_TRANSPORT_EXCEPTIONS)
+
+
+async def test_an_http_client_failure_while_listing_is_reported_as_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tuple names the base class, but the contract is the outcome: unreachable, not a crash."""
+    from botocore.exceptions import HTTPClientError
+
+    from aws_tui.domain.filesystem import ProviderUnreachableError
+
+    class _Client:
+        async def list_objects_v2(self, **_kwargs: Any) -> dict[str, Any]:
+            raise HTTPClientError(error="transport refused")
+
+    @asynccontextmanager
+    async def client_context() -> AsyncIterator[_Client]:
+        yield _Client()
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", client_context)
+
+    with pytest.raises(ProviderUnreachableError):
+        await fs.list(PathRef.from_posix("/folder"))
+
+
+async def test_conditional_multipart_retries_only_its_parts_and_publishes_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routing of a conditional multipart write: only the parts use the retrying client.
+
+    Every call of a conditional multipart write used the single-attempt client, so one transient
+    error on a part failed the whole copy. Sending parts is idempotent and uses the retrying client. Creating the upload and the completion are not: a retried create that
+    succeeded first leaves an upload nothing aborts, and a retried completion finds its own earlier
+    success as a 412. Both stay single-attempt. The fakes never fail, so this checks routing, not
+    the retry itself.
+    """
+    retrying = _SuccessfulMultipartClient()
+    publisher = _SuccessfulMultipartClient()
+
+    @asynccontextmanager
+    async def retrying_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        yield retrying
+
+    @asynccontextmanager
+    async def publish_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        yield publisher
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", retrying_context)
+    monkeypatch.setattr(fs, "_upload_client", publish_context)
+    await fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
+
+    retrying.upload_part.assert_awaited_once()
+    retrying.create_multipart_upload.assert_not_awaited()
+    publisher.create_multipart_upload.assert_awaited_once()
+    publisher.upload_part.assert_not_awaited()
+    publisher.complete_multipart_upload.assert_awaited_once_with(
+        Bucket="bucket",
+        Key="key",
+        UploadId="upload-1",
+        MultipartUpload={"Parts": [{"ETag": '"etag-1"', "PartNumber": 1}]},
+        IfNoneMatch="*",
+    )
+    retrying.complete_multipart_upload.assert_not_awaited()
+
+
+async def test_an_interrupt_while_the_s3_drain_waits_reports_the_abandoned_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The S3 drain had no interrupt branch, so a failure of the abandoned mutation went unread."""
+    from aws_tui.domain import s3_fs
+
+    release = asyncio.Event()
+
+    async def operation() -> None:
+        await release.wait()
+        raise RuntimeError("remote mutation failed after the interrupt")
+
+    task = asyncio.create_task(operation())
+    calls: list[int] = []
+
+    async def interrupted_shield(awaitable: object) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(s3_fs.asyncio, "shield", interrupted_shield)
+    with caplog.at_level(logging.ERROR, logger="aws_tui"):
+        with pytest.raises(KeyboardInterrupt):
+            await s3_fs._drain_task(task)
+        release.set()
+        await _until(
+            lambda: any(
+                "after its caller was interrupted" in r.getMessage() for r in caplog.records
+            )
+        )
+
+    [record] = [r for r in caplog.records if "after its caller was interrupted" in r.getMessage()]
+    assert isinstance(record.exc_info[1], RuntimeError)
+
+
+async def _until(predicate, *, attempts: int = 1000) -> None:
+    """Yield to the loop until ``predicate`` holds, so the test waits on the event, not a count."""
+    for _ in range(attempts):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the condition never held")
+
+
+async def test_a_cancel_before_any_part_aborts_through_the_publisher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aborting opened the parts client lazily. If that client could not open, the created upload
+    was never aborted. The publisher is already open, so the abort uses it, and the parts client is
+    never opened for a write that sent no part.
+    """
+    publisher = _BlockingCreateClient()
+    opened: list[str] = []
+
+    @asynccontextmanager
+    async def publish_context() -> AsyncIterator[_BlockingCreateClient]:
+        yield publisher
+
+    @asynccontextmanager
+    async def retrying_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        opened.append("parts")
+        yield _SuccessfulMultipartClient()
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", retrying_context)
+    monkeypatch.setattr(fs, "_upload_client", publish_context)
+    write = asyncio.create_task(
+        fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
+    )
+    await publisher.create_started.wait()
+    write.cancel()
+    publisher.release_create.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+
+    publisher.abort_multipart_upload.assert_awaited_once_with(
+        Bucket="bucket", Key="key", UploadId="created-after-cancel"
+    )
+    assert opened == []

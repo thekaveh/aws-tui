@@ -12,7 +12,7 @@ from vmx import Dispatcher, Message, MessageHub
 from aws_tui.domain.athena import AthenaClient, AthenaWorkgroupSummary
 from aws_tui.domain.athena_runner import AthenaQueryRunner
 from aws_tui.domain.data_catalog import (
-    ColumnStatistics,
+    ColumnStatisticsResult,
     DatabaseSummary,
     PartitionSummary,
     TableDetail,
@@ -81,7 +81,7 @@ class GlueClientProtocol(Protocol):
         self,
         ref: TableRef,
         columns: Sequence[str],
-    ) -> tuple[ColumnStatistics, ...]: ...
+    ) -> ColumnStatisticsResult: ...
 
     async def list_jobs_page(
         self,

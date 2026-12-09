@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Callable
 from typing import ClassVar
@@ -14,6 +15,7 @@ from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static, TextArea
 
+from aws_tui.domain.emr_serverless import JobRunIdMissingError
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
     PermissionDeniedError,
@@ -23,7 +25,7 @@ from aws_tui.domain.filesystem import (
     ValidationError,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
-from aws_tui.ui.widgets._worker import DeferredWorkerMixin
+from aws_tui.ui.widgets._worker import DeferredWorkerMixin, run_owned_awaitable
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneInput, JobRunCloneVM
 
@@ -33,6 +35,11 @@ def _submission_error(exc: Exception) -> str:
     # Keep actionable categories without copying those strings into diagnostics.
     if isinstance(exc, ConnectionProtectedError):
         return PROTECTED_MESSAGE
+    if isinstance(exc, JobRunIdMissingError):
+        return (
+            "AWS returned no job run id, so the job may already be queued. "
+            "Check the run list before retrying."
+        )
     if isinstance(exc, AuthRequiredError):
         return "Authentication required. Reauthenticate the selected profile (SSO: aws sso login), then retry."
     if isinstance(exc, PermissionDeniedError):
@@ -50,6 +57,15 @@ def _submission_error(exc: Exception) -> str:
     return (
         "An unexpected error prevented submission. Retry unchanged, or go Back to review settings."
     )
+
+
+async def _hold_until_settled(submission: asyncio.Future[str]) -> None:
+    """Keep an app-owned worker alive while a submission is in flight.
+
+    The shield keeps the submission itself running when this worker is cancelled.
+    """
+    with contextlib.suppress(Exception):
+        await asyncio.shield(submission)
 
 
 class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
@@ -98,6 +114,7 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
         self._on_settled = on_settled
         self._submission: asyncio.Future[str] | None = None
         self._submission_started = False
+        self._inline_failure = False
 
     @property
     def vm(self) -> JobRunCloneVM:
@@ -107,6 +124,15 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     def submission_started(self) -> bool:
         """True once a submission exists. Its settle callback then owns the view model."""
         return self._submission_started
+
+    @property
+    def inline_failure_shown(self) -> bool:
+        """True when the submission failed and this open form shows the failure.
+
+        The settle callback is skipped then, so nothing else disposes the view model. The page
+        disposes it when the form closes.
+        """
+        return self._inline_failure
 
     def _submission_done(self, task: asyncio.Future[str]) -> None:
         # Reading the exception also marks it retrieved when the form has already closed.
@@ -123,6 +149,7 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
             return
         # A failure the open form already shows inline needs no second notice.
         if new_id is None and self.is_attached and self.is_active:
+            self._inline_failure = True
             return
         self._on_settled(new_id, error)
 
@@ -312,10 +339,16 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
         self.query_one("#clone-cancel", Static).update("Close")
         progress.update("Submitting. Closing this form does not cancel the AWS job.")
         self._submission_started = True
+        self._inline_failure = False
         # The submission is its own task. Closing this form cancels only the wait below,
         # never the AWS call, which may already have queued the job.
         self._submission = asyncio.ensure_future(self._vm.submit())
         self._submission.add_done_callback(self._submission_done)
+        # The app holds a worker for the in-flight call. This form's own worker is cancelled when
+        # the form closes, and the active-work guard must still see the AWS call until it settles.
+        run_owned_awaitable(
+            self.app, _hold_until_settled(self._submission), group="emr-clone-submit"
+        )
         try:
             new_id = await asyncio.shield(self._submission)
         except Exception as exc:

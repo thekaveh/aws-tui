@@ -564,8 +564,9 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
         finally:
             if modal.is_attached and modal.is_active:
                 modal.action_cancel()
-            # A submission that started may still be in flight; its settle callback disposes.
-            if not modal.submission_started:
+            # A submission that started may still be in flight; its settle callback disposes. A
+            # failure the open form showed inline has no settle callback, so the form's close does.
+            if not modal.submission_started or modal.inline_failure_shown:
                 vm.dispose()
 
     def _settle_new_job(
@@ -592,7 +593,8 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
                         group="emr-new-job-select",
                     )
             elif error is not None:
-                self._post_advisory_toast("Job", f"job not submitted: {error}")
+                # The error may say the job is already queued, so this does not claim a rejection.
+                self._post_advisory_toast("Job", f"job submission failed: {error}")
         finally:
             vm.dispose()
 
@@ -681,8 +683,9 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
         finally:
             if modal.is_attached and modal.is_active:
                 modal.action_cancel()
-            # A submission that started may still be in flight; its settle callback disposes.
-            if not modal.submission_started:
+            # A submission that started may still be in flight; its settle callback disposes. A
+            # failure the open form showed inline has no settle callback, so the form's close does.
+            if not modal.submission_started or modal.inline_failure_shown:
                 clone_vm.dispose()
 
     def _settle_clone(
@@ -703,7 +706,7 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
                     # rather than waiting for the next 60-s tick.
                     self._run_lifecycle_worker(self._vm.refresh_job_runs, group="emr-poll-runs")
             elif error is not None:
-                self._post_advisory_toast("Job", f"clone not submitted: {error}")
+                self._post_advisory_toast("Job", f"clone submission failed: {error}")
         finally:
             clone_vm.dispose()
 

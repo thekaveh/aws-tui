@@ -46,8 +46,9 @@ class _DiskCancelled(asyncio.CancelledError):
 
 
 class OwnedDiskOperations:
-    def __init__(self) -> None:
+    def __init__(self, on_failure: Callable[[], None] | None = None) -> None:
         self.tasks: set[asyncio.Task[Any]] = set()
+        self._on_failure = on_failure
 
     async def call(self, function: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         task = asyncio.create_task(asyncio.to_thread(partial(function, *args, **kwargs)))
@@ -63,8 +64,10 @@ class OwnedDiskOperations:
                     break
             if cancelled:
                 if task.cancelled() or task.exception() is not None:
-                    # The owner was cancelled and the disk call then failed: the cancellation
-                    # is what the caller must see, not a persistence error.
+                    # The owner was cancelled and the disk call then failed. The cancellation is
+                    # what the caller sees, but a lost record is still reported to the user first.
+                    if not task.cancelled() and self._on_failure is not None:
+                        self._on_failure()
                     raise asyncio.CancelledError
                 raise _DiskCancelled(task.result())
             return task.result()
@@ -98,7 +101,7 @@ class TransferRuntime:
     def __init__(self, journal: TransferJournal, hub: MessageHub[Message]) -> None:
         self.journal = journal
         self.hub = hub
-        self.disk = OwnedDiskOperations()
+        self.disk = OwnedDiskOperations(on_failure=self._feedback)
         self.mutation_lock = asyncio.Lock()
         self.cancel_events: dict[str, asyncio.Event] = {}
         self.owned_ids: set[str] = set()
@@ -190,8 +193,15 @@ class TransferRuntime:
             self._totals[tid] = (0, bytes_total)
             self._destination_uris[tid] = destination_uri
             self._labels[tid] = (source_uri, destination_uri)
+            # Evict the oldest label whose transfer has been released. A live transfer keeps its
+            # direction, however many labels were remembered after it.
             while len(self._labels) > _MAX_REMEMBERED_LABELS:
-                del self._labels[next(iter(self._labels))]
+                released = next(
+                    (key for key in self._labels if key not in self.cancel_events), None
+                )
+                if released is None:
+                    break
+                del self._labels[released]
             if descriptor is not None:
                 self._descriptors.add(tid)
             if cancelled:

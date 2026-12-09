@@ -14,6 +14,7 @@ from vmx import (
 
 from aws_tui.domain.data_catalog import (
     ColumnStatistics,
+    ColumnStatisticsResult,
     DatabaseSummary,
     PartitionSummary,
     TableDetail,
@@ -121,6 +122,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         self._selected_table_name: str | None = None
         self._table_detail: TableDetail | None = None
         self._column_statistics: tuple[ColumnStatistics, ...] = ()
+        self._statistics_incomplete_text: str | None = None
 
         self._databases_state = PaneState.LOADING
         self._tables_state = PaneState.EMPTY
@@ -208,6 +210,11 @@ class GlueCatalogVM(IsolatedComponentVM):
     @property
     def partitions_state(self) -> PaneState:
         return self._partitions_state
+
+    @property
+    def statistics_incomplete_text(self) -> str | None:
+        """Why some columns could not be loaded, when the statistics set is partial."""
+        return self._statistics_incomplete_text
 
     @property
     def statistics_state(self) -> PaneState:
@@ -332,6 +339,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         self._selected_table_name = None
         self._table_detail = None
         self._column_statistics = ()
+        self._statistics_incomplete_text = None
         self._replace_table_pager(database_name)
         self._replace_partition_pager(None)
         self._tables_error_text = None
@@ -410,6 +418,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         self._selected_table_name = table_name
         self._table_detail = None
         self._column_statistics = ()
+        self._statistics_incomplete_text = None
         self._replace_partition_pager(summary.ref)
         self._detail_error_text = None
         self._partitions_error_text = None
@@ -679,27 +688,28 @@ class GlueCatalogVM(IsolatedComponentVM):
         detail: TableDetail,
         operation: _CatalogOperationToken,
     ) -> None:
-        async def get_statistics() -> tuple[ColumnStatistics, ...]:
+        async def get_statistics() -> ColumnStatisticsResult:
             if not self._is_catalog_operation_current(operation):
                 raise GlueOperationSuperseded
             return cast(
-                tuple[ColumnStatistics, ...],
+                ColumnStatisticsResult,
                 await self._client.get_column_statistics(
                     detail.summary.ref,
                     tuple(column.name for column in detail.columns),
                 ),
             )
 
-        ok, rows = await guarded(
+        ok, result = await guarded(
             lambda: self._operations.run(get_statistics),
             hub=self._hub,
             operation="get_column_statistics",
             is_current=lambda: self._is_catalog_operation_current(operation),
             on_failure=self._fail_statistics,
         )
-        if not ok or rows is None:
+        if not ok or result is None:
             return
-        self._column_statistics = tuple(rows)
+        self._column_statistics = result.rows
+        self._statistics_incomplete_text = result.incomplete_reason
         self._notify("column_statistics")
         self._set_state(
             "_statistics_state",
@@ -797,6 +807,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         self._selected_table_name = None
         self._table_detail = None
         self._column_statistics = ()
+        self._statistics_incomplete_text = None
         self._replace_table_pager(None)
         self._replace_partition_pager(None)
         self._tables_error_text = None

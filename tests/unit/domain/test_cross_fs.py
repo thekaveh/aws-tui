@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sys
 import threading
@@ -2828,3 +2829,41 @@ async def test_durable_run_propagates_process_control_raised_while_it_waits(
     # Let the scheduled task run to completion so the test leaves no pending work.
     await asyncio.sleep(0)
     await asyncio.sleep(0)
+
+
+async def test_an_interrupt_while_the_drained_task_runs_reports_its_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The interrupted wait re-raised, and the drained mutation then failed with no reader.
+
+    The failure is logged under the application's logger, so the log sink keeps it.
+    """
+    from aws_tui.domain import cross_fs
+
+    release = asyncio.Event()
+
+    async def operation() -> None:
+        await release.wait()
+        raise RuntimeError("mutation failed after the interrupt")
+
+    calls: list[int] = []
+
+    async def interrupted_shield(awaitable: object) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(cross_fs.asyncio, "shield", interrupted_shield)
+    with caplog.at_level(logging.ERROR, logger="aws_tui"):
+        with pytest.raises(KeyboardInterrupt):
+            await cross_fs._durably_run(operation())
+        release.set()
+        for _ in range(1000):
+            if any("after its caller was interrupted" in r.getMessage() for r in caplog.records):
+                break
+            await asyncio.sleep(0)
+
+    [record] = [r for r in caplog.records if "after its caller was interrupted" in r.getMessage()]
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], RuntimeError)

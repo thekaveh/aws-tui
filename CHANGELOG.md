@@ -15,6 +15,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 
 - An unreadable `~/.aws/config` or credentials file contributes no profiles, as the AWS CLI rejects it; the app reports the file as invalid instead of listing the profiles parsed before the bad line.
+- Demo S3 objects are 14 MB or less, so a demo download writes at most that much to disk. The largest seeded object was 1.3 GB, and the install guide's "142 MB" was wrong.
+
 ### Removed
 
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
@@ -48,6 +50,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A transfer's final progress update keeps its source and destination, so a transfer that re-appears in the list keeps its direction.
 - Command palette ranks a subsequence by its tightest match and a keyword by its best tier.
 - Cancelling an EMR job run whose row the state filter hides says the run is hidden, not that nothing is selected.
+- Deleting a connection while a save is pending no longer leaves the save form open and stuck; the save closes its form as it would otherwise.
 - Saving an S3 connection no longer holds the settings panel while the keychain or config file is busy; the panel keeps handling input and the save finishes in the background.
 - A Glue job, run, database, table or crawler list shows its rows again after a failed page is followed by a good one.
 - Log and crash-dump redaction covers a credential nested inside an object under a sensitive key, such as a `SecretAccessKey` inside `Credentials`.
@@ -113,6 +116,21 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Log and crash-dump redaction now covers a quoted `Authorization` value. Previously the credential after a quoted scheme could be printed.
 - Log and crash-dump redaction now covers `Authorization` headers written without a delimiter (`Authorization Bearer <token>`), the `Token` scheme (`Authorization: token <PAT>`), and credential schemes after a non-bare key (`api_key: Bearer <token>`, `headers.Authorization: Bearer <token>`).
 - A failed service-view content mount records its traceback in the application log, and a failure after its host was replaced is still logged.
+- Log and crash-dump redaction no longer leaves the tail of a bracketed value visible, such as `password=[ab]SECRETTAIL`, and ignores brackets inside quoted values.
+- A failure message and toast redact credentials from the provider's error text: delete, copy, move and file-mutation failures in the file manager, and save and delete failures in the S3 connections panel.
+- A Glue column-statistics result that is partial says how many columns could not be loaded (a failed batch) or have no statistics (a successful response that omitted them), instead of showing the rows that succeeded as the whole set.
+- An EMR submission that returns no job run id is reported as an unknown outcome, not as rejected settings, so the form says to check the run list.
+- A failed EMR submission that the open form shows inline releases its view model when the form closes, and a submission still in flight keeps the app's active-work guard until it settles.
+- EMR job run logs in follow mode keep following when a wide lag read hits the CloudWatch read limit. The lag window is read every 30 seconds, not every poll. A skipped lag read can miss events CloudWatch ingests late.
+- A conditional S3 multipart upload retries its parts. Its create and its final publish are single attempts, because a retried create or publish can leave an orphaned upload or a false conflict.
+- Doctor reports an SSO session whose access token has lapsed, but can be refreshed, as connected, which matches the app.
+- A connection save that finishes after Edit has reopened the form no longer closes the Edit form or discards its edits.
+- A credential retry refused because an operation is busy reports only the wait, not also that no pane uses the source. A retry that cannot be applied because the view changed under it says so, on every service, and a source that moved on stays silent.
+- The Athena save message for a successful save describes the text it saved, and hides once the editor has changed. A refused save always shows its refusal.
+- A provider switch whose listing is cancelled no longer keeps the previous provider's rows under the new provider.
+- Saving through a symlinked config file no longer changes the mode of the directory the link points into.
+- Stale SQL and export staging files are swept only when their names match the app's own staging names.
+
 
 ## [0.9.0] - 2026-11-12
 

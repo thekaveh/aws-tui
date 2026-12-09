@@ -31,15 +31,24 @@ class RecordingS3(S3FS):
         self.calls = []
 
     @asynccontextmanager
+    async def _client(self):
+        # Creating the upload and its parts use the retrying client, so both clients are recorded.
+        async with super()._client() as client:
+            self._record(client)
+            yield client
+
+    @asynccontextmanager
     async def _upload_client(self):
         async with super()._upload_client() as client:
             assert client.meta.config.retries["total_max_attempts"] == 1
-
-            def record(params, model, **_):
-                self.calls.append((model.name, dict(params)))
-
-            client.meta.events.register("before-parameter-build.s3", record)
+            self._record(client)
             yield client
+
+    def _record(self, client):
+        def record(params, model, **_):
+            self.calls.append((model.name, dict(params)))
+
+        client.meta.events.register("before-parameter-build.s3", record)
 
 
 @pytest.mark.parametrize("data", [b"", b"new payload"])

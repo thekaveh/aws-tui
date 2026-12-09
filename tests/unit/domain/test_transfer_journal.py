@@ -875,3 +875,34 @@ def test_a_clock_step_back_between_records_does_not_make_the_journal_unreadable(
 
     # The terminal writes read the journal through _safe_state; it refused the backward record.
     assert journal._safe_state(journal._path_for(tid)) is not None
+
+
+def test_a_part_stamped_before_the_begin_keeps_the_record_readable(tmp_path: Path) -> None:
+    """A clock that stepped back past the begin time made the record unreadable.
+
+    The reader took the part's earlier stamp as updated_at, which precedes started_at, and the
+    record's validation rejected it, so the transfer was dropped from history. updated_at now
+    keeps the latest stamp seen, which can never precede the begin.
+    """
+    from datetime import timedelta
+
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    path = journal._path_for(tid)
+    started = journal._safe_state(path)
+    assert started is not None
+    journal._append(
+        tid,
+        {
+            "kind": "part",
+            "ts": (started.started_at - timedelta(seconds=30)).isoformat(),
+            "part_index": 1,
+            "etag": "e",
+            "bytes_written": 50,
+        },
+    )
+
+    record = journal._safe_state(path)
+
+    assert record is not None
+    assert record.updated_at == started.started_at

@@ -1656,3 +1656,30 @@ async def test_open_table_reports_a_provider_failure_while_discovering_it_as_tha
         await asyncio.wait_for(vm.open_table(missing), timeout=2)
 
     assert not isinstance(caught.value, ValueError)
+
+
+@pytest.mark.asyncio
+async def test_a_partial_statistics_result_keeps_its_rows_and_says_why_it_is_incomplete() -> None:
+    """A later statistics batch failed after the first one succeeded.
+
+    The rows were kept, but nothing said that columns were missing, so the pane read as the whole
+    set. The view model now carries the reason alongside the rows.
+    """
+    from aws_tui.domain.data_catalog import ColumnStatisticsResult
+
+    fake = seeded_glue()
+    vm = make_catalog_vm(fake)
+    await vm.setup()
+    await vm.select_database("analytics")
+    ref = next(ref for ref in fake.statistics if ref.table_name == "events")
+    rows = tuple(fake.statistics[ref])
+
+    async def partial(_ref, _columns):
+        return ColumnStatisticsResult(rows, "1 of 2 columns could not be loaded")
+
+    fake.get_column_statistics = partial  # type: ignore[method-assign]
+    await vm.select_table("events")
+
+    assert vm.column_statistics == rows
+    assert vm.statistics_incomplete_text == "1 of 2 columns could not be loaded"
+    assert vm.statistics_state is PaneState.IDLE

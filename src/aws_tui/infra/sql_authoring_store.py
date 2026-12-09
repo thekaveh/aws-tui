@@ -215,8 +215,10 @@ class SqlFileStore:
                 permit.check()
                 path = _path(path)
                 _check_target(path, expected)
-                sweep_orphaned_stages(path.parent, ".sql-")
-                fd, stage_name = tempfile.mkstemp(prefix=stage_prefix(".sql-"), dir=path.parent)
+                sweep_orphaned_stages(path.parent, ".sql-", ".sql.tmp")
+                fd, stage_name = tempfile.mkstemp(
+                    prefix=stage_prefix(".sql-"), suffix=".sql.tmp", dir=path.parent
+                )
                 stage = Path(stage_name)
                 with os.fdopen(fd, "wb") as target:
                     target.write(payload)

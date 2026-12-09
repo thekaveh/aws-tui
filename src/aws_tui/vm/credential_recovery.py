@@ -13,6 +13,7 @@ from aws_tui.domain.filesystem import (
     PermissionDeniedError,
     ProviderUnreachableError,
 )
+from aws_tui.domain.s3_fs import endpoint_without_userinfo
 from aws_tui.domain.transfer_history import TransferConnectionIdentity
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection
@@ -63,7 +64,7 @@ def connection_binding_identity(connection: Connection) -> ConnectionBindingIden
         connection.region,
         connection.source,
         connection.profile,
-        connection.endpoint_url,
+        endpoint_without_userinfo(connection.endpoint_url),
         connection.force_path_style,
         connection.verify_tls,
     )

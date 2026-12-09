@@ -9,6 +9,7 @@ from typing import TypeVar
 from aws_tui.domain.data_catalog import (
     Column,
     ColumnStatistics,
+    ColumnStatisticsResult,
     DatabaseRef,
     DatabaseSummary,
     PartitionSummary,
@@ -294,9 +295,11 @@ class InMemoryGlue:
         self,
         ref: TableRef,
         columns: Sequence[str],
-    ) -> tuple[ColumnStatistics, ...]:
+    ) -> ColumnStatisticsResult:
         names = frozenset(columns)
-        return tuple(row for row in self.statistics.get(ref, ()) if row.column_name in names)
+        return ColumnStatisticsResult(
+            tuple(row for row in self.statistics.get(ref, ()) if row.column_name in names)
+        )
 
     async def list_jobs_page(
         self,

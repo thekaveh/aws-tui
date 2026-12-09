@@ -67,6 +67,7 @@ from aws_tui.domain.filesystem import (
     UnsupportedSourceError,
 )
 from aws_tui.domain.mutation_guard import ensure_mutation_allowed
+from aws_tui.domain.task_outcome import report_abandoned_outcome
 
 #: Maximum ``" (N)"`` suffixes the ``RENAME`` conflict resolver will try
 #: before giving up. 1000 is plenty for any plausible user-driven copy
@@ -124,8 +125,11 @@ async def _durably_run(
         except BaseException:
             # The task finished with its own failure, which is read below. A
             # failure while the task is still pending came from outside it, such
-            # as a KeyboardInterrupt, and must not be swallowed.
+            # as a KeyboardInterrupt, and must not be swallowed. The task is not
+            # cancelled, since a mutation may be half applied: it runs on, and its
+            # outcome is read when it finishes so no failure goes unretrieved.
             if not task.done():
+                task.add_done_callback(report_abandoned_outcome)
                 raise
     error: BaseException | None = None
     value: object | None = None

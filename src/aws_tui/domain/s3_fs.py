@@ -78,6 +78,7 @@ from aws_tui.domain.s3_versions import (
     versioning_state,
 )
 from aws_tui.domain.sync_checksum import SyncChecksum, check_sync_cancellation
+from aws_tui.domain.task_outcome import report_abandoned_outcome
 
 # Family of transport-layer failures that the user should see as
 # "endpoint unreachable" rather than a generic provider error. We
@@ -126,6 +127,29 @@ _MAX_LISTING_PAGES: int = 100
 # Alias for the builtin ``list`` so internal method annotations don't
 # accidentally resolve to ``S3FS.list`` (which the class defines).
 _List = list
+
+
+def endpoint_without_userinfo(endpoint: str | None) -> str | None:
+    """The endpoint with any ``user:password@`` removed, and every other character kept.
+
+    A credential must be percent-encoded in the URL, as any URL requires: a raw ``#``, ``/`` or ``?``
+    ends the authority, so the part after it is not treated as userinfo.
+
+    The text is edited, not re-serialised, so a spelling that is accepted as given (an upper-case
+    scheme, a trailing ``?``) keeps the identity the released build records for it, byte for byte.
+    """
+    if endpoint is None:
+        return None
+    scheme, separator, rest = endpoint.partition("://")
+    if not separator:
+        return endpoint
+    end = min(
+        (index for index in (rest.find(mark) for mark in "/?#") if index >= 0), default=len(rest)
+    )
+    authority, tail = rest[:end], rest[end:]
+    if "@" not in authority:
+        return endpoint
+    return f"{scheme}{separator}{authority.rpartition('@')[2]}{tail}"
 
 
 class S3FS:
@@ -196,11 +220,7 @@ class S3FS:
     def storage_identity(self) -> tuple[str, str | None, str | None, str]:
         # The identity is hashed into an on-disk transfer fingerprint, so it carries no
         # userinfo: a password in the endpoint must not be recoverable from that hash.
-        endpoint = self._endpoint_url
-        if endpoint is not None:
-            parsed = urlsplit(endpoint)
-            endpoint = parsed._replace(netloc=parsed.netloc.rpartition("@")[2]).geturl()
-        return ("s3", endpoint, self._bucket, self._prefix)
+        return ("s3", endpoint_without_userinfo(self._endpoint_url), self._bucket, self._prefix)
 
     def canonical_storage_path(
         self, path: PathRef
@@ -1681,11 +1701,24 @@ class S3FS:
                 progress(TransferProgress(bytes_transferred=bytes_written, bytes_total=total_size))
 
         try:
-            # A conditional create is a final write: a retried request that finds its own earlier
-            # success gets a 412 and is reported as a conflict, so it gets one attempt.
-            async with (
-                self._upload_client() if (_upload is not None or not overwrite) else self._client()
-            ) as s3:
+            # The publish of a conditional write is a final write: a retried request that finds its
+            # own earlier success gets a 412 and is reported as a conflict, so it gets one attempt.
+            # Creating the upload gets one attempt too: a retried create that succeeded first leaves
+            # an upload nothing aborts. Sending parts is idempotent and retries; its client opens only
+            # when a part is sent, so an empty write never opens it. Aborting uses the publisher, which
+            # is already open, so a cancel before any part still aborts the upload.
+            conditional = _upload is not None or not overwrite
+            async with AsyncExitStack() as stack:
+                publisher = await stack.enter_async_context(
+                    self._upload_client() if conditional else self._client()
+                )
+                part_clients: list[Any] = [] if conditional else [publisher]
+
+                async def parts_client() -> Any:
+                    if not part_clients:
+                        part_clients.append(await stack.enter_async_context(self._client()))
+                    return part_clients[0]
+
                 upload_id: str | None = None
                 try:
                     chunk = await reader.read(part_size)
@@ -1706,7 +1739,7 @@ class S3FS:
                             put_args["IfNoneMatch"] = "*"
                         if _upload is not None:
                             _upload.publication.attempted = True
-                        put_task = asyncio.create_task(s3.put_object(**put_args))
+                        put_task = asyncio.create_task(publisher.put_object(**put_args))
                         try:
                             put_response, put_cancelled = await _drain_publication_task(put_task)
                         except BaseException as exc:
@@ -1731,7 +1764,7 @@ class S3FS:
                             cancellation = asyncio.CancelledError()
                             if publication is None:
                                 await _rollback_cancelled_upload(
-                                    s3,
+                                    publisher,
                                     bucket=bucket,
                                     key=key,
                                     response=put_response,
@@ -1740,7 +1773,9 @@ class S3FS:
                             raise cancellation
                         return
                     create_task = asyncio.create_task(
-                        s3.create_multipart_upload(Bucket=bucket, Key=key, **creation_metadata)
+                        publisher.create_multipart_upload(
+                            Bucket=bucket, Key=key, **creation_metadata
+                        )
                     )
                     try:
                         created = await asyncio.shield(create_task)
@@ -1778,7 +1813,7 @@ class S3FS:
                                 "S3 multipart upload exceeded 10,000 parts; provide total_size "
                                 "so aws-tui can choose a valid part size"
                             )
-                        response = await s3.upload_part(
+                        response = await (await parts_client()).upload_part(
                             Bucket=bucket,
                             Key=key,
                             UploadId=upload_id,
@@ -1819,7 +1854,7 @@ class S3FS:
                     if _upload is not None:
                         _upload.publication.attempted = True
                     complete_task = asyncio.create_task(
-                        s3.complete_multipart_upload(**complete_args)
+                        publisher.complete_multipart_upload(**complete_args)
                     )
                     try:
                         complete_response, complete_cancelled = await _drain_publication_task(
@@ -1848,7 +1883,7 @@ class S3FS:
                         cancellation = asyncio.CancelledError()
                         if publication is None:
                             await _rollback_cancelled_upload(
-                                s3,
+                                publisher,
                                 bucket=bucket,
                                 key=key,
                                 response=complete_response,
@@ -1862,7 +1897,7 @@ class S3FS:
                         current = asyncio.current_task()
                         cancellation_count = current.cancelling() if current is not None else 0
                         abort_task = asyncio.create_task(
-                            s3.abort_multipart_upload(
+                            publisher.abort_multipart_upload(
                                 Bucket=bucket,
                                 Key=key,
                                 UploadId=upload_id,
@@ -2385,6 +2420,13 @@ async def _drain_task(task: asyncio.Task[Any]) -> tuple[Any, bool]:
             if current_count > cancellation_count:
                 cancelled = True
                 cancellation_count = current_count
+        except BaseException:
+            # A failure while the task is still pending came from outside it, such as a
+            # KeyboardInterrupt. The task is not cancelled, since it may be half applied; its
+            # outcome is reported when it finishes.
+            if not task.done():
+                task.add_done_callback(report_abandoned_outcome)
+                raise
     return task.result(), cancelled
 
 
@@ -2424,7 +2466,7 @@ async def _abort_multipart_upload(
         _, cancelled = await _drain_task(task)
     except Exception as exc:
         # The drain re-raises the abort's failure without its cancellation flag, so
-        # a cancel that arrived first is read from the task itself.
+        # a cancel that arrived first is read from the caller's current task.
         return _cancellation_pending(), exc
     return cancelled, None
 

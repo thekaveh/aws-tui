@@ -95,6 +95,10 @@ _CW_ID_CAP = 20_000
 # CloudWatch can ingest an event minutes after its timestamp, and the follow window
 # filters on event time. A lookback shorter than the ingestion lag drops those events.
 _CW_LOOKBACK_MS = 300_000
+# Each poll reads only this short window for fresh events. The wide lookback above is read
+# every _CW_LAG_EVERY_POLLS polls, so a busy job does not hit the read limit on every poll.
+_CW_POLL_WINDOW_MS = 60_000
+_CW_LAG_EVERY_POLLS = 15
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 _LIMIT_ERRORS = frozenset(
     {
@@ -929,6 +933,7 @@ class JobRunLogsVM(IsolatedComponentVM):
         seen: dict[str, int] = {}
         last_end = self._run_created_at_ms
         initialized = False
+        polls = 0
         try:
             while self._current(generation) and self._following:
                 if not initialized:
@@ -956,7 +961,30 @@ class JobRunLogsVM(IsolatedComponentVM):
                 group, _ = cloudwatch_location(
                     configuration, self._application_id or "", self._job_run_id or ""
                 )
-                start = max(self._run_created_at_ms, last_end - _CW_LOOKBACK_MS)
+                polls += 1
+                retain_from = max(self._run_created_at_ms, last_end - _CW_LOOKBACK_MS)
+                lag_events: tuple[CloudWatchLogEvent, ...] = ()
+                lag_end = last_end - _CW_POLL_WINDOW_MS
+                if polls % _CW_LAG_EVERY_POLLS == 0 and lag_end > retain_from:
+                    try:
+                        lagged = await self._client.read_cloudwatch_events(
+                            log_group_name=group,
+                            stream_name=stream.name,
+                            start_time_ms=retain_from,
+                            end_time_ms=lag_end,
+                        )
+                    except ProviderError as error:
+                        # A busy job can exceed the read limit over the wide window. Skipping this
+                        # lag sweep keeps the follow running. The next sweep reads a window that ends
+                        # at the newer poll, so events CloudWatch ingests late, in the part of this
+                        # window the next sweep does not reach, are missed.
+                        if str(error) not in _LIMIT_ERRORS:
+                            raise
+                    else:
+                        lag_events = lagged.events
+                    if not self._current(generation):
+                        return
+                start = max(self._run_created_at_ms, last_end - _CW_POLL_WINDOW_MS)
                 end = max(last_end, _now_ms())
                 snapshot = await self._client.read_cloudwatch_events(
                     log_group_name=group,
@@ -966,9 +994,9 @@ class JobRunLogsVM(IsolatedComponentVM):
                 )
                 if not self._current(generation):
                     return
-                ids = {key: stamp for key, stamp in seen.items() if stamp >= start}
+                ids = {key: stamp for key, stamp in seen.items() if stamp >= retain_from}
                 incoming = []
-                for event in snapshot.events:
+                for event in (*lag_events, *snapshot.events):
                     if event.event_id not in ids:
                         ids[event.event_id] = event.timestamp_ms
                         incoming.append(event)
