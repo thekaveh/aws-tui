@@ -1470,3 +1470,29 @@ async def test_a_lost_record_under_cancellation_is_reported_by_the_runtime(tmp_p
         release.set()
         await dual.shutdown()
         dual.dispose()
+
+
+async def test_no_live_label_is_dropped_when_every_remembered_label_is_live(tmp_path) -> None:
+    """Eviction stops when no remembered label belongs to a released transfer. Past the cap, the
+    labels of running transfers all stay: dropping one would lose its direction.
+    """
+    from aws_tui.vm.file_manager import transfer_runtime
+
+    dual, _, _, _, _ = await make_dual(tmp_path)
+    runtime = dual.transfer_runtime
+    try:
+        live = []
+        for index in range(transfer_runtime._MAX_REMEMBERED_LABELS + 3):
+            live.append(
+                await runtime.begin(
+                    source_uri=f"/source-{index}",
+                    destination_uri=f"/destination-{index}",
+                    bytes_total=1,
+                )
+            )
+
+        assert all(tid in runtime._labels for tid in live)
+        assert len(runtime._labels) == len(live)
+    finally:
+        await dual.shutdown()
+        dual.dispose()

@@ -2041,3 +2041,45 @@ def test_a_partial_statistics_row_names_the_shortfall_beside_the_count() -> None
 
     complete = _supplement_value("Statistics", "3", state=PaneState.IDLE, error_text=None)
     assert complete.value == "3"
+
+
+def test_the_statistics_detail_row_carries_the_incomplete_note_from_the_view_model() -> None:
+    """The row helper was tested alone, so nothing proved the view model's note reached the row.
+
+    This calls the view's detail builder with a view model that holds a partial result.
+    """
+    from types import SimpleNamespace
+
+    from aws_tui.ui.widgets.glue.catalog_view import GlueCatalogView
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    summary = SimpleNamespace(
+        ref=SimpleNamespace(database_name="analytics", table_name="events"),
+        table_type=None,
+        owner=None,
+        updated_at=None,
+    )
+    detail = SimpleNamespace(
+        summary=summary,
+        table_format=SimpleNamespace(value="iceberg"),
+        classification=None,
+        storage=SimpleNamespace(location=None),
+        columns=(),
+    )
+    vm = SimpleNamespace(
+        table_detail=detail,
+        partitions=(),
+        partition_limit_reached=False,
+        has_more_partitions=False,
+        partitions_state=PaneState.EMPTY,
+        partitions_error_text=None,
+        column_statistics=(),
+        statistics_state=PaneState.IDLE,
+        statistics_error_text=None,
+        statistics_incomplete_text="1 of 2 columns could not be loaded",
+    )
+
+    rows = GlueCatalogView._detail_values(SimpleNamespace(_vm=vm))
+
+    [statistics] = [row for row in rows if row.key == "Statistics"]
+    assert "incomplete: 1 of 2 columns could not be loaded" in statistics.value

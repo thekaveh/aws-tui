@@ -205,3 +205,34 @@ async def test_a_cancel_the_caller_already_swallowed_does_not_cancel_the_discard
         await asyncio.sleep(0)
 
     await app._discard_staged_service_recovery(_Candidate())
+
+
+@pytest.mark.asyncio
+async def test_a_staged_service_retry_whose_live_state_moved_on_is_announced(monkeypatch) -> None:
+    """The commit-time check inside the service lock dropped a stale staged retry silently. The
+    source is the same, so the user must be told the retry did not apply.
+    """
+    import asyncio
+
+    connection = SimpleNamespace(name="dev", kind="sso", region="eu-west-1")
+    toasts: list[str] = []
+    app = _app_for_retry(monkeypatch, connection, toasts, None)
+    app.service_navigation = SimpleNamespace(  # type: ignore[attr-defined]
+        owner=None, closed=False, service_lock=asyncio.Lock()
+    )
+    staged = app_module._StagedServiceRecovery(
+        state=app_module.PaneState.IDLE,
+        vm=object(),
+        commit_selection=lambda: None,
+        diagnostics=(),
+        live_state_is_current=lambda: False,  # the pane's live state moved on during the read
+    )
+
+    async def staged_read(**_kwargs):
+        return staged
+
+    app._refresh_source_for_credential_recovery = staged_read  # type: ignore[attr-defined]
+
+    await app._recover_active_source()
+
+    assert toasts == ["The view changed during the retry; retry the credentials again."]
