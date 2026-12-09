@@ -366,9 +366,14 @@ class AthenaCompletionVM(IsolatedComponentVM):
             if not owned():
                 return None
             partial |= len(choices) == 200
-            state: CompletionState = (
-                "unavailable" if unavailable and not work else "partial" if partial else "ready"
-            )
+            # Entries are kept column-less when their read fails, so check the columns.
+            state: CompletionState
+            if unavailable and not any(item.columns for item in work):
+                state = "unavailable"
+            elif partial:
+                state = "partial"
+            else:
+                state = "ready"
             message = {
                 "ready": "Schema completion ready",
                 "partial": "Partial schema or suggestion limit; metadata reads are bounded",

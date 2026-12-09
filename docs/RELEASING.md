@@ -223,7 +223,9 @@ gh workflow run release.yml --ref <branch-or-tag-with-workflow-changes> -f targe
 This rehearsal uploads both the wheel and source distribution (sdist) to TestPyPI. It requires separate publication authorization and is not a local dry run.
 It skips the GitHub Release and Homebrew steps. The workflow rewrites the package
 version to `X.Y.Z.dev<run_number>` for this lane so rehearsals are
-repeatable despite TestPyPI's immutable versions. Use `--ref` to point at the branch or tag containing the release-workflow changes you are rehearsing. Otherwise, GitHub runs the workflow from the default branch.
+repeatable despite TestPyPI's immutable versions.
+
+Use `--ref` to point at the branch or tag containing the release-workflow changes you are rehearsing. Otherwise, GitHub runs the workflow from the default branch.
 Verify the install end-to-end:
 
 ```bash
@@ -381,7 +383,7 @@ The `Development Status` classifier in `pyproject.toml` tracks
 the project maturity, not the version number:
 
 - `2 - Pre-Alpha` (v0.0.x – v0.7.0): exploratory.
-- `3 - Alpha` (v0.8.0 onward): public release, API may still
+- `3 - Alpha` (v0.8.0 and later): public release, API may still
   shift in 0.x but breakage is documented in `CHANGELOG.md`.
 - `4 - Beta` (when ready): API frozen for 1.0.
 - `5 - Production/Stable` (1.0.0): committed SemVer.

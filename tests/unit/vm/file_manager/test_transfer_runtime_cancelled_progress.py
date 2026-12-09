@@ -10,7 +10,10 @@ from vmx import NULL_DISPATCHER, MessageHub
 
 from aws_tui.domain.cross_fs import ConflictResolution
 from aws_tui.domain.filesystem import PathRef, TransferProgress
+from aws_tui.domain.local_fs import LocalFS
+from aws_tui.domain.transfer_history import TransferHistoryDescriptor
 from aws_tui.domain.transfer_journal import TransferJournal
+from aws_tui.vm.credential_recovery import connection_history_identity
 from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
 from aws_tui.vm.file_manager.transfer_vm import TransferState
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
@@ -39,9 +42,17 @@ async def test_cancelled_evicted_row_stays_terminal_during_late_provider_progres
         await settle.wait()
         return True
 
+    local = connection_history_identity(None, LocalFS(root=tmp_path))
+
     async def owner() -> bool:
         tid = await runtime.begin(
-            source_uri="/source", destination_uri="/destination", bytes_total=1000
+            source_uri="/source",
+            destination_uri="/destination",
+            bytes_total=1000,
+            # The app passes a descriptor for copies, which is what makes history record them.
+            descriptor=TransferHistoryDescriptor(
+                "copy", local, local, "/source", "/destination", 1000
+            ),
         )
         ids.append(tid)
         runtime.progress(tid, TransferState.RUNNING, 0, 1000, "/source", "/destination")
@@ -80,6 +91,10 @@ async def test_cancelled_evicted_row_stays_terminal_during_late_provider_progres
         terminal = next(row for row in vm.transfers if row.id == ids[0])
         assert terminal.state is TransferState.CANCELLED
         assert terminal.model.bytes_done == 730
+        # The copy published before the cancel took effect; history records that, while the
+        # live row keeps its cancelled state.
+        recorded = [record for record in runtime.journal.load_history() if record.id == ids[0]]
+        assert [record.status for record in recorded] == ["completed"]
         assert vm.active_count == 0
         assert len(vm.finished) == 100
         assert not runtime.owned_ids

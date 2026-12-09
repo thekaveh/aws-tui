@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 
@@ -2605,3 +2606,47 @@ async def test_native_sql_acknowledgement_does_not_claim_a_reentrant_vm_replacem
             subscription.dispose()
         await vm.shutdown()
         vm.dispose()
+
+
+async def test_closing_input_for_shutdown_carries_unpumped_editor_text_into_the_vm() -> None:
+    """A keystroke queued before quit reached the editor but not the view model.
+
+    The drafts flush then saved the SQL from before the last keystrokes.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        page = app.query_one(AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        editor.load_text("SELECT 2")
+        # No pause here: the TextArea.Changed message is still queued, as it is when quit begins.
+        page.close_input_for_shutdown()
+        assert vm.query.sql == "SELECT 2"
+        assert editor.read_only
+
+
+async def test_restored_draft_focus_waits_for_a_momentarily_unfocusable_editor() -> None:
+    """One attempt parked focus on the drafts control when the editor was not yet focusable.
+
+    The restore now retries each refresh until the editor can take focus.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        page = app.query_one(AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        page.query_one("#athena-drafts", Button).focus()
+        await pilot.pause()
+        editor.disabled = True
+        page._restore_focus_after_drafts("restored")
+        await asyncio.sleep(0.1)
+        editor.disabled = False
+        await asyncio.sleep(0.3)
+        await pilot.pause()
+        assert app.focused is editor

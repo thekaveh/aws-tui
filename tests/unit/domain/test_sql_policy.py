@@ -792,3 +792,64 @@ def test_legitimate_read_only_statements_are_still_accepted(sql: str) -> None:
     """Positive control. Without this the tests above would also pass against a
     policy that simply rejected everything."""
     assert ReadOnlySqlPolicy().validate(sql)
+
+
+def test_table_function_passthrough_cannot_smuggle_a_write() -> None:
+    """A TABLE(system.query(...)) relation ran its text at the source, unparsed by the policy.
+
+    A DELETE inside the string passed as read-only. Table functions are refused, so no
+    passthrough text reaches the source.
+    """
+    from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
+
+    policy = ReadOnlySqlPolicy()
+    with pytest.raises(QueryRejectedError, match="table functions"):
+        policy.validate("SELECT * FROM TABLE(system.query(query => 'DELETE FROM t'))")
+    assert policy.validate("SELECT * FROM db.t")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM system.query(query => 'DELETE FROM t')",
+        "SELECT * FROM my_fn('DELETE FROM t')",
+        "SELECT * FROM \"TABLE\"(system.query(query => 'DELETE FROM t'))",
+        "SELECT * FROM t CROSS JOIN system.query(query => 'DROP TABLE t')",
+        "SELECT * FROM t JOIN LATERAL system.query(query => 'DELETE FROM t') AS q ON true",
+        "SELECT * FROM t, LATERAL system.query(query => 'DELETE FROM t') q",
+        "SELECT * FROM t CROSS JOIN LATERAL my_fn(1) AS q",
+        "SELECT * FROM t WHERE EXISTS (SELECT 1 FROM LATERAL system.query(query => 'x') q)",
+        "SELECT * FROM system.execute('DELETE FROM t')",
+        "SELECT * FROM t1 CROSS JOIN LATERAL execute('DELETE FROM t')",
+        "SELECT * FROM t1, LATERAL execute('DELETE FROM t')",
+        "SELECT * FROM execute('DELETE FROM t')",
+        "SELECT * FROM execute(x)",
+        "SELECT * FROM t CROSS JOIN explode(ARRAY[1])",
+        "SELECT * FROM read_csv('s3://bucket/key')",
+    ],
+)
+def test_any_table_function_relation_is_refused(sql: str) -> None:
+    """The earlier refusal named only TABLE(...), so system.query and other functions passed."""
+    from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
+
+    with pytest.raises(QueryRejectedError, match="table functions"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM t",
+        "SELECT count(*), upper(name) FROM db.t WHERE id IN (SELECT id FROM u)",
+        "SELECT x FROM UNNEST(ARRAY[1, 2]) AS t(x)",
+        "SELECT * FROM t CROSS JOIN UNNEST(ARRAY[1]) AS u(y)",
+        "SELECT * FROM t, LATERAL (SELECT upper(name) AS n FROM u) q",
+        "SELECT * FROM t AS x(a, b)",
+        "SELECT * FROM t1 CROSS JOIN LATERAL UNNEST(ARRAY[1]) AS u(y)",
+        "SELECT x FROM UNNEST(ARRAY[1, 2]) AS u(x)",
+    ],
+)
+def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
+    from aws_tui.domain.sql_policy import ReadOnlySqlPolicy
+
+    assert ReadOnlySqlPolicy().validate(sql)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -174,6 +175,7 @@ async def test_cancelled_write_aborts_multipart_upload(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     task = asyncio.create_task(fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7))
     await asyncio.wait_for(client.upload_started.wait(), timeout=1)
 
@@ -197,6 +199,7 @@ async def test_repeated_cancellation_durably_drains_multipart_abort(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7)
     )
@@ -224,6 +227,7 @@ async def test_cancellation_during_failed_upload_abort_takes_priority(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7)
     )
@@ -244,6 +248,7 @@ async def test_failed_abort_surfaces_upload_id(monkeypatch: pytest.MonkeyPatch) 
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
 
     with pytest.raises(ProviderError, match=r"upload-orphaned.*manual abort"):
         await fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7)
@@ -286,6 +291,7 @@ async def test_empty_write_uses_put_object_without_multipart(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     await fs.write_stream(PathRef.from_posix("/empty"), empty_source(), total_size=0)
 
     client.put_object.assert_awaited_once_with(Bucket="bucket", Key="empty", Body=b"")
@@ -308,6 +314,7 @@ async def test_exclusive_empty_write_uses_s3_precondition(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     await fs.write_stream(
         PathRef.from_posix("/empty"), empty_source(), total_size=0, overwrite=False
     )
@@ -328,6 +335,7 @@ async def test_exclusive_multipart_write_conditions_completion(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     await fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
 
     client.complete_multipart_upload.assert_awaited_once_with(
@@ -351,6 +359,7 @@ async def test_cancel_during_create_drains_response_and_aborts(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(fs.write_stream(PathRef.from_posix("/key"), _source()))
     await client.create_started.wait()
     write.cancel()
@@ -382,6 +391,7 @@ async def test_cancel_after_put_commit_rolls_back_only_owned_version(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(
             PathRef.from_posix("/key"),
@@ -422,6 +432,7 @@ async def test_cancel_after_multipart_commit_rolls_back_only_owned_version(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(
             PathRef.from_posix("/key"),
@@ -474,6 +485,7 @@ async def test_cancellation_stays_primary_when_publication_response_fails(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(PathRef.from_posix("/key"), source, total_size=total_size)
     )
@@ -506,6 +518,7 @@ async def test_cancelled_publication_reports_failed_exact_version_rollback(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(PathRef.from_posix("/key"), empty_source(), total_size=0)
     )
@@ -534,6 +547,7 @@ async def test_repeated_cancellation_drains_exact_version_rollback(
 
     fs = S3FS(session=MagicMock(), bucket="bucket")
     monkeypatch.setattr(fs, "_client", client_context)
+    monkeypatch.setattr(fs, "_upload_client", client_context)
     write = asyncio.create_task(
         fs.write_stream(PathRef.from_posix("/key"), empty_source(), total_size=0)
     )
@@ -549,3 +563,228 @@ async def test_repeated_cancellation_drains_exact_version_rollback(
 
     with pytest.raises(asyncio.CancelledError):
         await write
+
+
+async def test_conditional_create_uses_the_single_attempt_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh conditional create used the retrying client.
+
+    A retry after a lost success finds its own object and gets a 412, which is reported as a
+    conflict. Conditional creates are final writes and use the single-attempt client.
+    """
+    client = _EmptyUploadClient()
+
+    async def empty_source() -> AsyncIterator[bytes]:
+        if False:
+            yield b""
+
+    @asynccontextmanager
+    async def single_attempt() -> AsyncIterator[_EmptyUploadClient]:
+        yield client
+
+    def retrying() -> Any:
+        raise AssertionError("the retrying client was used for a conditional create")
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", retrying)
+    monkeypatch.setattr(fs, "_upload_client", single_attempt)
+    await fs.write_stream(
+        PathRef.from_posix("/empty"), empty_source(), total_size=0, overwrite=False
+    )
+
+    client.put_object.assert_awaited_once()
+
+
+def test_endpoint_without_userinfo_edits_only_the_userinfo() -> None:
+    """A re-serialised endpoint changed its identity, so a spelling accepted as given moved.
+
+    A credential in a URL must be percent-encoded, as any URL requires; a raw ``#``, ``/`` or ``?``
+    ends the authority, so it is not part of the userinfo that is removed.
+    """
+    from aws_tui.domain.s3_fs import endpoint_without_userinfo
+
+    assert endpoint_without_userinfo("HTTP://Minio:9000/") == "HTTP://Minio:9000/"
+    assert endpoint_without_userinfo("https://u:p@h:9000/x?y") == "https://h:9000/x?y"
+    assert endpoint_without_userinfo("http://a:b@[::1]:9000?") == "http://[::1]:9000?"
+    assert endpoint_without_userinfo("localhost:4566") == "localhost:4566"
+    assert endpoint_without_userinfo("https://u:p%23ss@h:9000/") == "https://h:9000/"
+    assert endpoint_without_userinfo(None) is None
+
+
+def test_storage_identity_carries_no_endpoint_userinfo() -> None:
+    """The storage identity was hashed into an on-disk fingerprint with an endpoint password.
+
+    The fingerprint is unsalted, so the password could be recovered from it offline. The identity
+    now keeps the host and port only.
+    """
+    fs = S3FS(
+        session=MagicMock(),
+        bucket="bucket",
+        endpoint_url="https://analyst:hunter2@storage.example:9000",
+    )
+
+    identity = fs.storage_identity
+
+    assert "hunter2" not in repr(identity)
+    assert "analyst" not in repr(identity)
+    assert identity[1] == "https://storage.example:9000"
+
+
+def test_every_http_client_failure_is_a_transport_failure() -> None:
+    """An HTTP client failure outside the listed subclasses escaped S3 listing unwrapped.
+
+    The transport tuple named the timeout and connection subclasses only. Its base class is the
+    contract for the HTTP layer, so it is in the tuple now.
+    """
+    from botocore.exceptions import HTTPClientError
+
+    from aws_tui.domain.aws_transport import AWS_TRANSPORT_EXCEPTIONS
+
+    assert issubclass(HTTPClientError, AWS_TRANSPORT_EXCEPTIONS)
+
+
+async def test_an_http_client_failure_while_listing_is_reported_as_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tuple names the base class, but the contract is the outcome: unreachable, not a crash."""
+    from botocore.exceptions import HTTPClientError
+
+    from aws_tui.domain.filesystem import ProviderUnreachableError
+
+    class _Client:
+        async def list_objects_v2(self, **_kwargs: Any) -> dict[str, Any]:
+            raise HTTPClientError(error="transport refused")
+
+    @asynccontextmanager
+    async def client_context() -> AsyncIterator[_Client]:
+        yield _Client()
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", client_context)
+
+    with pytest.raises(ProviderUnreachableError):
+        await fs.list(PathRef.from_posix("/folder"))
+
+
+async def test_conditional_multipart_retries_only_its_parts_and_publishes_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routing of a conditional multipart write: only the parts use the retrying client.
+
+    Every call of a conditional multipart write used the single-attempt client, so one transient
+    error on a part failed the whole copy. Sending parts is idempotent and uses the retrying client. Creating the upload and the completion are not: a retried create that
+    succeeded first leaves an upload nothing aborts, and a retried completion finds its own earlier
+    success as a 412. Both stay single-attempt. The fakes never fail, so this checks routing, not
+    the retry itself.
+    """
+    retrying = _SuccessfulMultipartClient()
+    publisher = _SuccessfulMultipartClient()
+
+    @asynccontextmanager
+    async def retrying_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        yield retrying
+
+    @asynccontextmanager
+    async def publish_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        yield publisher
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", retrying_context)
+    monkeypatch.setattr(fs, "_upload_client", publish_context)
+    await fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
+
+    retrying.upload_part.assert_awaited_once()
+    retrying.create_multipart_upload.assert_not_awaited()
+    publisher.create_multipart_upload.assert_awaited_once()
+    publisher.upload_part.assert_not_awaited()
+    publisher.complete_multipart_upload.assert_awaited_once_with(
+        Bucket="bucket",
+        Key="key",
+        UploadId="upload-1",
+        MultipartUpload={"Parts": [{"ETag": '"etag-1"', "PartNumber": 1}]},
+        IfNoneMatch="*",
+    )
+    retrying.complete_multipart_upload.assert_not_awaited()
+
+
+async def test_an_interrupt_while_the_s3_drain_waits_reports_the_abandoned_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The S3 drain had no interrupt branch, so a failure of the abandoned mutation went unread."""
+    from aws_tui.domain import s3_fs
+
+    release = asyncio.Event()
+
+    async def operation() -> None:
+        await release.wait()
+        raise RuntimeError("remote mutation failed after the interrupt")
+
+    task = asyncio.create_task(operation())
+    calls: list[int] = []
+
+    async def interrupted_shield(awaitable: object) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(s3_fs.asyncio, "shield", interrupted_shield)
+    with caplog.at_level(logging.ERROR, logger="aws_tui"):
+        with pytest.raises(KeyboardInterrupt):
+            await s3_fs._drain_task(task)
+        release.set()
+        await _until(
+            lambda: any(
+                "after its caller was interrupted" in r.getMessage() for r in caplog.records
+            )
+        )
+
+    [record] = [r for r in caplog.records if "after its caller was interrupted" in r.getMessage()]
+    assert isinstance(record.exc_info[1], RuntimeError)
+
+
+async def _until(predicate, *, attempts: int = 1000) -> None:
+    """Yield to the loop until ``predicate`` holds, so the test waits on the event, not a count."""
+    for _ in range(attempts):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the condition never held")
+
+
+async def test_a_cancel_before_any_part_aborts_through_the_publisher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aborting opened the parts client lazily. If that client could not open, the created upload
+    was never aborted. The publisher is already open, so the abort uses it, and the parts client is
+    never opened for a write that sent no part.
+    """
+    publisher = _BlockingCreateClient()
+    opened: list[str] = []
+
+    @asynccontextmanager
+    async def publish_context() -> AsyncIterator[_BlockingCreateClient]:
+        yield publisher
+
+    @asynccontextmanager
+    async def retrying_context() -> AsyncIterator[_SuccessfulMultipartClient]:
+        opened.append("parts")
+        yield _SuccessfulMultipartClient()
+
+    fs = S3FS(session=MagicMock(), bucket="bucket")
+    monkeypatch.setattr(fs, "_client", retrying_context)
+    monkeypatch.setattr(fs, "_upload_client", publish_context)
+    write = asyncio.create_task(
+        fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7, overwrite=False)
+    )
+    await publisher.create_started.wait()
+    write.cancel()
+    publisher.release_create.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+
+    publisher.abort_multipart_upload.assert_awaited_once_with(
+        Bucket="bucket", Key="key", UploadId="created-after-cancel"
+    )
+    assert opened == []

@@ -12,7 +12,7 @@ from vmx import Dispatcher, Message, MessageHub
 from aws_tui.domain.athena import AthenaClient, AthenaWorkgroupSummary
 from aws_tui.domain.athena_runner import AthenaQueryRunner
 from aws_tui.domain.data_catalog import (
-    ColumnStatistics,
+    ColumnStatisticsResult,
     DatabaseSummary,
     PartitionSummary,
     TableDetail,
@@ -81,7 +81,7 @@ class GlueClientProtocol(Protocol):
         self,
         ref: TableRef,
         columns: Sequence[str],
-    ) -> tuple[ColumnStatistics, ...]: ...
+    ) -> ColumnStatisticsResult: ...
 
     async def list_jobs_page(
         self,
@@ -216,7 +216,10 @@ class _ContextualIcebergInspector:
             return selected
         if enabled:
             return enabled[0]
-        self._selections.discard(self._scope, "workgroup")
+        # The catalog and database belong to this workgroup; a navigation target with a catalog and
+        # no workgroup is invalid, so every workspace save would fail for the rest of the session.
+        for key in ("workgroup", "catalog", "database"):
+            self._selections.discard(self._scope, key)
         raise IcebergInspectionUnavailableError("Athena workgroup unavailable")
 
 

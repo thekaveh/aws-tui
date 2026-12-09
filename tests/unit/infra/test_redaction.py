@@ -263,3 +263,84 @@ def test_redact_text_redacts_a_credential_scheme_after_a_sensitive_key() -> None
     assert redact_text("api_key: Bearer sk-live-abc123") == "api_key: [REDACTED] [REDACTED]"
     assert "abc123" not in redact_text("headers.Authorization: Bearer abc123")
     assert redact_text("Authorization: Bearer SECRET") == "Authorization: Bearer [REDACTED]"
+
+
+def test_redact_text_redacts_a_quoted_authorization_value_as_one_unit() -> None:
+    """A quoted Authorization value with a scheme leaked its credential.
+
+    The unquoted pattern split the value on whitespace, so the base64 credential
+    after the quoted scheme was printed. The whole quoted value is redacted now.
+    """
+    assert redact_text('Authorization: "Basic dXNlcjpwYXNz"') == "Authorization: [REDACTED]"
+    assert "abc" not in redact_text('Authorization: "Bearer abc def"')
+    assert "def" not in redact_text('Authorization: "Bearer abc def"')
+    assert redact_text("Authorization: Bearer abc123") == "Authorization: Bearer [REDACTED]"
+
+
+def test_redact_text_redacts_a_nested_credential_under_a_sensitive_key() -> None:
+    """A sensitive key whose value is an object printed the object's secret.
+
+    The unquoted value ran to the first space, which was inside "{'SecretAccessKey':", so the
+    rest of the object was scanned as ordinary text and the secret was printed.
+    """
+    out = redact_text("{'Credentials': {'SecretAccessKey': 'wJalrSECRET'}}")
+
+    assert "wJalrSECRET" not in out
+    assert "SecretAccessKey" not in out
+
+
+def test_redact_text_redacts_a_truncated_container_value_to_the_line_end() -> None:
+    out = redact_text('token={"x": "SECRET3"\nnext line stays')
+
+    assert "SECRET3" not in out
+    assert "next line stays" in out
+
+
+def test_redact_text_does_not_print_the_tail_of_a_bracketed_value() -> None:
+    """An unquoted value that starts with a bracket can continue past it.
+
+    The scan resumed at the bracket's end, so "SECRETTAIL" was printed after the redaction.
+    """
+    out = redact_text("password=[ab]SECRETTAIL")
+
+    assert "SECRETTAIL" not in out
+    assert "ab" not in out
+
+
+def test_redact_text_keeps_the_text_after_a_space_that_follows_a_bracketed_value() -> None:
+    out = redact_text("secret=[x]WJALRtail next")
+
+    assert "WJALRtail" not in out
+    assert out.endswith(" next")
+
+
+def test_redact_text_ignores_brackets_inside_a_quoted_value() -> None:
+    """A "]" inside a quoted string must not close the container early."""
+    out = redact_text('secret_key=["abc]def", "ghi"] end')
+
+    assert "abc" not in out
+    assert "ghi" not in out
+    assert out.endswith(" end")
+
+
+def test_redact_text_skips_an_escaped_quote_inside_a_quoted_container_value() -> None:
+    out = redact_text('secret={"k": "a\\"}b"} tail')
+
+    assert out == "secret=[REDACTED] tail"
+
+
+def test_redact_text_does_not_print_text_attached_to_a_bracketed_value_with_a_space() -> None:
+    """The value stopped at the space inside the bracket, so the text attached after the closing
+    bracket was printed. The attached text belongs to the value.
+    """
+    out = redact_text("password=[a b]SECRETTAIL")
+
+    assert "SECRETTAIL" not in out
+    assert "a b" not in out
+
+
+def test_redact_text_does_not_print_text_attached_to_a_nested_object_value() -> None:
+    out = redact_text('password={"a": 1}SECRETTAIL next')
+
+    assert "SECRETTAIL" not in out
+    assert out.endswith(" next")

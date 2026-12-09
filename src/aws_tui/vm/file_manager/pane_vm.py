@@ -41,6 +41,8 @@ from vmx import (
 
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
+    BrowseListing,
+    BrowseListingProvider,
     ConflictError,
     DirectoryNavigationVerifier,
     EntryKind,
@@ -55,7 +57,7 @@ from aws_tui.domain.filesystem import (
 from aws_tui.domain.transfer_history import TransferConnectionIdentity
 from aws_tui.infra.redaction import redact_text
 from aws_tui.vm._component import IsolatedComponentVM
-from aws_tui.vm.file_manager.entry_vm import EntryState, EntryVM
+from aws_tui.vm.file_manager.entry_vm import EntryState, EntryVM, format_byte_count
 from aws_tui.vm.file_manager.file_names import require_entry_name
 from aws_tui.vm.service_diagnostics import report_unexpected_service_error
 
@@ -73,6 +75,46 @@ _VIEWMODEL_INPUTS: frozenset[str] = frozenset(
         "is_multiselect_mode",
     }
 )
+
+
+_NOTICE_PREFIX_CHARS: int = 40
+_NOTICE_PREFIXES_SHOWN: int = 3
+
+
+def _escaped_prefix(prefix: str) -> str:
+    """Cut one omitted prefix for display, then escape anything that is not printable."""
+    cut = prefix[:_NOTICE_PREFIX_CHARS] + ("…" if len(prefix) > _NOTICE_PREFIX_CHARS else "")
+    return "".join(
+        char
+        if char.isprintable()
+        else (f"\\x{ord(char):02x}" if ord(char) < 256 else f"\\u{ord(char):04x}")
+        for char in cut
+    )
+
+
+def _listing_notice(listing: BrowseListing) -> str | None:
+    """Name what a folder listing omitted, or return ``None`` when it omitted nothing."""
+    if listing.omitted_count == 0:
+        return None
+    shown = listing.omitted_prefixes[:_NOTICE_PREFIXES_SHOWN]
+    names = ", ".join(f"'{_escaped_prefix(prefix)}'" for prefix in shown)
+    more = listing.omitted_count - len(shown)
+    noun = "prefix" if listing.omitted_count == 1 else "prefixes"
+    tail = f" and {more} more" if more > 0 else ""
+    return (
+        f"Hidden: {listing.omitted_count} {noun} with an empty path component: {names}{tail}. "
+        "Inspect it with the AWS CLI."
+    )
+
+
+async def _list_for_display(
+    provider: FileSystemProvider, path: PathRef
+) -> tuple[list[FileEntry], str | None]:
+    """List a folder for the pane. A provider with the browse capability may omit entries."""
+    if isinstance(provider, BrowseListingProvider):
+        listing = await provider.list_for_browse(path)
+        return list(listing.entries), _listing_notice(listing)
+    return await provider.list(path), None
 
 
 def _visible_error_text(exc: BaseException) -> str | None:
@@ -138,6 +180,7 @@ class PaneViewModel:
     filter_status_text: str
     sort_status_text: str
     error_text: str | None
+    listing_notice: str | None
     summary: str
     breadcrumb_text: str
     column_header_text: str
@@ -168,6 +211,7 @@ class _ProviderRecoveryStage:
     transfer_connection: TransferConnectionIdentity | None
     used_root_fallback: bool
     connection_region: str | None = None
+    listing_notice: str | None = None
 
 
 # State → (user-facing text, severity) — VM-owned per MVVM. Severity maps
@@ -242,25 +286,12 @@ def _summary_text(
     is). Multi-select mode always names the marked count and bytes, including
     zero. In normal mode with no marks, show the total directory size."""
     if multiselect:
-        return f"multi: {marked} marked · {_human_bytes(marked_bytes)}"
+        return f"multi: {marked} marked · {format_byte_count(marked_bytes)}"
     if count == 0:
         return "empty"
     if marked > 0:
-        return f"{count} obj · {marked} marked · {_human_bytes(marked_bytes)} selected"
-    return f"{count} obj · {_human_bytes(total_bytes)}"
-
-
-def _human_bytes(n: int) -> str:
-    """Compact byte size used by the summary line."""
-    if n < 1024:
-        return f"{n} B"
-    units = ("K", "M", "G", "T", "P")
-    value = float(n)
-    for unit in units:
-        value /= 1024.0
-        if value < 1024.0:
-            return f"{value:.1f} {unit}"
-    return f"{value:.1f} E"
+        return f"{count} obj · {marked} marked · {format_byte_count(marked_bytes)} selected"
+    return f"{count} obj · {format_byte_count(total_bytes)}"
 
 
 def _filter_matches(name: str, query: str) -> bool:
@@ -291,6 +322,9 @@ class PaneVM(IsolatedComponentVM):
         self._dispatcher: Dispatcher = dispatcher
         self._provider: FileSystemProvider = provider
         self._path: PathRef = initial_path
+        # The path the current rows were listed for, so a cancelled listing for another path
+        # can drop them instead of showing them under the new path.
+        self._entries_path: PathRef | None = None
         self._id_prefix: str = id_prefix
         # Connection identity rendered in the bottom border subtitle
         # (e.g. ``aws · sso-dev · us-east-1`` for the left pane). Stable
@@ -322,6 +356,7 @@ class PaneVM(IsolatedComponentVM):
         self._filter_text: str = ""
         self._state: PaneState = PaneState.IDLE
         self._error_text: str | None = None
+        self._listing_notice: str | None = None
         self._reload_generation: int = 0
         self._is_multiselect_mode: bool = False
 
@@ -605,6 +640,7 @@ class PaneVM(IsolatedComponentVM):
                 else ""
             ),
             error_text=self._error_text,
+            listing_notice=self._listing_notice,
             summary=_summary_text(
                 # Exclude the synthetic ``..`` row: it is navigation chrome,
                 # not an object in the listing. ``marked`` already excludes it
@@ -842,10 +878,11 @@ class PaneVM(IsolatedComponentVM):
         original_generation = self._reload_generation
         staged_path = path
         used_root_fallback = False
+        listing_notice: str | None = None
         try:
             if strict_missing and isinstance(provider, DirectoryNavigationVerifier):
                 await provider.verify_directory(staged_path)
-            entries = await provider.list(staged_path)
+            entries, listing_notice = await _list_for_display(provider, staged_path)
         except NotFoundError:
             if strict_missing:
                 raise
@@ -855,7 +892,7 @@ class PaneVM(IsolatedComponentVM):
                 staged_path = _ROOT_PATH
                 used_root_fallback = True
                 try:
-                    entries = await provider.list(staged_path)
+                    entries, listing_notice = await _list_for_display(provider, staged_path)
                 except NotFoundError:
                     entries = []
         return _ProviderRecoveryStage(
@@ -871,6 +908,7 @@ class PaneVM(IsolatedComponentVM):
             used_root_fallback=used_root_fallback,
             transfer_connection=transfer_connection,
             connection_region=connection_region,
+            listing_notice=listing_notice,
         )
 
     def can_commit_provider_recovery(self, staged: _ProviderRecoveryStage) -> bool:
@@ -898,8 +936,10 @@ class PaneVM(IsolatedComponentVM):
         self._filter_text = ""
         self._is_multiselect_mode = False
         self._error_text = None
+        self._listing_notice = staged.listing_notice
         materialized = self._materialize_entries(staged.entries, staged.path)
         self._replace_entries(materialized)
+        self._entries_path = staged.path
         self._set_state(PaneState.IDLE if materialized else PaneState.EMPTY)
         self._notify(*(("path", "filter_text") if filter_reset else ("path",)))
 
@@ -927,6 +967,8 @@ class PaneVM(IsolatedComponentVM):
         that existed when the App tracked keys in separate instance vars.
         """
         self._provider = provider
+        # The rows on screen are the old provider's. A cancelled swap must not keep them.
+        self._entries_path = None
         if identity_label is not None:
             self._identity_label = identity_label
         if path_protocol is not None:
@@ -1110,11 +1152,14 @@ class PaneVM(IsolatedComponentVM):
             first_name, first_exc = failures[0]
             if len(failures) == 1:
                 raise type(first_exc)(
-                    f"failed to delete {first_name!r}: {first_exc}"
+                    redact_text(f"failed to delete {first_name!r}: {first_exc}")
                 ) from first_exc
             names = ", ".join(n for n, _ in failures)
             raise ProviderError(
-                f"failed to delete {len(failures)} of {len(targets)} entries: {names}"
+                redact_text(
+                    f"failed to delete {len(failures)} of {len(targets)} entries: {names}; "
+                    f"first failure: {first_exc}"
+                )
             ) from first_exc
 
     async def make_directory(self, name: str) -> None:
@@ -1177,6 +1222,10 @@ class PaneVM(IsolatedComponentVM):
             cursor_name = cursor.entry.name if cursor is not None else None
             renamed_cursor = renamed is not None and cursor is renamed[0]
             marks = {entry.entry.name for entry in self._entries if entry.is_marked}
+            if renamed is not None and renamed[0].is_marked:
+                # A marked entry that was renamed keeps its mark under its new name.
+                marks.discard(renamed[0].entry.name)
+                marks.add(renamed[1])
             generation = self._reload_generation + 1
             await self._reload()
             if not current() or self._reload_generation != generation:
@@ -1228,12 +1277,24 @@ class PaneVM(IsolatedComponentVM):
         # fresh exception; the success path drops it explicitly
         # at the end of the method.
         self._error_text = None
+        self._listing_notice = None
         self._clear_marks()
         self._set_state(PaneState.LOADING)
         try:
             if strict_missing and isinstance(provider, DirectoryNavigationVerifier):
                 await provider.verify_directory(path)
-            raw = await provider.list(path)
+            raw, notice = await _list_for_display(provider, path)
+        except asyncio.CancelledError:
+            # A listing cancelled in flight has no reply left to end its LOADING state.
+            if (
+                self._reload_is_current(generation, provider, path)
+                and self._state is PaneState.LOADING
+            ):
+                if self._entries_path != path:
+                    # These rows belong to the directory navigated away from.
+                    self._replace_entries([])
+                self._set_state(PaneState.IDLE if self.entries else PaneState.EMPTY)
+            raise
         except NotFoundError as exc:
             if not self._reload_is_current(generation, provider, path):
                 return
@@ -1304,8 +1365,10 @@ class PaneVM(IsolatedComponentVM):
         if not self._reload_is_current(generation, provider, path):
             return
         self._error_text = None
+        self._listing_notice = notice
         materialized = self._materialize_entries(raw, self._path)
         self._replace_entries(materialized)
+        self._entries_path = path
         # IDLE if at least one real entry; EMPTY only if neither real entries
         # nor a ".." row is present (i.e. truly root + empty bucket).
         self._set_state(PaneState.IDLE if materialized else PaneState.EMPTY)

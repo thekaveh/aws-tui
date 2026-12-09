@@ -1156,3 +1156,63 @@ def test_fdopen_construction_preserves_original_error(
     with pytest.raises(OSError, match=r".") as closed:
         real_fstat(descriptors[0])
     assert closed.value.errno == errno.EBADF
+
+
+def test_saving_through_a_symlinked_config_keeps_the_link_and_updates_the_target(tmp_path) -> None:
+    """A save replaced a symlinked config.toml with a regular file.
+
+    The config is often a link into a dotfiles repository. The save now writes the real file, so
+    the link survives and the repository copy carries the change.
+    """
+    from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
+
+    real = tmp_path / "dotfiles" / "config.toml"
+    real.parent.mkdir()
+    real.write_text("", encoding="utf-8")
+    link = tmp_path / "config.toml"
+    link.symlink_to(real)
+    store = ConfigStore(path=link)
+
+    store.add_connection(ConnectionEntry(name="linked", kind="aws", profile="dev"))
+
+    assert link.is_symlink()
+    assert "linked" in real.read_text(encoding="utf-8")
+
+
+def test_a_non_string_connection_kind_is_a_config_error_not_a_type_error(tmp_path) -> None:
+    """A list-valued kind raised TypeError from the membership test, not ConfigError."""
+    from aws_tui.infra.config_store import ConfigError, ConfigStore
+
+    path = tmp_path / "config.toml"
+    path.write_text('[connections.odd]\nkind = ["aws"]\n', encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="invalid kind"):
+        ConfigStore(path=path).load()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="directory modes are POSIX permission bits")
+def test_saving_through_a_symlink_leaves_the_dotfiles_directory_mode_alone(tmp_path) -> None:
+    """The save tightened the mode of the directory the link points into.
+
+    A dotfiles repository is a directory the user shares with other tools. Only the configured
+    directory is tightened to 0o700; the link target's directory keeps its own mode.
+    """
+    import stat
+
+    from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
+
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    dotfiles.chmod(0o755)
+    real = dotfiles / "config.toml"
+    real.write_text("", encoding="utf-8")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    config_dir.chmod(0o755)
+    link = config_dir / "config.toml"
+    link.symlink_to(real)
+
+    ConfigStore(path=link).add_connection(ConnectionEntry(name="linked", kind="aws", profile="dev"))
+
+    assert stat.S_IMODE(dotfiles.stat().st_mode) == 0o755
+    assert stat.S_IMODE(config_dir.stat().st_mode) == 0o700

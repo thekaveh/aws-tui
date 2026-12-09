@@ -12,6 +12,7 @@ from vmx import NULL_DISPATCHER, ConstructionStatus, Message, MessageHub, Proper
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
+    BrowseListing,
     FileEntry,
     NotFoundError,
     PathRef,
@@ -1394,4 +1395,95 @@ async def test_pane_vm_isolated_component_raising_subscriber_stops_nothing() -> 
     pane.on_property_changed.subscribe(seen.append)
     pane.set_filter_command.execute("a")
     assert "filter_text" in seen
+    pane.dispose()
+
+
+class _BrowseFS(InMemoryFS):
+    """A folder listing that omits empty-component prefixes, as S3 does for odd keys."""
+
+    def __init__(self, omitted: dict[tuple[str, ...], tuple[str, ...]]) -> None:
+        super().__init__()
+        self.omitted = omitted
+
+    async def list_for_browse(self, path: PathRef) -> BrowseListing:
+        entries = await self.list(path)
+        hidden = self.omitted.get(path.segments, ())
+        return BrowseListing(
+            entries=tuple(entries),
+            omitted_prefixes=hidden[:10],
+            omitted_count=len(hidden),
+        )
+
+
+async def test_listing_notice_names_the_omitted_prefix_and_keeps_the_other_rows() -> None:
+    fs = _BrowseFS({(): ("/",)})
+    await fs.mkdir(PathRef(("beta",)))
+    pane = await _make_pane(fs)
+
+    view = pane.viewmodel
+    assert view.state is PaneState.IDLE
+    assert [entry.entry.name for entry in pane.entries if not entry.is_parent_link] == ["beta"]
+    assert view.listing_notice == (
+        "Hidden: 1 prefix with an empty path component: '/'. Inspect it with the AWS CLI."
+    )
+    pane.dispose()
+
+
+async def test_listing_notice_clears_on_a_listing_that_omits_nothing_and_on_navigation() -> None:
+    fs = _BrowseFS({(): ("/",), ("beta",): ("beta//",)})
+    await fs.mkdir(PathRef(("beta",)))
+    pane = await _make_pane(fs)
+    assert pane.viewmodel.listing_notice is not None
+
+    fs.omitted.pop(())
+    await pane.refresh()
+    assert pane.viewmodel.listing_notice is None
+
+    fs.omitted[()] = ("/",)
+    await pane.refresh()
+    assert pane.viewmodel.listing_notice is not None
+    await pane.navigate_to(PathRef(("beta",)))
+    assert pane.viewmodel.listing_notice is not None  # beta's own notice, not the root's
+    assert "beta//" in pane.viewmodel.listing_notice
+    await pane.navigate_to(PathRef(()))
+    assert "'/'" in (pane.viewmodel.listing_notice or "")
+    pane.dispose()
+
+
+async def test_listing_notice_with_empty_folder_keeps_the_placeholder() -> None:
+    """A bucket root whose only child is an omitted prefix is empty, and says why."""
+    fs = _BrowseFS({(): ("/",)})
+    pane = await _make_pane(fs)
+
+    view = pane.viewmodel
+    assert view.state is PaneState.EMPTY
+    assert view.placeholder_text is not None
+    assert view.listing_notice == (
+        "Hidden: 1 prefix with an empty path component: '/'. Inspect it with the AWS CLI."
+    )
+    pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pane_delete_failure_message_redacts_provider_text() -> None:
+    """The single-pane multi-entry delete message carried the raw provider text.
+
+    A provider error can carry a credential. The message now redacts it, as the dual-pane path does.
+    """
+
+    class _RefusingFS(InMemoryFS):
+        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
+            raise PermissionDeniedError("refused, password=[ab]SECRETTAIL")
+
+    fs = _RefusingFS()
+    await fs.write_stream(PathRef(("a.txt",)), _astream(b"a"))
+    await fs.write_stream(PathRef(("b.txt",)), _astream(b"b"))
+    pane = await _make_pane(fs)
+    for entry in pane.entries:
+        entry.set_marked(True)
+
+    with pytest.raises(ProviderError, match="failed to delete") as caught:
+        await pane.delete_marked()
+
+    assert "SECRETTAIL" not in str(caught.value)
     pane.dispose()

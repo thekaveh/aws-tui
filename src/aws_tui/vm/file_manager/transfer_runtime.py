@@ -35,6 +35,10 @@ class HistoryWriteError(ProviderError):
     """Fixed safe refusal before a transfer mutation."""
 
 
+# Labels of recent transfers, kept after release so a late progress message keeps its direction.
+_MAX_REMEMBERED_LABELS = 512
+
+
 class _DiskCancelled(asyncio.CancelledError):
     def __init__(self, value: object) -> None:
         super().__init__()
@@ -42,8 +46,9 @@ class _DiskCancelled(asyncio.CancelledError):
 
 
 class OwnedDiskOperations:
-    def __init__(self) -> None:
+    def __init__(self, on_failure: Callable[[], None] | None = None) -> None:
         self.tasks: set[asyncio.Task[Any]] = set()
+        self._on_failure = on_failure
 
     async def call(self, function: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         task = asyncio.create_task(asyncio.to_thread(partial(function, *args, **kwargs)))
@@ -57,10 +62,15 @@ class OwnedDiskOperations:
                     cancelled = True
                 except Exception:
                     break
-            value = task.result()
             if cancelled:
-                raise _DiskCancelled(value)
-            return value
+                if task.cancelled() or task.exception() is not None:
+                    # The owner was cancelled and the disk call then failed. The cancellation is
+                    # what the caller sees, but a lost record is still reported to the user first.
+                    if not task.cancelled() and self._on_failure is not None:
+                        self._on_failure()
+                    raise asyncio.CancelledError
+                raise _DiskCancelled(task.result())
+            return task.result()
         finally:
             self.tasks.discard(task)
 
@@ -91,7 +101,7 @@ class TransferRuntime:
     def __init__(self, journal: TransferJournal, hub: MessageHub[Message]) -> None:
         self.journal = journal
         self.hub = hub
-        self.disk = OwnedDiskOperations()
+        self.disk = OwnedDiskOperations(on_failure=self._feedback)
         self.mutation_lock = asyncio.Lock()
         self.cancel_events: dict[str, asyncio.Event] = {}
         self.owned_ids: set[str] = set()
@@ -100,6 +110,7 @@ class TransferRuntime:
         self._running_ids: set[str] = set()
         self._totals: dict[str, tuple[int, int | None]] = {}
         self._destination_uris: dict[str, str] = {}
+        self._labels: dict[str, tuple[str, str]] = {}
         self._observed_ids: set[str] = set()
         self._queued_cleanup: dict[str, asyncio.Task[None]] = {}
         self._owners: dict[str, asyncio.Task[Any]] = {}
@@ -181,6 +192,16 @@ class TransferRuntime:
             self.cancel_events[tid] = asyncio.Event()
             self._totals[tid] = (0, bytes_total)
             self._destination_uris[tid] = destination_uri
+            self._labels[tid] = (source_uri, destination_uri)
+            # Evict the oldest label whose transfer has been released. A live transfer keeps its
+            # direction, however many labels were remembered after it.
+            while len(self._labels) > _MAX_REMEMBERED_LABELS:
+                released = next(
+                    (key for key in self._labels if key not in self.cancel_events), None
+                )
+                if released is None:
+                    break
+                del self._labels[released]
             if descriptor is not None:
                 self._descriptors.add(tid)
             if cancelled:
@@ -258,6 +279,9 @@ class TransferRuntime:
         source: str = "",
         destination: str = "",
     ) -> None:
+        if not source and not destination and tid in self._labels:
+            # Terminal and late messages carry no labels; the transfer's own labels keep its direction.
+            source, destination = self._labels[tid]
         self.hub.send(
             TransferProgressMessage(
                 transfer_id=tid,
@@ -416,7 +440,19 @@ class TransferRuntime:
                         cancelled = True
                 except Exception:
                     pass
-            await terminal("cancelled")
+            published = (
+                not copy_task.cancelled()
+                and copy_task.exception() is None
+                and copy_task.result() is True
+            )
+            if published:
+                # The copy reached its destination before the cancel took effect. The live row
+                # stays cancelled, as the evicted-row contract requires, but history must record
+                # the copy that happened.
+                self.progress(tid, TransferState.CANCELLED, done, total)
+                await self.finish(tid, "completed", done, total)
+            else:
+                await terminal("cancelled")
             if cancelled:
                 raise asyncio.CancelledError
             return False

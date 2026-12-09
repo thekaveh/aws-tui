@@ -44,6 +44,7 @@ from aws_tui.domain.aws_auth import AWS_AUTH_ERROR_CODES, AWS_CREDENTIAL_EXCEPTI
 from aws_tui.domain.aws_transport import AWS_TRANSPORT_EXCEPTIONS
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
+    BrowseListing,
     ConflictError,
     EntryKind,
     FileEntry,
@@ -77,6 +78,7 @@ from aws_tui.domain.s3_versions import (
     versioning_state,
 )
 from aws_tui.domain.sync_checksum import SyncChecksum, check_sync_cancellation
+from aws_tui.domain.task_outcome import report_abandoned_outcome
 
 # Family of transport-layer failures that the user should see as
 # "endpoint unreachable" rather than a generic provider error. We
@@ -118,11 +120,36 @@ _S3_REVISION_PREFIX = "s3:v1:"
 # remote traversal bounded until that protocol grows an explicit continuation
 # contract; fail instead of presenting a partial listing as complete.
 _MAX_LISTING_ENTRIES: int = 10_000
+# A browse listing keeps this many omitted prefixes for its notice; the count covers them all.
+_BROWSE_PREFIXES_RETAINED: int = 10
 _MAX_LISTING_PAGES: int = 100
 
 # Alias for the builtin ``list`` so internal method annotations don't
 # accidentally resolve to ``S3FS.list`` (which the class defines).
 _List = list
+
+
+def endpoint_without_userinfo(endpoint: str | None) -> str | None:
+    """The endpoint with any ``user:password@`` removed, and every other character kept.
+
+    A credential must be percent-encoded in the URL, as any URL requires: a raw ``#``, ``/`` or ``?``
+    ends the authority, so the part after it is not treated as userinfo.
+
+    The text is edited, not re-serialised, so a spelling that is accepted as given (an upper-case
+    scheme, a trailing ``?``) keeps the identity the released build records for it, byte for byte.
+    """
+    if endpoint is None:
+        return None
+    scheme, separator, rest = endpoint.partition("://")
+    if not separator:
+        return endpoint
+    end = min(
+        (index for index in (rest.find(mark) for mark in "/?#") if index >= 0), default=len(rest)
+    )
+    authority, tail = rest[:end], rest[end:]
+    if "@" not in authority:
+        return endpoint
+    return f"{scheme}{separator}{authority.rpartition('@')[2]}{tail}"
 
 
 class S3FS:
@@ -191,7 +218,9 @@ class S3FS:
 
     @property
     def storage_identity(self) -> tuple[str, str | None, str | None, str]:
-        return ("s3", self._endpoint_url, self._bucket, self._prefix)
+        # The identity is hashed into an on-disk transfer fingerprint, so it carries no
+        # userinfo: a password in the endpoint must not be recoverable from that hash.
+        return ("s3", endpoint_without_userinfo(self._endpoint_url), self._bucket, self._prefix)
 
     def canonical_storage_path(
         self, path: PathRef
@@ -303,6 +332,26 @@ class S3FS:
     # ------------------------------------------------------------------
 
     async def list(self, path: PathRef) -> list[FileEntry]:
+        # Strict: copy, move and recursive delete walk trees with this, so an
+        # empty path component refuses the whole listing rather than skipping it.
+        return await self._list_path(path)
+
+    async def list_for_browse(self, path: PathRef) -> BrowseListing:
+        """List a folder for display, omitting prefixes that ``list()`` must refuse.
+
+        Each omitted prefix is reported, so the pane can say what it did not show.
+        """
+        omitted: list[str] = []
+        entries = await self._list_path(path, omitted=omitted)
+        return BrowseListing(
+            entries=tuple(entries),
+            omitted_prefixes=tuple(omitted[:_BROWSE_PREFIXES_RETAINED]),
+            omitted_count=len(omitted),
+        )
+
+    async def _list_path(
+        self, path: PathRef, *, omitted: _List[str] | None = None
+    ) -> _List[FileEntry]:
         # bucket-less (service-root) S3FS: at root we list buckets; any
         # deeper path is interpreted with the first segment as the bucket
         # so the same provider can drive a single-pane "buckets → objects"
@@ -317,11 +366,11 @@ class S3FS:
             # part of the key, not that delimiter. Even ("",) lists "/".
             if prefix or sub.segments:
                 prefix = f"{prefix}/"
-            return await self._list_objects(prefix, bucket=bucket)
+            return await self._list_objects(prefix, bucket=bucket, omitted=omitted)
         prefix = self._key_for(path)
         if prefix or path.segments:
             prefix = f"{prefix}/"
-        return await self._list_objects(prefix)
+        return await self._list_objects(prefix, omitted=omitted)
 
     async def _list_buckets(self) -> _List[FileEntry]:
         entries: list[FileEntry] = []
@@ -369,7 +418,14 @@ class S3FS:
         entries.sort(key=lambda e: e.name)
         return entries
 
-    async def _list_objects(self, prefix: str, *, bucket: str | None = None) -> _List[FileEntry]:
+    async def _list_objects(
+        self,
+        prefix: str,
+        *,
+        bucket: str | None = None,
+        omitted: _List[str] | None = None,
+    ) -> _List[FileEntry]:
+        # ``omitted`` is the browse path's sink. ``None`` keeps the strict refusal.
         # When the caller passes ``bucket`` explicitly (virtual-root navigation
         # via the bucketless service FS), use that instead of ``self._bucket``.
         target_bucket = bucket if bucket is not None else self._bucket
@@ -406,10 +462,13 @@ class S3FS:
                         key = cp["Prefix"]
                         name = key[len(prefix) :].removesuffix("/")
                         if not name or "/" in name:
-                            raise ProviderError(
-                                "S3 listing contains an empty or unsupported path component; "
-                                "inspect the literal keys with the AWS console / CLI"
-                            )
+                            if omitted is None:
+                                raise ProviderError(
+                                    "S3 listing contains an empty or unsupported path component; "
+                                    "inspect the literal keys with the AWS console / CLI"
+                                )
+                            omitted.append(key)
+                            continue
                         entries.append(
                             FileEntry(
                                 name=name,
@@ -433,7 +492,9 @@ class S3FS:
                                 etag=_s3_revision_token(obj),
                             )
                         )
-                    if len(entries) > _MAX_LISTING_ENTRIES:
+                    # Omitted prefixes count too, so a browse listing has the same ceiling.
+                    counted = len(entries) + (len(omitted) if omitted is not None else 0)
+                    if counted > _MAX_LISTING_ENTRIES:
                         raise ProviderError("S3 object listing exceeded the listing safety limit")
                     if not resp.get("IsTruncated"):
                         break
@@ -1317,10 +1378,12 @@ class S3FS:
                         "S3 multipart copy failed and cleanup also failed; "
                         f"upload ID {upload_id!r} may require manual abort: {cleanup_error}"
                     )
-                    if isinstance(exc, asyncio.CancelledError):
-                        exc.add_note(message)
+                    error = _multipart_cleanup_failure(
+                        exc, cleanup_cancelled=cleanup_cancelled, message=message
+                    )
+                    if error is exc:
                         raise
-                    raise ProviderError(message) from cleanup_error
+                    raise error from cleanup_error
                 if cleanup_cancelled and not isinstance(exc, asyncio.CancelledError):
                     raise asyncio.CancelledError from None
             raise
@@ -1638,7 +1701,24 @@ class S3FS:
                 progress(TransferProgress(bytes_transferred=bytes_written, bytes_total=total_size))
 
         try:
-            async with self._client() if _upload is None else self._upload_client() as s3:
+            # The publish of a conditional write is a final write: a retried request that finds its
+            # own earlier success gets a 412 and is reported as a conflict, so it gets one attempt.
+            # Creating the upload gets one attempt too: a retried create that succeeded first leaves
+            # an upload nothing aborts. Sending parts is idempotent and retries; its client opens only
+            # when a part is sent, so an empty write never opens it. Aborting uses the publisher, which
+            # is already open, so a cancel before any part still aborts the upload.
+            conditional = _upload is not None or not overwrite
+            async with AsyncExitStack() as stack:
+                publisher = await stack.enter_async_context(
+                    self._upload_client() if conditional else self._client()
+                )
+                part_clients: list[Any] = [] if conditional else [publisher]
+
+                async def parts_client() -> Any:
+                    if not part_clients:
+                        part_clients.append(await stack.enter_async_context(self._client()))
+                    return part_clients[0]
+
                 upload_id: str | None = None
                 try:
                     chunk = await reader.read(part_size)
@@ -1659,7 +1739,7 @@ class S3FS:
                             put_args["IfNoneMatch"] = "*"
                         if _upload is not None:
                             _upload.publication.attempted = True
-                        put_task = asyncio.create_task(s3.put_object(**put_args))
+                        put_task = asyncio.create_task(publisher.put_object(**put_args))
                         try:
                             put_response, put_cancelled = await _drain_publication_task(put_task)
                         except BaseException as exc:
@@ -1684,7 +1764,7 @@ class S3FS:
                             cancellation = asyncio.CancelledError()
                             if publication is None:
                                 await _rollback_cancelled_upload(
-                                    s3,
+                                    publisher,
                                     bucket=bucket,
                                     key=key,
                                     response=put_response,
@@ -1693,7 +1773,9 @@ class S3FS:
                             raise cancellation
                         return
                     create_task = asyncio.create_task(
-                        s3.create_multipart_upload(Bucket=bucket, Key=key, **creation_metadata)
+                        publisher.create_multipart_upload(
+                            Bucket=bucket, Key=key, **creation_metadata
+                        )
                     )
                     try:
                         created = await asyncio.shield(create_task)
@@ -1731,7 +1813,7 @@ class S3FS:
                                 "S3 multipart upload exceeded 10,000 parts; provide total_size "
                                 "so aws-tui can choose a valid part size"
                             )
-                        response = await s3.upload_part(
+                        response = await (await parts_client()).upload_part(
                             Bucket=bucket,
                             Key=key,
                             UploadId=upload_id,
@@ -1772,7 +1854,7 @@ class S3FS:
                     if _upload is not None:
                         _upload.publication.attempted = True
                     complete_task = asyncio.create_task(
-                        s3.complete_multipart_upload(**complete_args)
+                        publisher.complete_multipart_upload(**complete_args)
                     )
                     try:
                         complete_response, complete_cancelled = await _drain_publication_task(
@@ -1801,7 +1883,7 @@ class S3FS:
                         cancellation = asyncio.CancelledError()
                         if publication is None:
                             await _rollback_cancelled_upload(
-                                s3,
+                                publisher,
                                 bucket=bucket,
                                 key=key,
                                 response=complete_response,
@@ -1815,7 +1897,7 @@ class S3FS:
                         current = asyncio.current_task()
                         cancellation_count = current.cancelling() if current is not None else 0
                         abort_task = asyncio.create_task(
-                            s3.abort_multipart_upload(
+                            publisher.abort_multipart_upload(
                                 Bucket=bucket,
                                 Key=key,
                                 UploadId=upload_id,
@@ -2338,6 +2420,13 @@ async def _drain_task(task: asyncio.Task[Any]) -> tuple[Any, bool]:
             if current_count > cancellation_count:
                 cancelled = True
                 cancellation_count = current_count
+        except BaseException:
+            # A failure while the task is still pending came from outside it, such as a
+            # KeyboardInterrupt. The task is not cancelled, since it may be half applied; its
+            # outcome is reported when it finishes.
+            if not task.done():
+                task.add_done_callback(report_abandoned_outcome)
+                raise
     return task.result(), cancelled
 
 
@@ -2346,7 +2435,13 @@ async def _drain_publication_task(task: asyncio.Task[Any]) -> tuple[Any, bool]:
     try:
         return await _drain_task(task)
     except BaseException as exc:
-        if not isinstance(exc, asyncio.CancelledError) and _cancellation_pending():
+        # An authoritative rejection proves nothing was committed. Keep it as the
+        # outcome instead of reporting an unknown publication while a cancel is pending.
+        if (
+            not isinstance(exc, asyncio.CancelledError)
+            and not _upload_rejected(exc)
+            and _cancellation_pending()
+        ):
             cancellation = asyncio.CancelledError()
             cancellation.add_note(
                 f"S3 publication also failed while cancellation was pending: "
@@ -2370,8 +2465,26 @@ async def _abort_multipart_upload(
     try:
         _, cancelled = await _drain_task(task)
     except Exception as exc:
-        return False, exc
+        # The drain re-raises the abort's failure without its cancellation flag, so
+        # a cancel that arrived first is read from the caller's current task.
+        return _cancellation_pending(), exc
     return cancelled, None
+
+
+def _multipart_cleanup_failure(
+    exc: BaseException, *, cleanup_cancelled: bool, message: str
+) -> BaseException:
+    """Choose the exception to raise when aborting a multipart upload also failed.
+
+    A pending cancellation stays primary, as it does for publication. The cleanup
+    failure, which may leave a partial upload, rides in a note. Otherwise it is a
+    provider error that names the upload ID.
+    """
+    if isinstance(exc, asyncio.CancelledError) or cleanup_cancelled or _cancellation_pending():
+        cancellation = exc if isinstance(exc, asyncio.CancelledError) else asyncio.CancelledError()
+        cancellation.add_note(message)
+        return cancellation
+    return ProviderError(message)
 
 
 class _AsyncStreamReader:

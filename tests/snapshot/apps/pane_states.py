@@ -21,7 +21,14 @@ def _load_css(theme: str) -> str:
 
 
 class _PaneStateApp(App[None]):
-    def __init__(self, *, theme: str, state: PaneState, error_text: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        theme: str,
+        state: PaneState,
+        error_text: str | None = None,
+        listing_notice: str | None = None,
+    ) -> None:
         super().__init__()
         self.CSS = _load_css(theme)
         self._hub: MessageHub = MessageHub()
@@ -36,6 +43,7 @@ class _PaneStateApp(App[None]):
         )
         self._target_state = state
         self._error_text = error_text
+        self._listing_notice = listing_notice
 
     def compose(self) -> ComposeResult:
         yield Pane(self._vm, hub=self._hub, id="pane")
@@ -47,6 +55,8 @@ class _PaneStateApp(App[None]):
         self._vm._state = self._target_state
         if self._error_text:
             self._vm._error_text = self._error_text
+        if self._listing_notice:
+            self._vm._listing_notice = self._listing_notice
         # Mark the pane as focused so the border accent is visible.
         pane = self.query_one(Pane)
         pane.set_focused(True)
@@ -97,3 +107,14 @@ __all__ = [
     "make_loading_app",
     "make_unreachable_app",
 ]
+
+
+def make_listing_notice_app(theme: str) -> _PaneStateApp:
+    """An empty bucket root whose only child is an omitted prefix: the placeholder and notice."""
+    return _PaneStateApp(
+        theme=theme,
+        state=PaneState.EMPTY,
+        listing_notice=(
+            "Hidden: 1 prefix with an empty path component: '/'. Inspect it with the AWS CLI."
+        ),
+    )

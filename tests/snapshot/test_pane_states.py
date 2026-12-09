@@ -18,6 +18,7 @@ from tests.snapshot.apps.pane_states import (
     make_empty_app,
     make_error_app,
     make_forbidden_app,
+    make_listing_notice_app,
     make_loading_app,
     make_unreachable_app,
 )
@@ -53,6 +54,10 @@ def test_pane_unreachable_carbon(snap_compare) -> None:
 
 def test_pane_error_carbon(snap_compare) -> None:
     assert snap_compare(make_error_app("carbon"), terminal_size=TERMINAL_SIZE)
+
+
+def test_pane_listing_notice_carbon(snap_compare) -> None:
+    assert snap_compare(make_listing_notice_app("carbon"), terminal_size=TERMINAL_SIZE)
 
 
 # ── Content-presence guards (per PR #53 lesson) ───────────────────────────
@@ -103,6 +108,10 @@ def test_pane_unreachable_carbon_renders_unreachable_label() -> None:
 
 def test_pane_error_carbon_renders_error_label() -> None:
     _assert_snapshot_has("test_pane_error_carbon", ["error"])
+
+
+def test_pane_listing_notice_carbon_renders_the_notice() -> None:
+    _assert_snapshot_has("test_pane_listing_notice_carbon", ["Hidden", "prefix"])
 
 
 # ── Zebra / border-glyph guards ─────────────────────────────────────────────

@@ -221,6 +221,13 @@ class JobRunDetail:
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
 
 
+class JobRunIdMissingError(ProviderUnreachableError):
+    """AWS answered a submission without a job run id, so the job may already be queued.
+
+    It is an unknown outcome, not a rejection: the caller must check the run list before retrying.
+    """
+
+
 class EmrServerlessClientProtocol(Protocol):
     """Structural client boundary consumed by the EMR viewmodels."""
 
@@ -725,7 +732,6 @@ class EmrServerlessClient:
                 "emr-serverless", region_name=self._region_name, config=_EMR_BOTO_CONFIG
             ) as c:
                 resp = await c.start_job_run(**kwargs)
-                return cast(str, resp["jobRunId"])
         except Exception as exc:
             mapped = _map_boto_error(exc)
             category = type(mapped) if mapped is not None else ProviderError
@@ -740,3 +746,13 @@ class EmrServerlessClient:
             # Provider messages and chained SDK exceptions can contain arbitrary
             # Spark arguments, policies or credential-process output.
             raise category(messages.get(category, "EMR job submission failed")) from None
+        # A missing id is not a rejection: AWS may already have queued the run.
+        job_run_id = resp.get("jobRunId") if isinstance(resp, dict) else None
+        if not isinstance(job_run_id, str) or not job_run_id:
+            # The outcome is unknown, not rejected: the clone form tells the user to check the run
+            # list, and this is not a ValidationError that says the settings are wrong.
+            raise JobRunIdMissingError(
+                "AWS returned no job run id; the job may have started, "
+                "so check the run list before retrying"
+            )
+        return job_run_id

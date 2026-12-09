@@ -24,6 +24,7 @@ from aws_tui.ui.widgets.glue.iceberg_view import GlueIcebergView
 from aws_tui.ui.widgets.glue.jobs_view import GlueJobsView
 from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.ui.widgets.nav_menu import NavMenu
+from aws_tui.ui.widgets.option_ids import PLACEHOLDER_OPTION_ID
 from aws_tui.ui.widgets.overlay_option_list import OverlayOptionList
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.ui.widgets.service_tab_strip import ServiceTabStrip
@@ -1572,7 +1573,7 @@ async def test_selected_job_detail_is_retained_when_the_job_has_no_runs() -> Non
 
         assert "Job             idle-job" in detail_text
         assert "Role            GlueRole" in detail_text
-        assert run_placeholder.id == "__placeholder__"
+        assert run_placeholder.id == PLACEHOLDER_OPTION_ID
         assert str(run_placeholder.prompt) == "no runs"
 
 
@@ -1604,7 +1605,7 @@ async def test_selected_job_detail_is_retained_when_filter_has_no_matching_runs(
 
         assert "Job             nightly" in detail_text
         assert "Script          s3://scripts/nightly.py" in detail_text
-        assert run_placeholder.id == "__placeholder__"
+        assert run_placeholder.id == PLACEHOLDER_OPTION_ID
         assert str(run_placeholder.prompt) == "no runs"
 
 
@@ -2021,3 +2022,64 @@ async def test_load_more_action_routes_peek_through_the_widgets_own_worker_group
         # Exactly one extra scan, at exactly one step up: no double bump.
         assert len(port.queries) == 2
         assert port.queries[1][0].endswith("LIMIT 1000")
+
+
+def test_a_partial_statistics_row_names_the_shortfall_beside_the_count() -> None:
+    """The statistics row showed only the count, so partial rows read as the whole set."""
+    from aws_tui.ui.widgets.glue.catalog_view import _supplement_value
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    row = _supplement_value(
+        "Statistics",
+        "2",
+        state=PaneState.IDLE,
+        error_text=None,
+        note="1 of 3 columns could not be loaded",
+    )
+
+    assert row.value == "2 (incomplete: 1 of 3 columns could not be loaded)"
+
+    complete = _supplement_value("Statistics", "3", state=PaneState.IDLE, error_text=None)
+    assert complete.value == "3"
+
+
+def test_the_statistics_detail_row_carries_the_incomplete_note_from_the_view_model() -> None:
+    """The row helper was tested alone, so nothing proved the view model's note reached the row.
+
+    This calls the view's detail builder with a view model that holds a partial result.
+    """
+    from types import SimpleNamespace
+
+    from aws_tui.ui.widgets.glue.catalog_view import GlueCatalogView
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    summary = SimpleNamespace(
+        ref=SimpleNamespace(database_name="analytics", table_name="events"),
+        table_type=None,
+        owner=None,
+        updated_at=None,
+    )
+    detail = SimpleNamespace(
+        summary=summary,
+        table_format=SimpleNamespace(value="iceberg"),
+        classification=None,
+        storage=SimpleNamespace(location=None),
+        columns=(),
+    )
+    vm = SimpleNamespace(
+        table_detail=detail,
+        partitions=(),
+        partition_limit_reached=False,
+        has_more_partitions=False,
+        partitions_state=PaneState.EMPTY,
+        partitions_error_text=None,
+        column_statistics=(),
+        statistics_state=PaneState.IDLE,
+        statistics_error_text=None,
+        statistics_incomplete_text="1 of 2 columns could not be loaded",
+    )
+
+    rows = GlueCatalogView._detail_values(SimpleNamespace(_vm=vm))
+
+    [statistics] = [row for row in rows if row.key == "Statistics"]
+    assert "incomplete: 1 of 2 columns could not be loaded" in statistics.value

@@ -14,11 +14,123 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Remove unused file-manager request commands and orphan signals. Navigation, copy, move and delete retain their existing behavior.
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 
+- An unreadable `~/.aws/config` or credentials file contributes no profiles, as the AWS CLI rejects it; the app reports the file as invalid instead of listing the profiles parsed before the bad line.
+- Demo S3 objects are 14 MB or less, so a demo download writes at most that much to disk. The largest seeded object was 1.3 GB, and the install guide's "142 MB" was wrong.
+
+### Removed
+
+- Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
+
 ### Fixed
 
 - Log and crash-dump redaction no longer shows the second secret when two sensitive keys appear in whitespace form, as in `password aws_secret_access_key <value>`.
+- Loading more Athena results while a page is still loading no longer appends the same page twice.
+- Athena history no longer stays in the loading state when a refresh is cancelled, and a second load-more no longer clears the busy indicator while the first page is still loading.
+- Athena draft edits made while the saved context was unresolved are saved when the context returns, without another keystroke.
+- File sizes just below a unit boundary are labelled in the next unit in the file list and the entry details (1048575 bytes is 1.0 M).
+- A failed multi-entry delete names the first failure's reason, so a refused entry is not reported without its cause.
+- Shift+A from no selected EMR application moves backward to the last application, not the second-to-last.
+- A cancelled EMR dashboard delivery no longer blocks the event loop.
+- Missing-credentials guidance omits `--profile` when the connection has no profile.
+- Athena results, tables, saved and prepared lists, and file listings no longer stay in the loading state after the load is cancelled.
+- Glue Iceberg shutdown finishes draining when a metadata read fails while it is being cancelled.
+- A Glue Iceberg snapshot stays selected after a retry when it is still on the page.
+- An empty Glue comparison listing says there are no databases or tables.
+- A connection change that still offers the selected service keeps that service selected.
+- A save refused because the workspace library is busy says so, instead of doing nothing.
+- Athena completion reports unavailable, not partial, when no referenced table's columns can be read.
+- A second Athena saved-query load-more no longer clears the busy indicator while the first page is loading.
+- The Athena database lookup reports a database failure as one.
+- Opening an Athena result location whose execution read failed shows the failure's reason, not "no valid S3 result location".
+- An Athena query whose submission the context gate retires no longer leaves the pane loading or reports a cancellation nobody requested.
+- A bounded list refresh that overlaps a continuation keeps its own limit state, so the refreshed list is not shown as at its limit.
+- Cancelling a file transfer whose history write then fails reports the cancellation, not a history write error.
+- Opening an Athena result location works for an execution from another database in the same workgroup.
+- EMR job run logs in follow mode keep events CloudWatch ingests up to five minutes after their timestamp; they were dropped after one minute.
+- A transfer's final progress update keeps its source and destination, so a transfer that re-appears in the list keeps its direction.
+- Command palette ranks a subsequence by its tightest match and a keyword by its best tier.
+- Cancelling an EMR job run whose row the state filter hides says the run is hidden, not that nothing is selected.
+- Deleting a connection while a save is pending no longer leaves the save form open and stuck; the save closes its form as it would otherwise.
+- Saving an S3 connection no longer holds the settings panel while the keychain or config file is busy; the panel keeps handling input and the save finishes in the background.
+- A Glue job, run, database, table or crawler list shows its rows again after a failed page is followed by a good one.
+- Log and crash-dump redaction covers a credential nested inside an object under a sensitive key, such as a `SecretAccessKey` inside `Credentials`.
+- Saving the configuration through a symlinked config file keeps the link and writes the file it points to.
+- The read-only Athena SQL policy refuses table functions such as `system.query`, whose text runs at the source and was not checked.
+- A conditional S3 create whose response was lost is no longer reported as a conflict when it is retried.
+- A file or folder name containing a backslash is handled on macOS and Linux; only Windows treats a backslash as a separator.
+- A transfer whose wall clock stepped back during the transfer keeps its history; the journal no longer treats the step as corruption.
+- Choosing the table already selected in the Athena table picker changes nothing; it no longer asks to replace the query.
+- A Glue Iceberg preview column whose name contains square brackets shows its name, instead of losing part of it or failing to render.
+- Cancelling a service switch no longer leaves the navigation pointing at a service whose content was closed; the selection is cleared instead.
+- Opening a Glue table whose listing failed reports the listing failure, not that the table is unavailable.
+- A Glue Iceberg snapshot selected beyond the visible rows keeps its detail and time-travel control after a retry.
+- An SSO session whose access token has expired but can be refreshed from its cached refresh token is no longer reported as expired.
+- A malformed SSO token cache or a non-string connection kind is reported as a load or config error, not a crash.
+- An Athena draft keeps saving after the system clock steps back, instead of every later save being refused.
+- Saving over an existing SQL file keeps the file's permissions instead of making it owner-only.
+- A Glue Iceberg partition page with a value containing an apostrophe, or an empty partition value, shows instead of failing as malformed.
+- A transfer history fingerprint for an S3-compatible connection no longer contains the endpoint's user name or password; the fingerprints of endpoints with credentials in the URL change once.
+- An HTTP client failure during an S3 or AWS operation is reported as a connection problem, not as an unexpected error.
+- EMR job run logs are found for a log prefix that contains '#' or '?'; those characters were read as a fragment or query and the logs were missed.
+- A valid JSON document too large to preview says so, instead of being reported as malformed or truncated.
+- Cancelling a connection attempt during startup removes its "trying" notice instead of leaving it on screen.
+- A file copy, move or delete that is cancelled by navigating away is recorded in the log and shown as cancelled, instead of ending silently.
+- Cancelling a navigation whose recovered view is being discarded reports the cancellation instead of completing as if it had not been cancelled.
+- When the Athena workgroup is unavailable for a Glue Iceberg view, its catalog and database are cleared with it, so workspace saves keep working.
+- Cancelling a folder change no longer leaves the previous folder's files listed under the new path, where a delete would act on files that were not shown.
+- Submitting an EMR job from the keyboard no longer freezes the app until AWS replies; Close and the rest of the input keep working.
+- A confirmation dialog answers once, so a double activation no longer closes the screen beneath it.
+- Renaming a marked file or folder keeps its mark under the new name.
+- The EMR job runs list keeps its rows on screen during its periodic refresh instead of blanking to "loading…" every minute.
+- Highlighting a watched scope that was removed in the overview no longer raises an error in the dialog.
+- A saved SQL file and an exported result flush their directory entry after publication, so the new name survives a crash.
+- The Athena editor's last keystrokes reach the drafts saved at quit: input closes and the current SQL is carried into the view model before the flush.
+- A Glue job, database, table, crawler or saved query named like the placeholder row is selectable.
+- The EMR new-job picker shows an application name with brackets literally in its tooltip.
+- A credential retry with no open pane using the source now says so, instead of finishing with no message.
+- Recovering an S3 version refuses a key with an empty or dot segment, which the browser cannot show.
+- Unrooted local folder listings report permission denied when an entry cannot be read, instead of a raw error.
+- Deleting a local folder that contains a read-only subfolder is refused before anything is removed.
+- Preview of a text file whose 64 KiB cut splits a UTF-8 character shows the structured view instead of the raw fallback.
+- Files named without an extension no longer receive CSV preview hints.
+- A start response without a job run id says the job may have started and to check the run list before retrying.
+- Glue column statistics keep the batches that succeeded when a later batch is throttled.
+- The EMR log filter accepts the regex syntax its matcher uses, such as \p{Lu}, instead of refusing it.
+- A rejected S3 upload reports that it was rejected even if a cancel was pending, and a failed multipart cleanup no longer hides a cancel.
+- Quitting shows "Still saving" for a shutdown step that runs longer than three seconds; the save itself is not cut short.
+- Closing the new-job or clone form during a submission no longer abandons it: the job is reported when AWS answers.
+- After restoring an Athena draft, focus returns to the editor even when the editor is briefly not focusable; it no longer stays on the drafts control.
+- Seeded demo objects list, download, and preview at their declared sizes, not the 4 KiB stored pad.
+- A SQL authoring message such as a format result no longer stays on the Athena status line after the editor text changes, so the query state shows.
+- A config, SQL or export save that was killed mid-write leaves a staging file; the next save of the same file removes it once its writer has exited.
+- Sending Athena results to S3 is refused, with a notice, when the Athena page cannot be captured; it no longer starts a handoff without a rollback.
+- A copy that reached its destination before its cancel took effect is recorded as completed in transfer history; the live row still shows cancelled.
+- A folder whose S3 listing has a prefix with an empty path component lists its other entries and names the omitted prefix in a notice, instead of showing an error. Copy, move and delete still refuse such a tree.
+- Byte sizes just below a unit boundary are labelled in the next unit (1048575 bytes is 1.0 MB, not 1024.0 kB).
+- Athena SQL completion replaces only the token under the cursor, even when text is selected. Previously the whole selection was replaced.
+- Opening an S3 location no longer crashes the application when restoring the previous Glue page fails. The failure is logged, and the handoff failure is reported.
+- Switching an Athena page to a catalog that has no databases keeps its state when the page hands off to another service, instead of dropping it.
+- Tab in Settings no longer stops on the titles of the disabled Themes and Keymap sections; it moves on to the navigation rail.
+- Opening the S3 connection form to add a connection shows its required-field errors, as editing does.
+- A sync row shows both the transfer error and the cleanup error when both occur, instead of only the cleanup error.
+- Log and crash-dump redaction now covers a quoted `Authorization` value. Previously the credential after a quoted scheme could be printed.
 - Log and crash-dump redaction now covers `Authorization` headers written without a delimiter (`Authorization Bearer <token>`), the `Token` scheme (`Authorization: token <PAT>`), and credential schemes after a non-bare key (`api_key: Bearer <token>`, `headers.Authorization: Bearer <token>`).
 - A failed service-view content mount records its traceback in the application log, and a failure after its host was replaced is still logged.
+- Log and crash-dump redaction no longer leaves the tail of a bracketed value visible, such as `password=[ab]SECRETTAIL`, and ignores brackets inside quoted values.
+- A failure message and toast redact credentials from the provider's error text: delete, copy, move and file-mutation failures in the file manager, and save and delete failures in the S3 connections panel.
+- A Glue column-statistics result that is partial says how many columns could not be loaded (a failed batch) or have no statistics (a successful response that omitted them), instead of showing the rows that succeeded as the whole set.
+- An EMR submission that returns no job run id is reported as an unknown outcome, not as rejected settings, so the form says to check the run list.
+- A failed EMR submission that the open form shows inline releases its view model when the form closes, and a submission still in flight keeps the app's active-work guard until it settles.
+- EMR job run logs in follow mode keep following when a wide lag read hits the CloudWatch read limit. The lag window is read every 30 seconds, not every poll. A skipped lag read can miss events CloudWatch ingests late.
+- A conditional S3 multipart upload retries its parts. Its create and its final publish are single attempts, because a retried create or publish can leave an orphaned upload or a false conflict.
+- Doctor reports an SSO session whose access token has lapsed, but can be refreshed, as connected, which matches the app.
+- A connection save that finishes after Edit has reopened the form no longer closes the Edit form or discards its edits.
+- A credential retry refused because an operation is busy reports only the wait, not also that no pane uses the source. A retry that cannot be applied because the view changed under it says so, on every service, and a source that moved on stays silent.
+- The Athena save message for a successful save describes the text it saved, and hides once the editor has changed. A refused save always shows its refusal.
+- A provider switch whose listing is cancelled no longer keeps the previous provider's rows under the new provider.
+- Saving through a symlinked config file no longer changes the mode of the directory the link points into.
+- Stale SQL and export staging files are swept only when their names match the app's own staging names.
+
 
 ## [0.9.0] - 2026-11-12
 

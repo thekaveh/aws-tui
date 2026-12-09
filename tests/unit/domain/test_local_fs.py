@@ -17,6 +17,7 @@ import pytest
 from aws_tui.domain.filesystem import (
     ConflictError,
     EntryKind,
+    FileEntry,
     NotFoundError,
     PathRef,
     PermissionDeniedError,
@@ -1687,6 +1688,33 @@ async def test_permission_denied_on_unreadable_dir(tmp_path: Path) -> None:
         secret.chmod(stat.S_IRWXU)
 
 
+async def test_unrooted_listing_maps_child_stat_permission_error_to_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child whose lstat is denied must surface as PermissionDeniedError.
+
+    The rooted listing already maps this; the unrooted loop caught only
+    FileNotFoundError, so the raw PermissionError escaped the provider contract.
+    """
+    from anyio import Path as AnyioPath
+
+    from aws_tui.domain import local_fs
+
+    (tmp_path / "locked.txt").write_bytes(b"x")
+    (tmp_path / "open.txt").write_bytes(b"y")
+    real_stat_entry = local_fs._stat_entry
+
+    async def stat_entry(host: AnyioPath) -> FileEntry:
+        if host.name == "locked.txt":
+            raise PermissionError(errno.EACCES, "Permission denied", str(host))
+        return await real_stat_entry(host)
+
+    monkeypatch.setattr(local_fs, "_stat_entry", stat_entry)
+
+    with pytest.raises(PermissionDeniedError):
+        await LocalFS().list(PathRef.from_posix(str(tmp_path)))
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
 @pytest.mark.asyncio
 async def test_failed_etag_delete_restores_the_quarantined_original(tmp_path: Path) -> None:
@@ -1960,6 +1988,32 @@ async def test_rooted_delete_restores_claim_on_permission_failure(tmp_path: Path
             path.chmod(0o700)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="POSIX mode bits; root bypasses them",
+)
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_delete_refuses_a_tree_with_a_read_only_subdirectory_before_removing_anything(
+    tmp_path: Path, rooted: bool
+) -> None:
+    tree = tmp_path / "tree"
+    read_only = tree / "read_only"
+    read_only.mkdir(parents=True)
+    (tree / "keep.txt").write_bytes(b"keep")
+    (read_only / "inner.txt").write_bytes(b"inner")
+    read_only.chmod(0o500)
+    provider = LocalFS(root=tmp_path) if rooted else LocalFS()
+    target = PathRef(("tree",)) if rooted else PathRef.from_posix(str(tree))
+    try:
+        with pytest.raises(PermissionDeniedError):
+            await provider.delete(target)
+        assert (tree / "keep.txt").read_bytes() == b"keep"
+        assert (read_only / "inner.txt").read_bytes() == b"inner"
+        assert not list(tmp_path.glob(".aws-tui-delete-*"))
+    finally:
+        read_only.chmod(stat.S_IRWXU)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX quarantine rename")
 async def test_direct_conditional_delete_drains_its_claim_before_cancellation_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2082,3 +2136,19 @@ async def test_delete_restores_claim_when_post_rename_metadata_fails(
         if not empty_directory:
             assert source.read_bytes() == b"original bytes"
         assert list(tmp_path.iterdir()) == [source]
+
+
+def test_backslash_is_an_ordinary_name_character_on_posix() -> None:
+    """A backslash in a POSIX file name was refused as an unsafe segment.
+
+    Uploads, listings and renames of such names failed. Only Windows treats a backslash as a
+    separator, so only there is it unsafe.
+    """
+    from aws_tui.domain import local_fs
+    from aws_tui.domain.filesystem import PathRef, ProviderError
+
+    if local_fs._WINDOWS:
+        return
+    local_fs._validate_relative(PathRef.from_posix("/a\\b.txt"))
+    with pytest.raises(ProviderError):
+        local_fs._validate_relative(PathRef.from_posix("/a/../b"))

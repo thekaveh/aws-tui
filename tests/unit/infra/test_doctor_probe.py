@@ -369,6 +369,7 @@ def test_sso_prerequisites_preserve_diagnostics(paths, clients, modern, conditio
         cache.unlink()
     elif condition == "expired":
         payload["expiresAt"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+        payload.pop("refreshToken")
         cache.write_text(json.dumps(payload))
     elif condition == "corrupt":
         cache.write_bytes(b"\xff")
@@ -736,3 +737,22 @@ def test_structured_client_error_classification_is_private(
     assert all(client.closed for client in clients.clients)
     assert len(clients.calls) == 1
     assert inventory(paths.config_file.parent) == before
+
+
+@pytest.mark.parametrize("modern", [False, True])
+def test_a_lapsed_access_token_with_valid_refresh_material_is_ok_like_the_app(paths, modern):
+    """Doctor read the lapsed cache expiry and said expired_sso for a session the app connects.
+
+    The app probe reports a refreshable session as connected, and the live path refreshes it. The
+    doctor's cache verdict now agrees with that.
+    """
+    from aws_tui.infra.connection_resolver import Connection
+    from aws_tui.infra.doctor import _sso_result
+
+    cache, payload = sso(paths, modern)
+    payload["expiresAt"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    cache.write_text(json.dumps(payload), encoding="utf-8")
+    key = "synthetic-session" if modern else "https://example.invalid/start"
+    connection = Connection(name="chosen", kind="aws", region="us-east-1", source="aws-config")
+
+    assert _sso_result(connection, "chosen", key, paths) == "ok"

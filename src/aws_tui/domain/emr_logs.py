@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import re
 import zlib
 from collections.abc import AsyncGenerator
 from contextlib import aclosing, suppress
@@ -30,7 +29,6 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Protocol
-from urllib.parse import urlparse
 
 import regex  # type: ignore[import-untyped]
 
@@ -75,11 +73,8 @@ class LogFilter:
         # iteration and surfacing through the VM's bottom-of-stack
         # ``except Exception`` as an opaque "unexpected error", with
         # all matches collected so far silently dropped.
-        for pattern in self.patterns:
-            try:
-                re.compile(pattern)
-            except (re.error, RecursionError, OverflowError) as exc:
-                raise ValueError(f"invalid regex pattern {pattern!r}: {exc}") from exc
+        # The regex module is the only engine: the matcher uses it, and a stdlib pre-check
+        # refused syntax the matcher accepts (for example \p{Lu}).
         flags = regex.VERSION0 | (regex.IGNORECASE if self.case_insensitive else 0)
         try:
             compiled = tuple(regex.compile(p, flags) for p in self.patterns)
@@ -148,10 +143,13 @@ class S3LogLocation:
 
 
 def parse_log_uri(uri: str) -> S3LogLocation:
-    parsed = urlparse(uri)
-    if parsed.scheme != "s3":
+    # Split at the bucket's end only: a URL parser would treat '#' or '?' in a log prefix as a
+    # fragment or query and read a shorter prefix, so the logs of such a run were missed.
+    scheme, separator, rest = uri.partition("://")
+    if scheme.lower() != "s3" or not separator:
         raise ValueError(f"not an s3:// URI: {uri!r}")
-    return S3LogLocation(bucket=parsed.netloc, prefix=parsed.path.strip("/"))
+    bucket, _, prefix = rest.partition("/")
+    return S3LogLocation(bucket=bucket, prefix=prefix.strip("/"))
 
 
 class LogFileKind(StrEnum):

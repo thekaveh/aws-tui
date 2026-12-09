@@ -147,7 +147,10 @@ async def test_delete_attempts_all_targets_and_aggregates_truthful_history(
         if failure_count == 1:
             assert str(caught.value) == f"failed to delete {TRANSFER_NAME!r}: permission refusal"
         else:
-            assert str(caught.value) == f"failed to delete 2 of 3 entries: {TRANSFER_NAME}, b.txt"
+            assert (
+                str(caught.value)
+                == f"failed to delete 2 of 3 entries: {TRANSFER_NAME}, b.txt; first failure: permission refusal"
+            )
         assert caught.value.__cause__ is errors[TRANSFER_NAME]
         assert {path.name for path in source.iterdir()} == set(errors)
         assert {entry.entry.name for entry in dual.left.entries} == set(errors)
@@ -1356,3 +1359,140 @@ async def test_overlapping_loads_keep_the_newer_result(tmp_path, monkeypatch):
     assert [record.id for record in vm.records] == [tid]
     await vm.shutdown()
     dual.dispose()
+
+
+@pytest.mark.parametrize("entry_count", [1, 2])
+async def test_delete_failure_message_redacts_secrets_from_the_provider(
+    tmp_path, monkeypatch, entry_count
+):
+    """Provider text can carry a credential. The raised message must not repeat it."""
+    dual, _, _, source, _ = await make_dual(tmp_path)
+    names = [TRANSFER_NAME, "b.txt"][:entry_count]
+    for name in names:
+        (source / name).write_bytes(b"payload")
+    await dual.left.refresh()
+    dual.left.select_all_command.execute()
+
+    async def delete(path, **kwargs):
+        raise PermissionDeniedError("refused, password=[ab]SECRETTAIL")
+
+    monkeypatch.setattr(dual.left.provider, "delete", delete)
+    with pytest.raises(PermissionDeniedError if entry_count == 1 else ProviderError) as caught:
+        await dual.delete_in_focused()
+
+    assert "SECRETTAIL" not in str(caught.value)
+    assert "password=[REDACTED]" in str(caught.value)
+
+
+async def test_a_failed_write_under_cancellation_reports_the_lost_record_before_cancelling() -> (
+    None
+):
+    """A terminal write that failed while its owner was cancelled was not reported.
+
+    The owner was cancelled, so the failure surfaced only as the cancellation, and the notice
+    that a record could not be saved never reached the user.
+    """
+    from aws_tui.vm.file_manager.transfer_runtime import OwnedDiskOperations
+
+    reported: list[bool] = []
+    disk = OwnedDiskOperations(on_failure=lambda: reported.append(True))
+    started, release = threading.Event(), threading.Event()
+
+    def failing_write() -> None:
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    caller = asyncio.create_task(disk.call(failing_write))
+    await asyncio.to_thread(started.wait, 5)
+    caller.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    assert reported == [True]
+
+
+async def test_labels_of_live_transfers_survive_the_label_cap(tmp_path) -> None:
+    """Eviction took the oldest remembered label, even when that transfer was still running.
+
+    Pending transfers are registered before they run, so a live label could be the oldest and was
+    dropped, and its direction lost. Only released transfers are evicted now.
+    """
+    from aws_tui.vm.file_manager import transfer_runtime
+
+    dual, _, _, _, _ = await make_dual(tmp_path)
+    runtime = dual.transfer_runtime
+    try:
+        live = await runtime.begin(
+            source_uri="/live-source", destination_uri="/live-destination", bytes_total=1
+        )
+        for index in range(transfer_runtime._MAX_REMEMBERED_LABELS + 8):
+            tid = await runtime.begin(
+                source_uri=f"/source-{index}",
+                destination_uri=f"/destination-{index}",
+                bytes_total=1,
+            )
+            runtime.release(tid)
+
+        assert live in runtime._labels
+        assert runtime._labels[live] == ("/live-source", "/live-destination")
+        assert len(runtime._labels) == transfer_runtime._MAX_REMEMBERED_LABELS
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
+async def test_a_lost_record_under_cancellation_is_reported_by_the_runtime(tmp_path) -> None:
+    """The disk wrapper's feedback is wired into the runtime, so the user sees the notice.
+
+    Removing the wiring left the wrapper test passing, because it supplied its own callback.
+    """
+    dual, _, _, _, _ = await make_dual(tmp_path)
+    runtime = dual.transfer_runtime
+    started, release = threading.Event(), threading.Event()
+
+    def failing_write() -> None:
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    try:
+        caller = asyncio.create_task(runtime.disk.call(failing_write))
+        await asyncio.to_thread(started.wait, 5)
+        caller.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        assert runtime.error_text == "Transfer history could not be saved."
+    finally:
+        release.set()
+        await dual.shutdown()
+        dual.dispose()
+
+
+async def test_no_live_label_is_dropped_when_every_remembered_label_is_live(tmp_path) -> None:
+    """Eviction stops when no remembered label belongs to a released transfer. Past the cap, the
+    labels of running transfers all stay: dropping one would lose its direction.
+    """
+    from aws_tui.vm.file_manager import transfer_runtime
+
+    dual, _, _, _, _ = await make_dual(tmp_path)
+    runtime = dual.transfer_runtime
+    try:
+        live = []
+        for index in range(transfer_runtime._MAX_REMEMBERED_LABELS + 3):
+            live.append(
+                await runtime.begin(
+                    source_uri=f"/source-{index}",
+                    destination_uri=f"/destination-{index}",
+                    bytes_total=1,
+                )
+            )
+
+        assert all(tid in runtime._labels for tid in live)
+        assert len(runtime._labels) == len(live)
+    finally:
+        await dual.shutdown()
+        dual.dispose()

@@ -701,3 +701,70 @@ def test_athena_history_vm_raising_subscriber() -> None:
     vm._publish("items")
     assert "items" in seen
     vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_refresh_does_not_leave_history_loading() -> None:
+    """A refresh cancelled in flight stayed LOADING, with no request running."""
+    client = _seeded_client()
+    vm = make_history_vm(client)
+    await vm.setup()
+    client.block_request = ("analysts", None)
+
+    refreshing = asyncio.create_task(vm.refresh())
+    await client.fetch_started.wait()
+    assert vm.state is PaneState.LOADING
+
+    refreshing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await refreshing
+
+    assert vm.state is not PaneState.LOADING
+
+
+@pytest.mark.asyncio
+async def test_overlapping_load_more_keeps_busy_until_the_first_page_lands() -> None:
+    """A second load-more cleared the busy flag while the first page was still loading."""
+    client = _seeded_client()
+    vm = make_history_vm(client)
+    await vm.setup()
+    client.block_request = ("analysts", "next")
+
+    first = asyncio.create_task(vm.load_more())
+    await client.fetch_started.wait()
+    second = asyncio.create_task(vm.load_more())
+    await asyncio.sleep(0)
+    await second
+    assert vm.is_loading_more
+
+    client.release_fetch.set()
+    await first
+    assert not vm.is_loading_more
+
+
+@pytest.mark.asyncio
+async def test_open_s3_location_accepts_an_execution_from_another_database_in_the_workgroup() -> (
+    None
+):
+    """A valid output from another database in the same workgroup was refused as invalid.
+
+    The location belongs to the connection, region and workgroup that ran the query; the
+    database the page happens to be scoped to is not part of its identity.
+    """
+    client = _seeded_client()
+    detail = client.details["q-2"]
+    client.details["q-2"] = replace(
+        detail,
+        context=replace(detail.context, database="other_database"),
+    )
+    vm = make_history_vm(client)
+    published: list[object] = []
+    subscription = vm.hub.messages.subscribe(published.append)
+    try:
+        await vm.setup()
+        await vm.select_execution("q-2")
+
+        assert vm.open_s3_location() is True
+        assert any(isinstance(message, OpenS3LocationRequest) for message in published)
+    finally:
+        subscription.dispose()

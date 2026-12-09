@@ -343,60 +343,6 @@ class TestResolveAndMaterialize:
         assert c.region == "us-west-2"
         assert c.source == "config"
 
-    def test_materialize_promotes_auto_to_explicit(
-        self, tmp_path: Path, store: ConfigStore
-    ) -> None:
-        cfg, creds = _write_aws_files(
-            tmp_path, config_body="[profile auto-dev]\nregion = us-east-2\n"
-        )
-        resolver = ConnectionResolver(
-            config_store=store,
-            aws_config_path=cfg,
-            aws_credentials_path=creds,
-        )
-        entry = resolver.materialize("auto-dev")
-        assert isinstance(entry, ConnectionEntry)
-        assert entry.kind == "aws"
-        assert entry.profile == "auto-dev"
-        assert entry.region == "us-east-2"
-        # Persists into the config store.
-        cfg_obj = store.load()
-        assert "auto-dev" in cfg_obj.connections
-
-    def test_materialize_preserves_an_explicit_connection_verbatim(
-        self, tmp_path: Path, store: ConfigStore
-    ) -> None:
-        explicit = ConnectionEntry(
-            name="minio-local",
-            kind="s3-compatible",
-            endpoint_url="http://localhost:9000/storage",
-            region="us-east-1",
-            credentials="keychain:minio-local",
-            force_path_style=True,
-            verify_tls=False,
-        )
-        store.add_connection(explicit)
-        resolver = ConnectionResolver(
-            config_store=store,
-            keychain=InMemoryKeychain(),
-            aws_config_path=tmp_path / "missing",
-            aws_credentials_path=tmp_path / "missing",
-        )
-
-        materialized = resolver.materialize("minio-local")
-
-        assert materialized == explicit
-        assert store.load().connections["minio-local"] == explicit
-
-    def test_materialize_missing_raises(self, tmp_path: Path, store: ConfigStore) -> None:
-        resolver = ConnectionResolver(
-            config_store=store,
-            aws_config_path=tmp_path / "missing",
-            aws_credentials_path=tmp_path / "missing",
-        )
-        with pytest.raises(ConnectionNotFound):
-            resolver.materialize("nope")
-
 
 class TestS3CompatibleCredentialDispatch:
     def test_keychain_backend_failure_is_not_disguised_as_missing_credentials(
@@ -650,7 +596,9 @@ class TestS3CompatibleCredentialDispatch:
         assert c.secret_access_key is None
 
 
-def test_malformed_aws_config_is_tolerated(tmp_path: Path, store: ConfigStore) -> None:
+def test_malformed_aws_config_yields_no_profiles_without_raising(
+    tmp_path: Path, store: ConfigStore
+) -> None:
     """A duplicate option in ``~/.aws/config`` must not escape the resolver.
 
     That file is written by other tools and by hand, so a malformed one is an
@@ -672,13 +620,11 @@ def test_malformed_aws_config_is_tolerated(tmp_path: Path, store: ConfigStore) -
         aws_credentials_path=credentials,
     )
 
-    # Must not raise. configparser retains whatever it consumed before the
-    # duplicate, so the profile is still discovered with its first region —
-    # degrading to partial data rather than losing the file entirely.
+    # Must not raise. The file is unreadable, so it contributes no profiles, as the
+    # AWS CLI would refuse it; the invalid source is reported by discovery instead.
     connections = resolver.list()
 
-    assert [connection.name for connection in connections] == ["broken"]
-    assert connections[0].region == "us-east-1"
+    assert connections == []
 
 
 @pytest.mark.parametrize(
@@ -686,7 +632,7 @@ def test_malformed_aws_config_is_tolerated(tmp_path: Path, store: ConfigStore) -
     ["region = us-west-2\n", "[profile explicit]\n", "malformed option line\n"],
     ids=["duplicate-option", "duplicate-section", "invalid-option"],
 )
-def test_partial_ini_values_preserve_defaults_and_multiline_text(
+def test_unreadable_ini_contributes_no_partial_profiles(
     tmp_path: Path, malformed_tail: str
 ) -> None:
     path = tmp_path / "config"
@@ -701,13 +647,8 @@ def test_partial_ini_values_preserve_defaults_and_multiline_text(
 
     assert not _read_ini(parser, path)
 
-    assert parser.get("profile inherited", "region") == "us-east-1"
-    assert parser.get("profile explicit", "region") == "eu-west-1"
-    assert parser.defaults()["notes"] == "first\ncontinued"
-    assert parser.get("profile inherited", "notes") == "first\ncontinued"
-    # Normalizing inherited values must not turn them into explicit overrides.
-    parser.set(parser.default_section, "notes", "changed default")
-    assert parser.get("profile inherited", "notes") == "changed default"
+    assert parser.sections() == []
+    assert dict(parser.defaults()) == {}
     assert path.read_bytes() == before
 
 
@@ -886,9 +827,10 @@ class TestDiscovery:
         assert store.path.read_text(encoding="utf-8") == body
         assert config.read_bytes() == before
         assert not credentials.exists()
-        with pytest.raises(TypeError, match="unhashable"):
+        # The bad kind is a config error, not a type error from a membership test.
+        with pytest.raises(ConfigError, match="invalid kind"):
             resolver.list()
-        with pytest.raises(TypeError, match="unhashable"):
+        with pytest.raises(ConfigError, match="invalid kind"):
             resolver.resolve("usable")
 
     def test_credential_backend_type_error_is_not_disguised_as_bad_app_config(
@@ -1018,7 +960,7 @@ class TestDiscovery:
             resolver.list()
 
     @pytest.mark.parametrize("invalid_source", ["aws-config", "aws-credentials"])
-    def test_malformed_aws_ini_retains_profiles_and_bytes(
+    def test_malformed_aws_ini_contributes_no_profiles_but_keeps_the_other_file(
         self, tmp_path: Path, store: ConfigStore, invalid_source: str
     ) -> None:
         config, credentials = _write_aws_files(
@@ -1038,10 +980,12 @@ class TestDiscovery:
         snapshot = resolver.discover()
 
         assert snapshot.invalid_sources == (invalid_source,)
-        assert [(c.name, c.region) for c in snapshot.connections] == [
-            ("configured", "eu-west-1"),
-            ("credential-only", "us-east-1"),
-        ]
+        expected = (
+            [("credential-only", "us-east-1")]
+            if invalid_source == "aws-config"
+            else [("configured", "eu-west-1")]
+        )
+        assert [(c.name, c.region) for c in snapshot.connections] == expected
         assert snapshot.connections == tuple(resolver.list())
         assert (config.read_bytes(), credentials.read_bytes()) == before
         assert "private-error-text" not in repr(snapshot)
@@ -1093,7 +1037,7 @@ class TestDiscovery:
             ("added", "auto-aws-profile", "eu-west-2"),
         ]
         assert original.invalid_sources == ("app-config", "aws-config", "aws-credentials")
-        assert [c.name for c in original.connections] == ["prod", "shared"]
+        assert original.connections == ()
         assert not credentials.exists()
 
     def test_snapshot_and_connections_are_immutable(
@@ -1193,7 +1137,8 @@ class TestDiscovery:
 
         assert snapshot.invalid_sources == ("aws-config", "aws-credentials")
         assert snapshot.connections == tuple(resolver.list())
-        assert snapshot.connections[0].region == "eu-west-1"
+        # The profile cannot be read, so the explicit entry falls back to the default region.
+        assert snapshot.connections[0].region == "us-east-1"
         assert snapshot.connections[1].access_key_id is None
 
 

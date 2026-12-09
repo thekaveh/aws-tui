@@ -9,6 +9,10 @@ from datetime import timedelta
 import pytest
 
 from aws_tui.demo.seeds import (
+    _DEV_OBJECTS,
+    _PROD_OBJECTS,
+    _SHARED_OBJECTS,
+    DEMO_MAX_OBJECT_BYTES,
     seeded_demo_athena,
     seeded_demo_emr,
     seeded_demo_fs,
@@ -59,6 +63,14 @@ def test_seeded_demo_fs_prod_profile_has_data_lake_bucket() -> None:
     result = asyncio.run(fs.list(PathRef(())))
     names = {entry.name for entry in result}
     assert "data-lake" in names
+
+
+@pytest.mark.asyncio
+async def test_seeded_object_lists_its_declared_size() -> None:
+    # The stored body is a 4 KiB pad; the listed size must be the declared 2,140,000 bytes.
+    fs = seeded_demo_fs("demo-dev")
+    entry = await fs.stat(PathRef(("etl-input", "raw", "events", "2026-06-25.json.gz")))
+    assert entry.size == 2_140_000
 
 
 def test_seeded_demo_fs_unknown_profile_returns_minimal_default() -> None:
@@ -473,3 +485,28 @@ async def test_cloudwatch_showcase_sources_are_profile_isolated():
         "ERROR CloudWatch demo failure" in event.message
         for event in dev._cloudwatch_events[("/demo/demo-dev/emr", streams[0].name)]
     )
+
+
+@pytest.mark.asyncio
+async def test_seeded_object_downloads_and_previews_its_declared_size() -> None:
+    """A listing reported 2,140,000 bytes while a download returned the 4 KiB stored pad."""
+    from aws_tui.domain.preview_limits import PreviewBudget
+
+    fs = seeded_demo_fs("demo-dev")
+    path = PathRef(("etl-input", "raw", "events", "2026-06-25.json.gz"))
+    body = b"".join([chunk async for chunk in await fs.read_stream(path, chunk_size=1 << 20)])
+    assert len(body) == 2_140_000
+    session = await fs.open_preview(path, budget=PreviewBudget.start())
+    assert session.snapshot.size == 2_140_000
+    assert await session.read_range(2_000_000, 16) == bytes(16)
+
+
+def test_every_seeded_object_is_within_the_demo_size_ceiling() -> None:
+    """A demo download writes the object's full declared size to the user's disk.
+
+    The largest seed was 1.3 GB, which the install guide understated as 142 MB. Every seeded
+    object now stays under DEMO_MAX_OBJECT_BYTES.
+    """
+    sizes = [size for seeds in (_DEV_OBJECTS, _PROD_OBJECTS, _SHARED_OBJECTS) for _, size in seeds]
+
+    assert max(sizes) <= DEMO_MAX_OBJECT_BYTES

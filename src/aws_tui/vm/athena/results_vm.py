@@ -14,7 +14,6 @@ from vmx import (
 from aws_tui.domain.filesystem import ProviderError
 from aws_tui.domain.query import (
     QueryContext,
-    QueryExecutionDetail,
     QueryState,
     ResultColumn,
     ResultPage,
@@ -34,6 +33,7 @@ from aws_tui.vm.athena._pager_compat import (
     drain_worker_tasks,
     seed_token_pager,
 )
+from aws_tui.vm.athena.execution_identity import execution_identity_belongs_to
 from aws_tui.vm.athena.result_projection import ResultRow, SortDirection, project_row_indices
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.messages import OpenS3LocationRequest
@@ -115,6 +115,8 @@ class AthenaResultsVM(IsolatedComponentVM):
         self._columns: tuple[ResultColumn, ...] = ()
         self._state = PaneState.EMPTY
         self._error_text: str | None = None
+        # Why the last S3 location could not be opened; kept apart from the pane error.
+        self._location_error: str | None = None
         self._is_loading_more = False
         self._loading_more_worker: _PagerGeneration | None = None
         self._workers: set[_PagerGeneration] = set()
@@ -279,6 +281,11 @@ class AthenaResultsVM(IsolatedComponentVM):
         return self._error_text
 
     @property
+    def location_error_text(self) -> str | None:
+        """The reason the last S3 location open failed, or None."""
+        return self._location_error
+
+    @property
     def is_loading_more(self) -> bool:
         return self._is_loading_more
 
@@ -301,6 +308,11 @@ class AthenaResultsVM(IsolatedComponentVM):
         task = worker.track_current_task()
         try:
             await worker.pager.refresh_command.execute_async()
+        except asyncio.CancelledError:
+            # A load cancelled in flight has no request left to end its LOADING state.
+            if self._is_current_worker(worker) and self._state is PaneState.LOADING:
+                self._set_state(PaneState.IDLE if self.rows else PaneState.EMPTY)
+            raise
         except _ResultColumnsChangedError:
             if not self._is_current_worker(worker):
                 return
@@ -482,9 +494,12 @@ class AthenaResultsVM(IsolatedComponentVM):
             return False
         generation = self._generation
         execution_id = self._execution_id
+        self._location_error = None
         try:
             detail = await self._client.get_query_execution(execution_id)
-        except ProviderError:
+        except ProviderError as exc:
+            # A failed read is not an invalid location; report why it failed.
+            _state, self._location_error = map_provider_error(exc, fallback=_RESULTS_ERROR)
             return False
         except Exception as exc:
             report_unexpected_service_error(
@@ -493,6 +508,7 @@ class AthenaResultsVM(IsolatedComponentVM):
                 operation="get_query_execution",
                 error=exc,
             )
+            _state, self._location_error = map_unexpected_error(fallback=_RESULTS_ERROR)
             return False
         if (
             self._is_disposed()
@@ -501,7 +517,7 @@ class AthenaResultsVM(IsolatedComponentVM):
             or execution_id != self._execution_id
             or detail.summary.ref.execution_id != execution_id
             or detail.summary.state is not QueryState.SUCCEEDED
-            or not _execution_identity_belongs_to(detail, self._context)
+            or not execution_identity_belongs_to(detail, self._context)
             or parse_s3_uri(detail.output_location) is None
         ):
             return False
@@ -777,19 +793,6 @@ class AthenaResultsVM(IsolatedComponentVM):
 
 
 __all__ = ["AthenaResultsSnapshot", "AthenaResultsVM", "RenderedResultCell"]
-
-
-def _execution_identity_belongs_to(
-    detail: QueryExecutionDetail,
-    expected: QueryContext,
-) -> bool:
-    ref = detail.summary.ref
-    return (
-        ref.connection_name == detail.context.connection_name
-        and ref.region == detail.context.region
-        and ref.workgroup == detail.context.workgroup
-        and detail.context == expected
-    )
 
 
 def _prepare_results_snapshot(value: object) -> AthenaResultsSnapshot | None:

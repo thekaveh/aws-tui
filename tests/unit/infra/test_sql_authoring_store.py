@@ -317,3 +317,36 @@ def test_cancelling_admitted_publication_does_not_block_caller(tmp_path, monkeyp
         cancelling.result(timeout=3)
     assert permit.publication_admitted
     assert result.sql == path.read_text() == "SELECT 1"
+
+
+def test_overwriting_a_sql_file_keeps_its_permissions(tmp_path):
+    """Saving over a 0644 file left it 0600, because the staged file is owner-only."""
+    import stat as _stat
+
+    m = api()
+    path = tmp_path / "shared.sql"
+    m.SqlFileStore().write(path, "SELECT 1")
+    path.chmod(0o644)
+    # The mode is part of the file's version, so the acknowledged version is read after it.
+    current = m.SqlFileStore().read(path)
+
+    m.SqlFileStore().write(path, "SELECT 2", expected=current.version)
+
+    assert _stat.S_IMODE(path.stat().st_mode) == 0o644
+    assert path.read_text(encoding="utf-8") == "SELECT 2"
+
+
+def test_publishing_a_sql_file_flushes_its_directory_entry(tmp_path, monkeypatch):
+    """A rename is durable only once its directory is flushed; the publish fsynced the file alone."""
+    m = api()
+    calls: list[int] = []
+    real_fsync = os.fsync
+
+    def recording_fsync(fd: int) -> None:
+        calls.append(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", recording_fsync)
+    m.SqlFileStore().write(tmp_path / "query.sql", "SELECT 1")
+    if os.name == "posix":
+        assert len(calls) >= 2  # the staged file, then the parent directory

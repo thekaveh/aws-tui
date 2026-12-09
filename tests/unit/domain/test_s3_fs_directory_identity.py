@@ -428,3 +428,77 @@ async def test_s3_alias_descendant_directory_is_refused_before_staging():
             PathRef(("root",)), PathRef(("b", "root", "child"))
         )
     assert not client.mutations
+
+
+class BrowseClient(DirectoryClient):
+    """Answers a delimited listing per prefix, as S3 does for a folder with odd keys."""
+
+    def __init__(self, pages):
+        super().__init__({})
+        self.pages = pages
+
+    async def list_objects_v2(self, **kwargs):
+        if "Delimiter" not in kwargs:
+            return await super().list_objects_v2(**kwargs)
+        self.calls.append(("list", kwargs))
+        common, keys = self.pages.get(kwargs["Prefix"], ([], []))
+        return {
+            "CommonPrefixes": [{"Prefix": prefix} for prefix in common],
+            "Contents": [{"Key": key, "ETag": '"x"', "Size": 1} for key in keys],
+        }
+
+
+async def test_browse_listing_omits_root_slash_and_strict_list_still_refuses() -> None:
+    fs = S3FS(
+        session=BrowseClient({"": (["/", "alpha/", "beta/"], [])}),
+        bucket="b",
+    )
+
+    listing = await fs.list_for_browse(PathRef(()))
+
+    assert [entry.name for entry in listing.entries] == ["alpha", "beta"]
+    assert listing.omitted_prefixes == ("/",)
+    assert listing.omitted_count == 1
+    with pytest.raises(ProviderError, match=r"empty.*component"):
+        await fs.list(PathRef(()))
+
+
+async def test_browse_listing_omits_nested_empty_component() -> None:
+    fs = S3FS(
+        session=BrowseClient({"gamma/": (["gamma//"], ["gamma/g.txt"])}),
+        bucket="b",
+    )
+
+    listing = await fs.list_for_browse(PathRef(("gamma",)))
+
+    assert [entry.name for entry in listing.entries] == ["g.txt"]
+    assert listing.omitted_prefixes == ("gamma//",)
+    assert listing.omitted_count == 1
+
+
+async def test_browse_listing_counts_omitted_prefixes_toward_the_limit(monkeypatch) -> None:
+    from aws_tui.domain import s3_fs
+
+    monkeypatch.setattr(s3_fs, "_MAX_LISTING_ENTRIES", 5)
+    fs = S3FS(
+        session=BrowseClient(
+            {"": (["/", "//", "a/", "b/", "c/", "d/"], [])},
+        ),
+        bucket="b",
+    )
+
+    with pytest.raises(ProviderError, match="listing safety limit"):
+        await fs.list_for_browse(PathRef(()))
+
+
+async def test_browse_listing_samples_ten_prefixes_but_counts_all(monkeypatch) -> None:
+    from aws_tui.domain import s3_fs
+
+    monkeypatch.setattr(s3_fs, "_MAX_LISTING_ENTRIES", 100)
+    omitted = [f"x{index}//" for index in range(12)]
+    fs = S3FS(session=BrowseClient({"": (omitted, [])}), bucket="b")
+
+    listing = await fs.list_for_browse(PathRef(()))
+
+    assert listing.omitted_prefixes == tuple(omitted[:10])
+    assert listing.omitted_count == 12

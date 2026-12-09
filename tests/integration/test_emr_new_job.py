@@ -184,7 +184,7 @@ async def test_protection_enabled_after_review_blocks_start_and_retains_values(
             modal = await review_valid(app, pilot)
             entry = ctx.config_store.load().connections["synthetic"]
             ctx.config_store.update_connection("synthetic", replace(entry, protected=True))
-            await modal.action_submit()
+            await modal.submit_job()
             assert not [call for call in fake.calls if call[0] == "start_job_run"]
             assert PROTECTED_MESSAGE in str(modal.query_one("#clone-error", Static).render())
             assert modal.query_one("#clone-entry", Input).value == "s3://synthetic/job.py"
@@ -211,7 +211,7 @@ async def test_access_denial_retains_request_and_hides_provider_echo(tmp_path, m
             await start_form(app, pilot, ctx, "key")
             modal = await review_valid(app, pilot)
             token = modal.vm.client_token
-            await modal.action_submit()
+            await modal.submit_job()
             error = str(modal.query_one("#clone-error", Static).render())
             assert "Access denied" in error
             assert "PRIVATE_UNTRUSTED_REQUEST" not in error
@@ -240,7 +240,7 @@ async def test_application_change_during_review_cannot_retarget_submit(tmp_path,
             await start_form(app, pilot, ctx, "key")
             modal = await review_valid(app, pilot)
             await page.select_application("application002")
-            await modal.action_submit()
+            await modal.submit_job()
             assert "source changed" in str(modal.query_one("#clone-error", Static).render()).lower()
             assert not [call for call in fake.calls if call[0] == "start_job_run"]
             await pilot.press("escape")
@@ -397,6 +397,78 @@ async def test_missing_application_cannot_open_new_job_form(tmp_path, monkeypatc
             await pilot.pause()
             assert len(app.screen_stack) == 1
             assert not [call for call in fake.calls if call[0] == "start_job_run"]
+    finally:
+        ctx.root_vm.dispose()
+        fake.dispose()
+
+
+async def test_closing_a_form_after_an_inline_failure_disposes_its_view_model(
+    tmp_path, monkeypatch
+):
+    """A failure the open form shows inline has no settle callback, so only the page's close
+    disposes the view model. Closing the form after the failure must dispose it.
+    """
+    from aws_tui.domain.filesystem import PermissionDeniedError
+
+    ctx, fake = context(tmp_path, monkeypatch)
+    fake.start_job_run_exc = PermissionDeniedError("refused")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(80, 24)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            await start_form(app, pilot, ctx, "key")
+            modal = await review_valid(app, pilot)
+            vm = modal.vm
+            await modal.submit_job()
+            assert modal.inline_failure_shown
+            assert not vm._disposed
+
+            await pilot.press("escape")
+            await drain_workers(app)
+
+            assert vm._disposed
+    finally:
+        ctx.root_vm.dispose()
+        fake.dispose()
+
+
+async def test_closing_a_clone_after_an_inline_failure_disposes_its_view_model(
+    tmp_path, monkeypatch
+):
+    """The clone path had the same leak as the new-job path: an inline failure left the view model
+    undisposed when the form closed. The clone form must dispose it, as the new-job form does.
+    """
+    from aws_tui.domain.filesystem import PermissionDeniedError
+
+    ctx, fake = context(tmp_path, monkeypatch)
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(80, 24)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            await start_form(app, pilot, ctx, "key")
+            modal = await review_valid(app, pilot)
+            await focus_and_settle(modal.query_one("#clone-submit"))
+            await pilot.press("enter")
+            await wait_until(lambda: app.screen is not modal, what="first job submitted")
+            await drain_workers(app)
+            view_model = ctx.root_vm.content_host.current
+            assert view_model.job_runs.selected_id is not None
+            page = app._emr_page()
+            assert page is not None
+
+            fake.start_job_run_exc = PermissionDeniedError("refused")
+            await page.action_clone_selected_run()
+            await wait_until(lambda: isinstance(app.screen, JobRunCloneModal), what="clone form")
+            clone = await review_valid(app, pilot)
+            vm = clone.vm
+            await clone.submit_job()
+            assert clone.inline_failure_shown
+            assert not vm._disposed
+
+            await pilot.press("escape")
+            await drain_workers(app)
+
+            assert vm._disposed
     finally:
         ctx.root_vm.dispose()
         fake.dispose()

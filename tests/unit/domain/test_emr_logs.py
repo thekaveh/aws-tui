@@ -1211,3 +1211,20 @@ def test_timeout_engine_compile_failure_is_inline_validation_error(pattern: str)
 
     with pytest.raises(ValueError, match="invalid regex pattern"):
         LogFilter((r"a{e<=x}",))
+
+
+def test_parse_log_uri_keeps_fragment_and_query_characters_in_the_prefix() -> None:
+    """A '#' or '?' in a log prefix ended it early under URL parsing, so those logs were missed."""
+    assert parse_log_uri("s3://my-bucket/logs/run#1/") == S3LogLocation("my-bucket", "logs/run#1")
+    assert parse_log_uri("s3://my-bucket/logs/run?x=1") == S3LogLocation(
+        "my-bucket", "logs/run?x=1"
+    )
+
+
+def test_filter_accepts_the_regex_module_syntax_its_matcher_uses() -> None:
+    """A stdlib pre-check refused \\p{Lu} and named groups that the regex matcher compiles."""
+    from aws_tui.domain.emr_logs import LogFilter
+
+    log_filter = LogFilter((r"\p{Lu}+",), case_insensitive=False)
+    assert log_filter.matches("ERROR")
+    assert not log_filter.matches("ok")

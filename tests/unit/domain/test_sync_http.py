@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from functools import wraps
 from threading import RLock
 
@@ -36,15 +35,7 @@ def path(value):
 
 
 class SyncS3(RecordingS3):
-    @asynccontextmanager
-    async def _client(self):
-        async with super()._client() as client:
-
-            def record(params, model, **_):
-                self.calls.append((model.name, dict(params)))
-
-            client.meta.events.register("before-parameter-build.s3", record)
-            yield client
+    """The base class records both the retrying and the publish client."""
 
 
 @pytest.mark.parametrize("versioned", [False, True])

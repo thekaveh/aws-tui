@@ -147,7 +147,7 @@ from aws_tui.ui.widgets.transfer_history_modal import TransferHistoryModal
 from aws_tui.ui.widgets.transfers_overlay import TransfersOverlay
 from aws_tui.ui.widgets.workspace_library_modal import WorkspaceLibraryModal, WorkspaceOpenRequest
 from aws_tui.version import __version__
-from aws_tui.vm.athena.history_vm import _execution_identity_belongs_to
+from aws_tui.vm.athena.execution_identity import execution_identity_belongs_to
 from aws_tui.vm.athena.page_vm import AthenaPageEditorSnapshot, AthenaPageSnapshot, AthenaPageVM
 from aws_tui.vm.chrome.action_catalog import (
     ACTION_SPECS,
@@ -224,6 +224,13 @@ class _S3HandoffSnapshot:
     athena: AthenaPageSnapshot | None = field(repr=False)
     athena_result_execution_id: str | None
     glue: _GluePageSnapshot | None = field(repr=False)
+
+
+class _NoPaneForSource:
+    """No open pane can take a credential retry for this source."""
+
+
+_NO_PANE_FOR_SOURCE = _NoPaneForSource()
 
 
 @dataclass(slots=True)
@@ -691,6 +698,27 @@ def _flash_cursor_fallback_marks(
     if setter is None:
         return
     setter(targets, marked=marked)
+
+
+SHUTDOWN_NOTICE_SECONDS = 3.0
+
+
+async def _await_with_notice(
+    step: str,
+    run: Callable[[], Awaitable[object]],
+    notify: Callable[[str], None],
+    *,
+    delay: float = SHUTDOWN_NOTICE_SECONDS,
+) -> None:
+    """Run one shutdown step, telling the user what is still being saved after ``delay``.
+
+    The step itself is not bounded: a timeout could abandon an in-flight write.
+    """
+    handle = asyncio.get_running_loop().call_later(delay, notify, step)
+    try:
+        await run()
+    finally:
+        handle.cancel()
 
 
 class AwsTuiApp(DeferredWorkerMixin, App[None]):
@@ -1503,8 +1531,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     # outcome toast.
                     if pre_attempt_task.done() and not pre_attempt_task.cancelled():
                         pre_attempt_visible = bool(pre_attempt_task.result())
-                if pre_attempt_visible:
-                    self._dismiss_attempt_toast(conn)
+                    # Dismissed here, not after the try: a cancelled attempt propagates and
+                    # would otherwise leave its sticky "trying" toast on screen.
+                    if pre_attempt_visible:
+                        self._dismiss_attempt_toast(conn)
                 if outcome == "ok":
                     if pre_attempt_visible:
                         self._raise_success_toast(conn)
@@ -4254,7 +4284,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 and athena.vm._is_alive()
                 and detail.summary.state is QueryState.SUCCEEDED
                 and detail.summary.ref.execution_id == athena.vm.history.selected_execution_id
-                and _execution_identity_belongs_to(detail, athena.vm.context)
+                and execution_identity_belongs_to(detail, athena.vm.context)
                 and parse_s3_uri(detail.output_location) is not None
             )
             if not (result_location or history_location):
@@ -5173,6 +5203,21 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if isinstance(message, ConnectionChangedMessage):
             self._source_revision += 1
 
+    def _announce_retry_not_applied(self, revision: int) -> None:
+        """Say a credential retry did not apply because the view changed under it.
+
+        A source that moved on (a different connection) stays silent: the user has left it. A view
+        change on the same source would otherwise end with no sign that the retry had no effect.
+        """
+        if self._source_revision != revision:
+            return
+        notifications.advise(
+            self._app_ctx.root_vm.chrome.toast_stack,
+            subject="Auth",
+            message="The view changed during the retry; retry the credentials again.",
+            toast_id="credential-recovery-stale",
+        )
+
     def _credential_recovery_is_current(
         self,
         *,
@@ -5287,7 +5332,19 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._show_generic_credential_guidance(resolved)
             return
 
+        if isinstance(recovery, _NoPaneForSource):
+            if self._source_revision == revision:
+                # No bound pane took the retry. Say so, unless the source changed meanwhile.
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Auth",
+                    message="No open pane uses this source; reopen it to retry.",
+                    toast_id="credential-recovery-no-pane",
+                )
+            return
         if recovery is None:
+            # Busy or stale: the step that refused the retry has already said why, or the source
+            # moved on, so this retry reports nothing more.
             return
         state = recovery.state if isinstance(recovery, _StagedServiceRecovery) else recovery
         if isinstance(recovery, _StagedServiceRecovery):
@@ -5317,6 +5374,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         ):
             if isinstance(recovery, _StagedServiceRecovery):
                 await self._discard_staged_service_recovery(recovery.vm)
+            self._announce_retry_not_applied(revision)
             return
 
         if isinstance(recovery, _StagedServiceRecovery):
@@ -5338,6 +5396,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 async with self.service_navigation.service_lock:
                     if not is_current():
                         await self._discard_staged_service_recovery(recovery.vm)
+                        self._announce_retry_not_applied(revision)
                         return
                     if not await self._commit_staged_service_recovery(
                         recovery,
@@ -5375,10 +5434,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         revision: int,
         service_id: str,
         hosted: object,
-    ) -> PaneState | _StagedServiceRecovery | None:
+    ) -> PaneState | _StagedServiceRecovery | _NoPaneForSource | None:
         if service_id == "s3":
             if not isinstance(hosted, DualPaneVM):
-                return None
+                return _NO_PANE_FOR_SOURCE
             return await self._recover_s3_credentials(
                 connection=connection,
                 resolved=resolved,
@@ -5391,7 +5450,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 service_id=service_id,
                 hosted=hosted,
             )
-        return None
+        return _NO_PANE_FOR_SOURCE
 
     async def _stage_service_credential_recovery(
         self,
@@ -5399,12 +5458,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         resolved: Connection,
         service_id: str,
         hosted: object,
-    ) -> _StagedServiceRecovery | None:
+    ) -> _StagedServiceRecovery | _NoPaneForSource | None:
         """Verify credentials in a fresh service tree without touching the live one."""
         focus: Literal["applications", "runs", "detail", "logs"] = "applications"
         if service_id == "emr-serverless":
             if not isinstance(hosted, EmrServerlessPageVM):
-                return None
+                return _NO_PANE_FOR_SOURCE
             page = self._emr_page()
             if page is not None:
                 active = self._emr_active_pane(page)
@@ -5417,7 +5476,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         elif (service_id == "athena" and not isinstance(hosted, AthenaPageVM)) or (
             service_id == "glue" and not isinstance(hosted, GluePageVM)
         ):
-            return None
+            return _NO_PANE_FOR_SOURCE
 
         try:
             retained_state = self._service_recovery_retained_state(hosted)
@@ -5554,14 +5613,27 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     async def _discard_staged_service_recovery(self, candidate: object) -> None:
         """Drain and dispose an off-screen candidate that was not adopted."""
+        current = asyncio.current_task()
+        # The count on entry: a cancel the caller already swallowed stays in the cumulative count.
+        entry_cancellations = current.cancelling() if current is not None else 0
         shutdown = getattr(candidate, "shutdown", None)
+        cancelled = False
         if callable(shutdown):
-            with contextlib.suppress(Exception, asyncio.CancelledError):
+            try:
                 result = shutdown()
                 if isinstance(result, Awaitable):
                     await result
+            except asyncio.CancelledError:
+                # A cancel raised inside the candidate's own shutdown is not a cancel of the caller.
+                cancelled = True
+            except Exception:
+                pass
         with contextlib.suppress(Exception):
             candidate.dispose()  # type: ignore[attr-defined]
+        # Only a cancellation the caller received during this discard is re-raised; re-raising the
+        # other one would cancel the caller.
+        if cancelled and current is not None and current.cancelling() > entry_cancellations:
+            raise asyncio.CancelledError
 
     async def _commit_staged_service_recovery(
         self,
@@ -5783,7 +5855,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         resolved: Connection,
         revision: int,
         hosted: DualPaneVM,
-    ) -> PaneState | None:
+    ) -> PaneState | _NoPaneForSource | None:
         from aws_tui.domain.filesystem import PathRef
         from aws_tui.services.s3.service import _format_pane_title
 
@@ -5796,7 +5868,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 if pane.current_connection_key == key:
                     targets.append((pane, pane.path))
         if not targets:
-            return None
+            return _NO_PANE_FOR_SOURCE
 
         staged: list[tuple[PaneVM, Any]] = []
         for pane, path in targets:
@@ -5817,7 +5889,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             revision=revision,
             service_id="s3",
             hosted=hosted,
-        ) or not all(pane.can_commit_provider_recovery(candidate) for pane, candidate in staged):
+        ):
+            self._announce_retry_not_applied(revision)
+            return None
+        if not all(pane.can_commit_provider_recovery(candidate) for pane, candidate in staged):
+            # The pane changed during the staged listing, so the retry was not applied.
+            self._announce_retry_not_applied(revision)
             return None
         for pane, candidate in staged:
             pane.commit_provider_recovery(candidate)
@@ -6144,6 +6221,22 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 self._file_confirmation_invalidated()
                 return
             await transfer()
+        except asyncio.CancelledError:
+            # Cancelled by navigation or a worker-group cancel. Report it, then cancel as asked;
+            # the log or toast can itself fail during quit, so it must not replace the cancel.
+            with contextlib.suppress(Exception):
+                ctx.log_sink.info(
+                    f"app.{operation}.cancelled",
+                    file_count=len(targets),
+                    **_mutation_log_context(dual),
+                )
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Transfer",
+                    message=f"{operation} was cancelled before it finished",
+                    toast_id=f"{operation}-cancelled",
+                )
+            raise
         except Exception as exc:
             ctx.log_sink.error(
                 f"app.{operation}.failed",
@@ -6156,7 +6249,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 toast_id=f"{operation}-failed",
                 subject="Transfer",
-                message=f"{operation} failed: {exc}",
+                message=f"{operation} failed: {redact_text(str(exc))}",
             )
         finally:
             self._refresh_transfer_history()
@@ -6334,7 +6427,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 toast_id="file-mutation-failed",
                 subject="Transfer",
-                message=f"{operation} failed: {exc}",
+                message=f"{operation} failed: {redact_text(str(exc))}",
             )
 
     async def action_delete(self) -> None:
@@ -6439,6 +6532,21 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 self._file_confirmation_invalidated()
                 return
             await delete_in_focused()
+        except asyncio.CancelledError:
+            # Cancelled by navigation or a worker-group cancel. Report it, then cancel as asked.
+            with contextlib.suppress(Exception):
+                ctx.log_sink.info(
+                    "app.delete.cancelled",
+                    file_count=len(targets),
+                    **_mutation_log_context(dual),
+                )
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Transfer",
+                    message="delete was cancelled before it finished",
+                    toast_id="delete-cancelled",
+                )
+            raise
         except Exception as exc:
             ctx.log_sink.error(
                 "app.delete.failed",
@@ -6453,7 +6561,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 toast_id="delete-failed",
                 subject="Transfer",
-                message=f"delete failed: {exc}",
+                message=f"delete failed: {redact_text(str(exc))}",
             )
         finally:
             self._refresh_transfer_history()
@@ -6936,10 +7044,13 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             opened = await page.vm.results.open_s3_location()
         if opened:
             return
+        message = "selected execution has no valid S3 result location"
+        if page.vm.active_view == "results" and page.vm.results.location_error_text:
+            message = page.vm.results.location_error_text
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
             subject="Source",
-            message="selected execution has no valid S3 result location",
+            message=message,
             toast_id="athena-result-location-invalid",
         )
 
@@ -8662,8 +8773,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         current = ctx.root_vm.content_host.current
         athena_snapshot: AthenaPageSnapshot | None = None
         if isinstance(current, AthenaPageVM):
-            with contextlib.suppress(ValueError):
+            try:
                 athena_snapshot = current.export_snapshot()
+            except ValueError:
+                # Without the Athena snapshot a failed S3 open could not restore the page, so the
+                # handoff does not start.
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Source",
+                    message="Athena results cannot be carried to S3 right now; try again when the page is ready",
+                    toast_id="s3-handoff-athena-unavailable",
+                )
+                return
         snapshot = _S3HandoffSnapshot(
             connection=ctx.root_vm.active_connection,
             auth_state=ctx.root_vm.active_auth_state,
@@ -8798,7 +8919,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self,
         snapshot: _S3HandoffSnapshot,
     ) -> bool:
-        """Finish rollback even when the handoff task itself is cancelled."""
+        """Finish rollback even when the handoff task itself is cancelled.
+
+        A failure inside the rollback is logged and reported as not restored. The
+        caller then still raises the handoff failure toast. The rollback is tracked
+        like the table handoff's, so shutdown waits for it.
+        """
         rollback = asyncio.create_task(
             self._restore_service_after_s3_handoff_failure(
                 connection=snapshot.connection,
@@ -8807,20 +8933,34 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 athena=snapshot.athena,
                 athena_result_execution_id=snapshot.athena_result_execution_id,
                 glue=snapshot.glue,
-            )
+            ),
+            name="s3-handoff-rollback",
         )
-        while True:
+        self.service_navigation.track_rollback(rollback)
+        try:
+            while not rollback.done():
+                try:
+                    await asyncio.shield(rollback)
+                except asyncio.CancelledError:
+                    if self._s3_handoff_was_superseded(snapshot):
+                        rollback.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await rollback
+                        raise
+                except Exception:
+                    # The rollback finished with its own failure, read below.
+                    break
             try:
-                return await asyncio.shield(rollback)
-            except asyncio.CancelledError:
-                if self._s3_handoff_was_superseded(snapshot):
-                    rollback.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await rollback
-                    raise
-                if rollback.done():
-                    return rollback.result()
-                continue
+                return rollback.result()
+            except Exception as exc:
+                self._app_ctx.log_sink.error(
+                    "app.s3_handoff.rollback_failed",
+                    error=redact_text(str(exc)),
+                    error_type=type(exc).__name__,
+                )
+                return False
+        finally:
+            self.service_navigation.untrack_rollback(rollback)
 
     async def _restore_service_after_s3_handoff_failure(
         self,
@@ -9724,9 +9864,19 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             except (Exception, asyncio.CancelledError) as exc:
                 errors.append((step, exc))
 
+        def announce_pending(step: str) -> None:
+            label = step.split(".", 1)[0].replace("_", " ")
+            with contextlib.suppress(Exception):
+                notifications.advise(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Transfer",
+                    message=f"Still saving {label}…",
+                    toast_id="shutdown-still-saving",
+                )
+
         async def await_cleanup(step: str, cleanup: Any) -> None:
             try:
-                await cleanup()
+                await _await_with_notice(step, cleanup, announce_pending)
             except (Exception, asyncio.CancelledError) as exc:
                 errors.append((step, exc))
 
@@ -9737,6 +9887,13 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             subscription.dispose()
             setattr(self, attribute, None)
 
+        def close_athena_editor_input() -> None:
+            # Before any await: a keystroke queued from here on would miss the drafts flush.
+            for screen in tuple(getattr(self, "screen_stack", ())):
+                for page in tuple(screen.query(AthenaPage)):
+                    page.close_input_for_shutdown()
+
+        run_cleanup("athena_page.close_input", close_athena_editor_input)
         for screen in tuple(getattr(self, "screen_stack", ())):
             if isinstance(screen, GlueComparisonModal):
                 run_cleanup("glue_comparison.close", screen.close)

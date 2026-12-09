@@ -535,6 +535,31 @@ class ReadOnlySqlPolicy:
         for node in expression.walk():
             if node is not expression and isinstance(node, forbidden):
                 raise QueryRejectedError(f"nested statement type {node.key!r} is not read-only")
+            # A table function in FROM or JOIN (system.query(...), explode(...), TABLE(...)) can run
+            # its text at the source. That text is never parsed here, so a DELETE inside it would
+            # pass. The parser shapes a call three ways: an anonymous or typed function node, or an
+            # identifier table whose arguments became a column list with no table name. All are
+            # refused, fail closed.
+            if isinstance(node, exp.Table) and (
+                not isinstance(node.this, exp.Identifier) or _is_call_shaped(node)
+            ):
+                raise QueryRejectedError("table functions are not allowed in a read-only query")
+            # A LATERAL target is a subquery or UNNEST. Anything else is a call: LATERAL system.query(...)
+            # and LATERAL execute('...') name the call, so the table-function check is not reached.
+            if isinstance(node, exp.Lateral) and not isinstance(
+                node.this, (exp.Subquery, exp.Unnest)
+            ):
+                raise QueryRejectedError("table functions are not allowed in a read-only query")
+
+
+def _is_call_shaped(table: exp.Table) -> bool:
+    """A table with a column list and no table name is a call: its arguments read as columns.
+
+    A real alias always has a name, so ``t AS x(a, b)`` is a table and ``execute('DELETE ...')``,
+    whose argument became the column ``DELETE ...``, is a call.
+    """
+    alias = table.args.get("alias")
+    return isinstance(alias, exp.TableAlias) and bool(alias.columns) and not alias.name
 
 
 def quote_athena_identifier(value: str) -> str:

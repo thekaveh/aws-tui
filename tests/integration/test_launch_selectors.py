@@ -145,7 +145,6 @@ def make_context(config, monkeypatch, *, remote=None, launch_transform=None, **s
     monkeypatch.setattr(AwsTuiApp, "_resolve_initial_connection", forbidden)
     monkeypatch.setattr(AwsTuiApp, "_mount_local_only_dual_pane", forbidden)
     monkeypatch.setattr(ctx.config_store, "save", forbidden)
-    monkeypatch.setattr(ctx.connection_resolver, "materialize", forbidden)
     return ctx, launch, calls, fs, locals_
 
 

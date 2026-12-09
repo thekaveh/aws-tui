@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import csv
 import io
 import json
@@ -161,6 +162,10 @@ def _reject_constant(value: str) -> Any:
     raise ValueError("Nonfinite JSON constant")
 
 
+class _JsonBudgetExceeded(ValueError):
+    """A well-formed document larger than the preview's node budget."""
+
+
 def _check_nodes(value: Any, budget: PreviewBudget) -> None:
     stack = [(value, 0)]
     nodes = 0
@@ -168,7 +173,7 @@ def _check_nodes(value: Any, budget: PreviewBudget) -> None:
         current, depth = stack.pop()
         nodes += 1
         if nodes > PREVIEW_MAX_NODES or depth > PREVIEW_MAX_NESTING:
-            raise ValueError("JSON nodes exceed preview budget")
+            raise _JsonBudgetExceeded("JSON nodes exceed preview budget")
         budget.check()
         if isinstance(current, dict):
             nodes += len(current)  # Keys also consume the traversal budget.
@@ -239,18 +244,30 @@ def _csv_table(text: str, raw: bytes, truncated: bool, hinted: bool) -> PreviewR
     return _bounded_result(PreviewFormat.CSV, raw, columns, rows)
 
 
+def _decode_text(raw: bytes, *, truncated: bool) -> str | None:
+    """Strictly decode UTF-8; a byte cut may only drop its own incomplete trailing sequence."""
+    payload = raw[len(codecs.BOM_UTF8) :] if raw.startswith(codecs.BOM_UTF8) else raw
+    try:
+        return payload.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        # The first bad byte of a valid prefix is reported first, so a dangling
+        # sequence at the very end is the only error a 64 KiB cut can cause.
+        if not truncated or exc.reason != "unexpected end of data" or exc.end != len(payload):
+            return None
+        return payload[: exc.start].decode("utf-8")
+
+
 def parse_text(
     raw: bytes, *, name: str, mime: str, truncated: bool, budget: PreviewBudget
 ) -> PreviewResult:
     budget.check()
     if len(raw) > RAW_PREVIEW_BYTES:
         raise PreviewLimitExceeded("Preview range exceeds budget")
-    try:
-        text = raw.decode("utf-8-sig", errors="strict")
-    except UnicodeDecodeError:
+    text = _decode_text(raw, truncated=truncated)
+    if text is None:
         return _raw(raw)
     sniff = raw[:PREVIEW_SNIFF_BYTES].decode("utf-8-sig", errors="ignore").lstrip()
-    suffix = name.rsplit(".", 1)[-1].lower()
+    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     hinted = suffix == "csv" or "csv" in mime
     # A closed, unquoted bracket label is a legal CSV header (e.g. [red]id).
     # Admit it with a CSV hint after failed JSON parsing; JSON punctuation
@@ -276,6 +293,9 @@ def parse_text(
                 format_ = PreviewFormat.JSON
             _check_nodes(value, budget)
             return _json_table(value, format_, raw)
+        except _JsonBudgetExceeded:
+            # Valid JSON too large to preview is not malformed; say which it is.
+            return _raw(raw, "JSON preview exceeds the display budget")
         except (ValueError, RecursionError):
             # Never reinterpret malformed JSON-shaped documents as delimited records.
             if sniff.startswith(("{", "[")) and not bracket_header:

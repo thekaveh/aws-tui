@@ -66,6 +66,13 @@ _AUTHORIZATION_HEADER = re.compile(
     re.IGNORECASE,
 )
 _URL = re.compile(r"https?://\S+", re.IGNORECASE)
+# A quoted Authorization value is one unit even when it holds several words, so
+# the whole quoted value is redacted before the unquoted header pattern runs.
+_AUTHORIZATION_QUOTED = re.compile(
+    r"(?<![A-Za-z0-9_.-])(Authorization)([^\S\r\n]*[:=][^\S\r\n]*)"
+    r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')",
+    re.IGNORECASE,
+)
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -122,7 +129,37 @@ def _is_key_name(token: str) -> bool:
     return re.fullmatch(r"[A-Za-z0-9_.-]+", token) is not None and is_sensitive_key(token)
 
 
+_ATTACHED_TOKEN = re.compile(r"[^\s,;}]*")
 _NEXT_TOKEN = re.compile(r"[^\S\r\n]+(?P<token>[^\s,;}]+)")
+
+
+def _container_end(text: str, start: int) -> int | None:
+    """Index just past the bracket that closes the one at ``start``, or None.
+
+    Brackets inside a quoted string do not count, so ``["abc]def"]`` closes at its last bracket.
+    Backslash escapes inside a quote are skipped.
+    """
+    depth = 0
+    quote: str | None = None
+    index = start
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
 
 
 def _redact_key_values(text: str) -> str:
@@ -141,6 +178,27 @@ def _redact_key_values(text: str) -> str:
     while (match := _KEY_VALUE.search(text, pos)) is not None:
         value = match.group("value")
         value_start, value_end = match.span("value")
+        if value.startswith(("{", "[")):
+            # The whole container is the sensitive key's value, so it is redacted as one unit.
+            # The unquoted token ends at the first space and would print the rest of the nested
+            # object, for example the SecretAccessKey inside Credentials.
+            container_end = _container_end(text, value_start)
+            if container_end is not None:
+                # The unquoted token can run past the closing bracket (``[x]TAIL``); the whole
+                # token is the value, so the scan resumes after whichever ends later.
+                # A token attached to the closing bracket is part of the value too: ``[a b]TAIL``.
+                attached = _ATTACHED_TOKEN.match(text, container_end)
+                pieces.append(text[pos:value_start])
+                pieces.append(_REDACTED)
+                pos = max(attached.end() if attached else container_end, value_end)
+                continue
+            # Unbalanced (a truncated line): redact the rest of the line, which is fail-closed.
+            line_end = text.find("\n", value_start)
+            line_end = len(text) if line_end < 0 else line_end
+            pieces.append(text[pos:value_start])
+            pieces.append(_REDACTED)
+            pos = line_end
+            continue
         following = None if value.startswith(("'", '"')) else _NEXT_TOKEN.match(text, value_end)
         # A value followed by an already-redacted token was handled by an earlier
         # pass (the Authorization header), so it is left as it is.
@@ -177,6 +235,12 @@ def _redact_key_values(text: str) -> str:
 
 def redact_text(text: str) -> str:
     text = _URL.sub(lambda match: _redact_url(match.group(0)), text)
+    text = _AUTHORIZATION_QUOTED.sub(
+        lambda match: (
+            f"{match.group(1)}{match.group(2)}{match.group(3)[0]}{_REDACTED}{match.group(3)[-1]}"
+        ),
+        text,
+    )
     text = _AUTHORIZATION_HEADER.sub(_redact_authorization_header, text)
     return _redact_key_values(text)
 

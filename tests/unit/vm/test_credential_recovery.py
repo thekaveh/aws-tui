@@ -191,3 +191,37 @@ def test_guidance_never_includes_exception_or_endpoint_secrets() -> None:
 
     assert guidance.kind is RecoveryFailureKind.OTHER
     assert all(value not in guidance.message for value in secret_values)
+
+
+def test_missing_credentials_guidance_names_no_profile_when_the_connection_has_none() -> None:
+    """Without a profile the guidance named the connection, which may not be a profile.
+
+    A config connection with no profile uses the default credential chain. The command
+    should then carry no --profile flag.
+    """
+    connection = replace(_aws_connection(), profile=None)
+
+    guidance = classify_recovery_failure(connection, token_state=TokenState.MISSING, error=None)
+
+    assert guidance.message == (
+        "AWS credentials are unavailable. Configure shared credentials, "
+        "credential_process, environment or role credentials; verify with "
+        "`aws sts get-caller-identity`; then press a to retry."
+    )
+
+
+def test_the_binding_identity_never_carries_endpoint_userinfo() -> None:
+    """The routing identity is hashed into an on-disk fingerprint, and the endpoint password was
+    hashed with it. The same endpoint without its userinfo is the same identity.
+    """
+    with_password = Connection(
+        name="minio",
+        kind="s3-compatible",
+        region="us-east-1",
+        source="config",
+        endpoint_url="https://user:hunter2@minio.example.invalid:9000",
+    )
+    without = replace(with_password, endpoint_url="https://minio.example.invalid:9000")
+
+    assert connection_binding_identity(with_password) == connection_binding_identity(without)
+    assert "hunter2" not in repr(connection_binding_identity(with_password))

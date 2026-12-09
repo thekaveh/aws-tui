@@ -1062,3 +1062,36 @@ async def test_result_object_at_bucket_root_is_revealed_safely(
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()
+
+
+async def test_unavailable_athena_snapshot_keeps_the_page_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed snapshot let the handoff start with no Athena rollback, and the S3 open failed."""
+    from aws_tui.vm.athena.page_vm import AthenaPageVM
+
+    def unavailable(self: AthenaPageVM) -> object:
+        raise ValueError("Athena page is unavailable")
+
+    monkeypatch.setattr(AthenaPageVM, "export_snapshot", unavailable)
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            page = await _open_athena(ctx, app, pilot)
+            await page.select_view("history")
+            await page.select_history_execution("q-dev-succeeded")
+
+            await _invoke_result_handoff(app)
+            await pilot.pause()
+
+            assert ctx.root_vm.content_host.current_id == "athena"
+            toasts = [toast.model.id for toast in ctx.root_vm.chrome.toast_stack.toasts]
+            assert "s3-handoff-athena-unavailable" in toasts
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
