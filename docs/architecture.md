@@ -347,6 +347,8 @@ with the VM lifecycle.
 | Snapshot | `tests/snapshot` | View rendering against golden SVGs per theme × screen-state combination, plus paired content-presence guards that reject blank-but-valid output |
 | Integration (in-process) | `tests/integration` | Full-app smoke + regression flows (app pilot, modal forwarding, multi-select, source swap, settings nav-page toggle, expired-SSO probe, etc.) |
 | E2E | `tests/e2e` | Pilot-driven user journeys |
+| Docs | `tests/docs` | Documentation contracts: executed examples, generators, links and ledger parity |
+| Minimum runtime | `tests/minimum_runtime` | Runtime smoke coverage at the declared direct dependency floors |
 | Integration (S3-compatible) | `-m integration` | Adobe S3Mock via testcontainers (opt-in) |
 
 Counts change as coverage grows, so they are not restated here. Recount any
@@ -379,8 +381,8 @@ Modules at the `src/aws_tui/` top level, including the composition root and `app
     `src/aws_tui/vm/emr_serverless/page_vm.py::EmrServerlessPageVM` —
     another concrete page VM; a richer pattern
     that orchestrates four child VMs (`ApplicationsVM`,
-    `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`) and runs three independent
-    pollers.
+    `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`). Its three independent
+    pollers are Textual intervals in `ui/widgets/emr_serverless/page.py`.
 
 4. `src/aws_tui/services/s3/service.py` — the first concrete service
     in v0.7.0; pattern for future ones.

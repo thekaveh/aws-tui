@@ -209,10 +209,11 @@ shipped service and demonstrates the richer per-service pattern:
   define service-row width or alignment.
 - `supports()` is AWS-only (`connection.kind == "aws"`).
 - Domain client lives at `domain/emr_serverless.py` (async
-  `EmrServerlessClient` facade over `aioboto3`, with read-only
-  verbs `list_applications` / `list_job_runs` / `get_job_run` plus
-  the write-side `start_job_run` (added PR #83 for the clone flow),
-  dedicated `_map_boto_error` adapter).
+  `EmrServerlessClient` facade over `aioboto3` with a dedicated
+  `_map_boto_error` adapter). Its read-only verbs include
+  `list_applications`, `list_job_runs`, `get_job_run` and
+  `get_dashboard_for_job_run`. Two calls change AWS state: `start_job_run`
+  (clone and new job) and `cancel_job_run`.
 - VM subtree at `vm/emr_serverless/` (`EmrServerlessPageVM`
   orchestrates `ApplicationsVM` + `JobRunsVM` + `JobRunDetailVM` +
   `JobRunLogsVM`; `JobRunCloneVM` sits alongside, instantiated per
@@ -227,18 +228,17 @@ shipped service and demonstrates the richer per-service pattern:
   runs 60 s with 6:1 cadence decay while no run is active /
   detail 30 s with terminal-state suppression). Demo mode
   uses shorter 30 s / 30 s / 5 s cadences so sample data feels live.
-- **Service-specific modal pattern.** `JobRunCloneModal`
-  is pushed via `app.push_screen`. The
-  ``app.py::action_copy`` priority binding short-circuits to the
-  EMR clone path when EMR is mounted (parallel to the dual-pane
-  hijack pattern for `Tab` / arrow keys). Service-specific
-  keymap + chip wiring: ``KeymapStore.DEFAULT_BINDINGS`` adds
-  the action id (``"emr.clone": ("c",)``);
-  ``HintLegendVM._SERVICE_ACTIONS["emr-serverless"]`` lists the
-  action id; ``_ACTION_LABELS["emr.clone"] = "clone"`` gives it
-  a human label in the Commands strip. Future services with
-  their own actions follow the same three-touch-point pattern:
-  default binding + service-actions tuple + action label.
+- **Service-specific modal pattern.** `JobRunCloneModal` is pushed with
+  `app.push_screen`. When EMR is mounted, the `app.py::action_copy` priority
+  binding goes to the EMR clone path, like the dual-pane handling of `Tab`
+  and the arrow keys.
+- **Service-specific actions.** `KeymapStore.DEFAULT_BINDINGS` adds the
+  default key (``"emr.clone": ("c",)``). ``_SERVICE_ACTIONS["emr-serverless"]``
+  in `vm/chrome/hint_legend_vm.py` lists the action id, and
+  ``_ACTION_LABELS["emr.clone"] = "clone"`` gives its label in the Commands
+  strip. A key that reuses another action's key also needs an entry in
+  `KeymapStore.APPROVED_ALIAS_PAIRS`, as `emr.clone` shares `c` with
+  `pane.copy`.
 
 ### 5.3. AWS Glue
 `src/aws_tui/services/glue/service.py` is the third shipped service and

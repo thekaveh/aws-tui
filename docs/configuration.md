@@ -12,13 +12,15 @@ preserved when present.
 
 | Path | Contents |
 |---|---|
-| `<config-dir>/config.toml` | Connections + defaults + keybindings |
+| `<config-dir>/config.toml` | Connections, defaults, keybindings and the `[athena]` drafts setting |
 | `<config-dir>/workspaces.json` | Named navigation workspaces and bookmarks |
 | `<config-dir>/athena-drafts/<id>.json` | Opt-in local Athena SQL drafts |
+| `<config-dir>/sql-snippets.json` | Athena SQL snippet library, stored as plain text |
 | `<config-dir>/theme.tcss` | Optional `.tcss` overlay over the active theme |
 | `<config-dir>/themes/<name>.tcss` | Optional full custom themes |
 | `<cache-dir>/log/aws-tui.log` | JSON-lines log (rotated 5 MiB × 5) |
 | `<cache-dir>/transfers/<id>.jsonl` | Per-transfer interrupted-operation diagnostics |
+| `<cache-dir>/transfers/history/` | Transfer history records |
 | `<cache-dir>/crash/<ts>.txt` | Full traceback + log/action tail per crash |
 
 ## 2. Environment variables
