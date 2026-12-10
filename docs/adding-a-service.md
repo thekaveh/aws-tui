@@ -238,7 +238,8 @@ shipped service and demonstrates the richer per-service pattern:
   ``_ACTION_LABELS["emr.clone"] = "clone"`` gives its label in the Commands
   strip. A key that reuses another action's key also needs an entry in
   `KeymapStore.APPROVED_ALIAS_PAIRS`, as `emr.clone` shares `c` with
-  `pane.copy`.
+  `pane.copy`. Add the pair to the copy in `tests/unit/infra/test_keymap_store.py`
+  too; a test requires both to match the default key collisions.
 
 ### 5.3. AWS Glue
 `src/aws_tui/services/glue/service.py` is the third shipped service and
