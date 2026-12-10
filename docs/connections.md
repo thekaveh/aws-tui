@@ -117,8 +117,9 @@ for session overrides and failure behavior.
 
 For AWS connections, region resolution follows the explicit connection
 region, the selected profile's configured region, `AWS_DEFAULT_REGION`, then
-`us-east-1`. This matches the botocore profile and region environment
-contracts consumed by the pinned SDK.
+`us-east-1`. The AWS CLI and botocore use `AWS_DEFAULT_REGION` before the
+profile's region, so a shell with that variable set can use a different region
+than aws-tui.
 
 Auto-discovered profiles do not need an application configuration entry.
 Saving their protection setting in Settings creates one. For other persistent

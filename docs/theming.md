@@ -77,7 +77,10 @@ Drop a full `.tcss` file under `<config-dir>/themes/<name>.tcss` and select
 it with `t` or `:` then **Theme picker**. A full replacement bypasses the built-in composition. Use a repository checkout to compose the raw built-in theme, then the shared operational layer, in that file:
 
 ```bash
-# Linux shown; see docs/platforms.md for the macOS and Windows locations.
+# Use the folder that holds the config.toml that `aws-tui doctor` reports.
+# The Linux default is shown. On macOS a new install uses
+# "$HOME/Library/Application Support/aws-tui"; do not create ~/.config/aws-tui
+# there, because aws-tui then reads that empty folder instead of your config.
 THEME_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/aws-tui/themes"
 mkdir -p "$THEME_DIR"
 cat src/aws_tui/ui/themes/carbon.tcss \

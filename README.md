@@ -4,8 +4,9 @@ aws-tui is a terminal interface for AWS and S3-compatible storage. It provides
 S3 file management and consoles for EMR Serverless, AWS Glue and Amazon Athena.
 
 Use it to browse resources, transfer files, inspect logs and query tables.
-AWS connections use your existing profiles. Each service keeps its selected
-connection and region separate from other sources.
+AWS connections use your existing profiles. Each S3 pane keeps its own source;
+EMR Serverless, Glue and Athena share the active connection and remember their
+selections for each connection and region.
 
 ![aws-tui showing a Glue Iceberg table and its metadata](assets/screenshots/aws-tui-running.png)
 

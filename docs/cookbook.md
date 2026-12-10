@@ -385,8 +385,11 @@ the full per-theme palette breakdown.
 A full replacement bypasses the built-in composition. Before installing a custom file, a repository checkout must combine the raw built-in theme, then the shared operational layer:
 
 ```bash
-# Substitute your platform's config directory (see docs/platforms.md).
-THEME_DIR="$HOME/.config/aws-tui/themes"
+# Use the folder that holds the config.toml that `aws-tui doctor` reports.
+# The Linux default is shown. On macOS a new install uses
+# "$HOME/Library/Application Support/aws-tui"; do not create ~/.config/aws-tui
+# there, because aws-tui then reads that empty folder instead of your config.
+THEME_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/aws-tui/themes"
 mkdir -p "$THEME_DIR"
 cat src/aws_tui/ui/themes/carbon.tcss \
     src/aws_tui/ui/themes/operational-panes.tcss \
@@ -1039,8 +1042,8 @@ fresh context validation and same-name credential-account limitations.
    filter and order. `more available` means unfetched rows may match; `safety
    limit` means the 10,000-row ceiling prevented further loading. These controls
    neither rerun SQL nor perform server-side operations or full-result export.
-   Full-execution export is tracked separately in
-   [#254](https://github.com/thekaveh/aws-tui/issues/254).
+   To export the complete execution, see
+   [Athena §5.1](services/athena.md#51-export-results-to-a-local-file).
 
 Changing source/context or replacing/reloading the execution clears these
 transient controls and selection. Filtering a selected row out clears its
