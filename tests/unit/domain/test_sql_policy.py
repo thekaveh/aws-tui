@@ -866,6 +866,9 @@ def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
         "DESCRIBE /* /* */ x; DROP TABLE t -- */ y",
         "EXPLAIN /* /* */ DROP TABLE t -- */ SELECT 1",
         "/* old: SELECT a /* note */ FROM t */ SELECT 1",
+        # The nested comment flips Athena's routing from Hive to Trino, so the
+        # policy validated one odd identifier while Hive rules read DROP TABLE.
+        "/* /* */ DESCRIBE `tb'` ; DROP TABLE t ; -- */ SELECT \"\\\", `'`",
         # Only the Hive nesting reader tokenizes this; it reads ALTER TABLE.
         "/* /* */ SELECT '\\''` */ ALTER TABLE t DROP PARTITION (p = ' -- \\' ')",
     ],

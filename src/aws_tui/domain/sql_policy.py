@@ -22,10 +22,24 @@ def _comment_nesting_variant(base: type[Tokenizer], *, nested: bool) -> type[Tok
     return type(f"{base.__name__}NestedComments{nested}", (base,), {"NESTED_COMMENTS": nested})
 
 
+def _athena_routing_rules() -> type[Tokenizer]:
+    """Athena's combined quoting rules, without its Trino-or-Hive routing step.
+
+    The Athena dialect chooses Trino or Hive tokens by reading the text with
+    these combined rules, which nest block comments.
+    """
+    athena = Dialect.get_or_raise("athena").tokenizer_class
+
+    def tokenize(self: Tokenizer, sql: str) -> list[sqlglot.Token]:
+        return Tokenizer.tokenize(self, sql)
+
+    return type("AthenaRoutingRules", (athena,), {"tokenize": tokenize})
+
+
 # Each pair reads text with the same quoting rules, first with block comments
-# that do not nest and then with block comments that do. The Athena dialect
-# tokenizes DDL-shaped text with Hive rules (nesting) and other text with
-# Trino rules (not nesting), so both quoting rules are compared.
+# that do not nest and then with block comments that do. Trino rules do not
+# nest, Hive rules do, and Athena's routing rules nest while choosing between
+# them. A comment trick that changes any of these readings is refused.
 _COMMENT_READINGS: tuple[tuple[type[Tokenizer], type[Tokenizer]], ...] = tuple(
     (
         _comment_nesting_variant(base, nested=False),
@@ -34,6 +48,7 @@ _COMMENT_READINGS: tuple[tuple[type[Tokenizer], type[Tokenizer]], ...] = tuple(
     for base in (
         Dialect.get_or_raise("trino").tokenizer_class,
         Dialect.get_or_raise("hive").tokenizer_class,
+        _athena_routing_rules(),
     )
 )
 
@@ -536,16 +551,13 @@ class ReadOnlySqlPolicy:
     def _reject_comment_dependent_text(self, sql: str) -> None:
         """Refuse text whose statements change when block comments nest.
 
-        In ``/* /* */ DROP TABLE t -- */ DESCRIBE x`` a reader that nests
-        block comments sees DESCRIBE, and a reader that does not sees DROP
-        TABLE. The policy cannot check locally which reading Athena applies,
-        so text that the readers tokenize differently fails closed. When the
-        nesting reader cannot tokenize the text, it cannot run anything from
-        it, so the non-nesting reading is left to the dialect tokenizer. This
-        keeps comments such as ``/* s3://bucket/logs/* */`` usable. When the
-        nesting reader succeeds, the non-nesting reader must produce the same
-        tokens; if it fails, the nesting reading is the only runnable one and
-        nothing else validates it. Nesting needs at least two openers.
+        In ``/* /* */ DROP TABLE t -- */ DESCRIBE x`` a nesting reader sees
+        DESCRIBE and a non-nesting reader sees DROP TABLE. The policy cannot
+        tell which reading Athena applies, so such text fails closed.
+
+        A pair is skipped only when its nesting reader fails: that reader then
+        runs nothing, which keeps comments such as ``/* s3://b/logs/* */``
+        usable. Otherwise both readers must produce the same tokens.
         """
         if sql.count("/*") < 2:
             return
