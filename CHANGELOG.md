@@ -28,6 +28,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Editing an S3-compatible connection whose keys come from `env:` or `aws-profile:` keeps that reference when the keys are unchanged. Before, any edit, even of the region alone, copied the resolved secret into the keychain, so a later rotation in the environment or profile was ignored.
 - In a Delete or other danger confirmation, Tab moves the visible choice with the keyboard focus. Before, Tab moved focus to the confirm button while the dialog showed no choice, so Tab then Enter ran the action.
 - EMR Serverless log reads from S3 report S3's own errors correctly. An S3 `AccessDenied` showed an unknown source state instead of access denied, and a missing bucket or throttling was not told apart from other errors.
+- Pressing Enter on, or clicking, the selected EMR Serverless job run no longer clears its loaded logs or stops follow.
 - An S3 folder that holds a key with an empty path component lists with a notice on Python 3.12 and 3.13, as on 3.11. The connection-protection wrapper hid the browse listing from the pane, so the folder failed to list.
 - Log and crash-dump redaction no longer shows the second secret when two sensitive keys appear in whitespace form, as in `password aws_secret_access_key <value>`.
 - Loading more Athena results while a page is still loading no longer appends the same page twice.

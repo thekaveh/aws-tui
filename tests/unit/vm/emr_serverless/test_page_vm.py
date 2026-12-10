@@ -560,6 +560,32 @@ async def test_select_job_run_cascades_to_logs_vm_with_log_uri() -> None:
 
 
 @pytest.mark.asyncio
+async def test_reselecting_the_current_run_leaves_its_logs_untouched() -> None:
+    """Enter or a click on the selected row posts the same run again; that
+    used to clear the loaded log lines and stop follow."""
+    from tests.helpers import record_properties
+
+    page, fake = _make()
+    fake.add_application(app_id="a1", name="app")
+    fake.add_job_run(application_id="a1", job_run_id="r1")
+    fake.add_job_run_detail(
+        application_id="a1",
+        job_run_id="r1",
+        entry_point="s3://b/x.py",
+        s3_monitoring_log_uri="s3://logs-bucket/app-logs/",
+    )
+    await page.setup()
+    await page.select_job_run("r1")
+    assert page.job_run_logs.state is LogsState.IDLE
+
+    with record_properties(page.job_run_logs) as changes:
+        await page.select_job_run("r1")
+
+    assert changes == []
+    assert page.job_run_logs.state is LogsState.IDLE
+
+
+@pytest.mark.asyncio
 async def test_select_job_run_cascades_to_logs_vm_without_log_uri() -> None:
     """When select_job_run cascades to logs VM, it should transition
     to LogsState.NO_LOG_CONFIG if the detail has no s3_monitoring_log_uri."""

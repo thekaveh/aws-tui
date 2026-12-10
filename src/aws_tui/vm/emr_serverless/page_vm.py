@@ -584,8 +584,11 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         self.job_run_detail.set_summary(self.job_runs.selected_summary)
         # Retarget immediately so a failed detail read cannot leave the
         # previously selected run's logs visible beside the new selection.
-        self.job_run_logs.set_target(application_id, run_id, None, metadata_known=False)
+        # Re-selecting the run the logs already show (Enter or a click on the
+        # selected row) must not clear its loaded lines or stop follow.
         target = (application_id, run_id)
+        if (self.job_run_logs.application_id, self.job_run_logs.job_run_id) != target:
+            self.job_run_logs.set_target(application_id, run_id, None, metadata_known=False)
         if not await self._run(self.job_run_detail.refresh):
             return
         if (self.applications.selected_id, self.job_run_detail._job_run_id) != target:
