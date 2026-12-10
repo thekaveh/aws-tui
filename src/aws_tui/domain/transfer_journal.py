@@ -237,7 +237,9 @@ class TransferJournal:
                 raise ValueError(
                     "terminal recording requires a current descriptor and terminal status"
                 )
-            now = datetime.now(UTC)
+            # A wall clock that stepped back since the last record must not make
+            # the terminal record precede it; record validation would refuse it.
+            now = max(datetime.now(UTC), safe.updated_at)
             publication = safe.publication
             if status == "completed":
                 publication = "confirmed_terminal"
