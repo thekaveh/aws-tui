@@ -20,7 +20,7 @@ from typing import Any, Literal, TypeVar
 
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal
-from textual.events import Click
+from textual.events import Click, DescendantFocus
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Static
@@ -86,6 +86,9 @@ class ConfirmModal(ModalScreen[bool]):
         # as "both selected" at a glance.
         self._focused_button_id: str = "cancel" if request.danger else "confirm"
         self._focus_visible: bool = False
+        # Becomes True once the mount-time focus lands on the logical default;
+        # Textual's automatic first focus may land on another button before it.
+        self._mount_focus_settled = False
         if request.danger:
             self.add_class("-danger")
 
@@ -155,6 +158,22 @@ class ConfirmModal(ModalScreen[bool]):
     def focus_previous(self, selector: str | type[Any] = "*") -> Widget | None:
         """Shift+Tab counterpart of :meth:`focus_next`."""
         return self._show_focused_choice(super().focus_previous(selector))
+
+    def on_descendant_focus(self, event: DescendantFocus) -> None:
+        """Show a choice that focus reached another way, such as a mouse press.
+
+        A press on a button that is released elsewhere focuses it without a
+        Click, and Enter then presses it. Focus events during mount are ignored
+        until focus lands on the logical default, which stays hidden.
+        """
+        widget = event.widget
+        if not isinstance(widget, _ModalButton):
+            return
+        if not self._focus_visible and widget.button_id == self._focused_button_id:
+            self._mount_focus_settled = True
+            return
+        if self._mount_focus_settled:
+            self._show_focused_choice(widget)
 
     def _show_focused_choice(self, widget: Widget | None) -> Widget | None:
         if isinstance(widget, _ModalButton):

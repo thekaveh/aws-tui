@@ -182,12 +182,16 @@ async def test_tab_in_delete_confirmation_moves_the_visible_choice(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await wait_until(lambda: bool(app.query(EntryRow)), what="file rows")
         await pilot.press("d")
         await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="delete confirmation")
         modal = app.screen
         assert isinstance(modal, ConfirmModal)
+        # The dialog focuses its safe default after mount; wait for it first.
+        await wait_until(
+            lambda: isinstance(app.focused, ModalButton) and app.focused.button_id == "cancel",
+            what="initial focus on Cancel",
+        )
         assert modal.request.danger
         for key in keys:
             await pilot.press(key)
@@ -204,6 +208,42 @@ async def test_tab_in_delete_confirmation_moves_the_visible_choice(
         names = {entry.name for entry in await fs.list(PathRef(()))}
         assert ("alpha.txt" not in names) is deleted
         assert "beta.txt" in names
+
+
+@pytest.mark.asyncio
+async def test_pointer_focus_in_delete_confirmation_is_shown_as_the_choice(
+    app_context_factory: AppContextBuilder,
+) -> None:
+    """A press on Delete released elsewhere focuses it without a Click; Enter
+    then pressed Delete while the dialog showed no choice."""
+    fs = await _seed_left()
+    ctx = app_context_factory(fs=fs)
+    _use_injected_s3_connection(ctx)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await wait_until(lambda: bool(app.query(EntryRow)), what="file rows")
+        await pilot.press("d")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="delete confirmation")
+        modal = app.screen
+        assert isinstance(modal, ConfirmModal)
+        # The dialog focuses its safe default after mount; wait for it first.
+        await wait_until(
+            lambda: isinstance(app.focused, ModalButton) and app.focused.button_id == "cancel",
+            what="initial focus on Cancel",
+        )
+        confirm = next(b for b in modal.query(ModalButton) if b.button_id == "confirm")
+        await pilot.mouse_down(confirm)
+        await pilot.mouse_up(modal.query_one(".modal-title"))
+        await wait_until(lambda: app.focused is confirm, what="pointer focus on Delete")
+        await wait_until(
+            lambda: (
+                [b.button_id for b in modal.query(ModalButton) if b.has_class("-focused")]
+                == ["confirm"]
+            ),
+            what="Delete shown as the choice",
+        )
+        assert isinstance(app.screen, ConfirmModal)
+        await pilot.press("escape")
 
 
 @pytest.mark.asyncio
