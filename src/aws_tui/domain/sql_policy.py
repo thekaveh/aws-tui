@@ -6,6 +6,7 @@ import sqlglot
 from sqlglot import Dialect, TokenType, exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.tokens import Tokenizer
 
 from aws_tui.domain.data_catalog import TableRef
 from aws_tui.domain.filesystem import ValidationError
@@ -15,6 +16,30 @@ _EXPLAIN_FORMATS = frozenset({"GRAPHVIZ", "JSON", "TEXT"})
 _EXPLAIN_TYPES = frozenset({"DISTRIBUTED", "IO", "LOGICAL", "VALIDATE"})
 _SHOW_SCOPE_TOKENS = frozenset({TokenType.FROM, TokenType.IN})
 _DESCRIBE_DOLLAR_SELECTORS = frozenset({"$elem$", "$key$", "$value$"})
+
+
+def _comment_nesting_variant(base: type[Tokenizer], *, nested: bool) -> type[Tokenizer]:
+    return type(f"{base.__name__}NestedComments{nested}", (base,), {"NESTED_COMMENTS": nested})
+
+
+# Each pair reads text with the same quoting rules, first with block comments
+# that do not nest and then with block comments that do. The Athena dialect
+# tokenizes DDL-shaped text with Hive rules (nesting) and other text with
+# Trino rules (not nesting), so both quoting rules are compared.
+_COMMENT_READINGS: tuple[tuple[type[Tokenizer], type[Tokenizer]], ...] = tuple(
+    (
+        _comment_nesting_variant(base, nested=False),
+        _comment_nesting_variant(base, nested=True),
+    )
+    for base in (
+        Dialect.get_or_raise("trino").tokenizer_class,
+        Dialect.get_or_raise("hive").tokenizer_class,
+    )
+)
+
+
+def _token_spans(tokenizer: type[Tokenizer], sql: str) -> list[tuple[TokenType, int, int]]:
+    return [(token.token_type, token.start, token.end) for token in tokenizer().tokenize(sql)]
 
 
 class QueryRejectedError(ValidationError):
@@ -117,6 +142,7 @@ class ReadOnlySqlPolicy:
         normalized = sql.strip()
         if not normalized:
             raise QueryRejectedError("query is empty")
+        self._reject_comment_dependent_text(normalized)
 
         cursor = _TokenCursor(self._tokenize(normalized), normalized)
         statement = cursor.peek()
@@ -506,6 +532,27 @@ class ReadOnlySqlPolicy:
                 return
             if not cursor.consume_type(TokenType.COMMA):
                 raise QueryRejectedError("EXPLAIN option is not read-only")
+
+    def _reject_comment_dependent_text(self, sql: str) -> None:
+        """Refuse text whose statements change when block comments nest.
+
+        In ``/* /* */ DROP TABLE t -- */ DESCRIBE x`` a reader that nests
+        block comments sees DESCRIBE, and a reader that does not sees DROP
+        TABLE. The policy cannot check locally which reading Athena applies,
+        so such text fails closed. Text that one reading cannot tokenize at
+        all is left to the dialect tokenizer, which reports it as unparsable.
+        """
+        for flat, nested in _COMMENT_READINGS:
+            try:
+                flat_spans = _token_spans(flat, sql)
+            except SqlglotError:
+                continue
+            try:
+                nested_spans: list[tuple[TokenType, int, int]] | None = _token_spans(nested, sql)
+            except SqlglotError:
+                nested_spans = None
+            if nested_spans != flat_spans:
+                raise QueryRejectedError("nested block comments are not allowed")
 
     def _tokenize(self, sql: str) -> list[sqlglot.Token]:
         try:

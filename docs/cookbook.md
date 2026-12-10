@@ -904,9 +904,10 @@ CREATE TABLE copy AS SELECT * FROM analytics.orders
 INSERT INTO archive SELECT * FROM analytics.orders
 UNLOAD (SELECT 1) TO 's3://example/results/'
 CALL system.runtime.kill_query()
+/* /* */ DROP TABLE t -- */ DESCRIBE x
 ```
 
-Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. This happens before any `start_query_execution` call. The editor retains the rejection as validation
+Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. Text that reads as a different statement when block comments nest, as in the last example, is also rejected. This happens before any `start_query_execution` call. The editor retains the rejection as validation
 feedback and does not dispatch the SQL. IAM, Lake Formation, workgroup, S3,
 bucket, and KMS policies remain the authorization boundary.
 

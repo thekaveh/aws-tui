@@ -853,3 +853,46 @@ def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
     from aws_tui.domain.sql_policy import ReadOnlySqlPolicy
 
     assert ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "/* /* */ DROP TABLE t -- */ DESCRIBE x",
+        "/* /* */ DROP DATABASE d CASCADE -- */ DESCRIBE x",
+        "/* /* */ CREATE TABLE x AS SELECT 1 AS a -- */ SHOW TABLES",
+        "/* /* */ MSCK REPAIR TABLE t -- */ DESCRIBE x",
+        "/* /* */ ALTER TABLE t SET LOCATION 's3://b/p' -- */ SHOW PARTITIONS t",
+        "DESCRIBE /* /* */ x; DROP TABLE t -- */ y",
+        "EXPLAIN /* /* */ DROP TABLE t -- */ SELECT 1",
+        "SELECT 1 /* /* */",
+    ],
+)
+def test_text_that_depends_on_comment_nesting_is_refused(sql: str) -> None:
+    """Hive rules nest block comments and Trino rules do not.
+
+    In each case one reading is a read-only statement and the other is a
+    write or a second statement, so the policy must not pick a reading.
+    """
+    with pytest.raises(QueryRejectedError, match="nested block comments"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 -- a line comment may contain /* safely",
+        "SELECT '/* not a comment */' AS a",
+        "SELECT 1 /* plain */ FROM t",
+        "/* a */ /* b */ SELECT 1",
+        "DESCRIBE x /* trailing */",
+        "SELECT a FROM t WHERE b LIKE '%/*%'",
+    ],
+)
+def test_comments_that_read_the_same_either_way_still_pass(sql: str) -> None:
+    assert ReadOnlySqlPolicy().validate(sql)
+
+
+def test_unterminated_comment_is_still_reported_as_unparsable() -> None:
+    with pytest.raises(QueryRejectedError, match="could not be parsed"):
+        ReadOnlySqlPolicy().validate("SELECT 1 /* never closed")

@@ -23,6 +23,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- The read-only Athena SQL check rejects text whose statement changes when block comments nest. Before, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`, although a reader that does not nest comments sees `DROP TABLE t`.
 - Log and crash-dump redaction no longer shows the second secret when two sensitive keys appear in whitespace form, as in `password aws_secret_access_key <value>`.
 - Loading more Athena results while a page is still loading no longer appends the same page twice.
 - Athena history no longer stays in the loading state when a refresh is cancelled, and a second load-more no longer clears the busy indicator while the first page is still loading.
