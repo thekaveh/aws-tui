@@ -1015,6 +1015,41 @@ async def test_query_refresh_preserves_context_when_workgroup_discovery_is_cappe
 
 
 @pytest.mark.asyncio
+async def test_query_refresh_treats_a_page_past_the_cap_as_incomplete_not_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page that crosses the safety cap raised PagerCollectionLimitError, which
+    the refresh reported as a provider failure with an error list."""
+    from aws_tui.vm.athena import page_vm
+
+    client = PageClient()
+    page = make_page_vm(client)
+    try:
+        await page.setup()
+        await page.select_workgroup("analysts")
+        expected = page.context
+        monkeypatch.setattr(page_vm, "_MAX_CONTEXT_ITEMS", 5, raising=False)
+
+        async def paged_workgroups(*, start_token: str | None = None):
+            start = int(start_token or 0)
+            rows = [
+                AthenaWorkgroupSummary(f"group-{index}", "ENABLED", None, None)
+                for index in range(start, start + 3)
+            ]
+            return rows, str(start + 3)
+
+        client.list_workgroups_page = paged_workgroups  # type: ignore[method-assign]
+        await page.refresh_query_context()
+
+        assert page.workgroups_state is not PaneState.ERROR
+        assert page.workgroups_error_text is None
+        assert page.context == expected
+    finally:
+        await page.shutdown()
+        page.dispose()
+
+
+@pytest.mark.asyncio
 async def test_disabled_workgroup_allows_history_but_never_query_submission() -> None:
     client = PageClient()
     disabled = replace(client.workgroups[0], state="DISABLED")

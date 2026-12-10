@@ -2044,7 +2044,12 @@ class AthenaPageVM(IsolatedComponentVM):
                     break
                 seen_tokens.add(token)
                 count = len(pager.items)
-                await pager.load_more_command.execute_async()
+                try:
+                    await pager.load_more_command.execute_async()
+                except PagerCollectionLimitError:
+                    # The pager keeps its rows and records the limit; a reached
+                    # limit is incomplete discovery, not removal (see below).
+                    break
                 empty_pages = empty_pages + 1 if len(pager.items) == count else 0
                 if empty_pages > _DISCOVERY_EMPTY_PAGE_LIMIT:
                     break
