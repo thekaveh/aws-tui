@@ -2631,7 +2631,7 @@ async def test_closing_input_for_shutdown_carries_unpumped_editor_text_into_the_
 async def test_restored_draft_focus_waits_for_a_momentarily_unfocusable_editor() -> None:
     """One attempt parked focus on the drafts control when the editor was not yet focusable.
 
-    The restore now retries each refresh until the editor can take focus.
+    The restore now retries on a short timer until the editor can take focus.
     """
     vm, _client = _build_vm()
     await vm.setup()
