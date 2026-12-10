@@ -23,12 +23,19 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
-- The read-only Athena SQL check rejects text whose statement changes when block comments nest. Before, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`, although a reader that does not nest comments sees `DROP TABLE t`.
+- A transfer that completes after the system clock stepped back is recorded as completed. Before, its history record failed validation and Recovery listed it as interrupted.
+- An Athena context refresh that reaches the 1,000-item list limit keeps the list and the current selection. Before, it showed the list as failed, and credential recovery reported a failure.
+- Opening an Athena history result no longer switches to an empty results view when another load or a reset replaced the request first.
+- A second **Load more** on an Athena workgroup, catalog or database list no longer clears the loading indicator while the first page is still loading.
+- User theme names and picker tooltips that contain square brackets render literally. A theme file named `my[draft].tcss` showed as `my`, and a tooltip with `[/x]` could fail to render.
+- Cancelling a service switch no longer aborts the new page's load silently. Quitting during an S3 location handoff no longer rebuilds the previous page and reads AWS.
+- EMR Serverless credential recovery restores a selected job run that the state filter hides. Before, recovery paged through every run and then reported a failure.
+- The read-only Athena SQL check rejects text whose statement changes when block comments nest. For example, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`. A reader that does not nest comments sees `DROP TABLE t` in it.
 - Moving the pointer over the focused file pane no longer restyles the pane and every row on each move. Every built-in theme gave the focused pane a hover style through the dialog-button rules, so a large folder stopped responding while the pointer moved.
-- Editing an S3-compatible connection whose keys come from `env:` or `aws-profile:` keeps that reference when the keys are unchanged. Before, any edit, even of the region alone, copied the resolved secret into the keychain, so a later rotation in the environment or profile was ignored.
-- In a Delete or other danger confirmation, Tab moves the visible choice with the keyboard focus. Before, Tab moved focus to the confirm button while the dialog showed no choice, so Tab then Enter ran the action.
+- Editing an S3-compatible connection whose keys come from `env:` or `aws-profile:` keeps that reference when the keys are unchanged. Before, any edit copied the resolved secret into the keychain, even an edit of the region alone. A later rotation in the environment or profile was then ignored.
+- In a Delete or other danger confirmation, the visible choice follows the keyboard focus when Tab or a mouse press moves it. Before, the confirm button could have focus while the dialog showed no choice, so Enter ran the action.
 - EMR Serverless log reads from S3 report S3's own errors correctly. An S3 `AccessDenied` showed an unknown source state instead of access denied, and a missing bucket or throttling was not told apart from other errors.
-- The Scope and Format lists in the Athena export dialog work from the keyboard. Enter opens a list, the arrow keys move in it, and Enter chooses; before, only a mouse could choose **Complete execution** or the JSON and original CSV formats.
+- The Scope and Format lists in the Athena export dialog work from the keyboard. Enter opens a list, the arrow keys move in it, and Enter chooses. Before, only a mouse could choose **Complete execution** or the JSON and original CSV formats.
 - Pressing Enter on, or clicking, the selected EMR Serverless job run no longer clears its loaded logs or stops follow.
 - An S3 folder that holds a key with an empty path component lists with a notice on Python 3.12 and 3.13, as on 3.11. The connection-protection wrapper hid the browse listing from the pane, so the folder failed to list.
 - Log and crash-dump redaction no longer shows the second secret when two sensitive keys appear in whitespace form, as in `password aws_secret_access_key <value>`.
