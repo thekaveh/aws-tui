@@ -164,7 +164,8 @@ class ConfirmModal(ModalScreen[bool]):
 
         A press on a button that is released elsewhere focuses it without a
         Click, and Enter then presses it. Focus events during mount are ignored
-        until focus lands on the logical default, which stays hidden.
+        until focus lands on the logical default, which stays hidden. Once a
+        choice is shown, the user is navigating, so focus is always followed.
         """
         widget = event.widget
         if not isinstance(widget, _ModalButton):
@@ -172,7 +173,7 @@ class ConfirmModal(ModalScreen[bool]):
         if not self._focus_visible and widget.button_id == self._focused_button_id:
             self._mount_focus_settled = True
             return
-        if self._mount_focus_settled:
+        if self._mount_focus_settled or self._focus_visible:
             self._show_focused_choice(widget)
 
     def _show_focused_choice(self, widget: Widget | None) -> Widget | None:
