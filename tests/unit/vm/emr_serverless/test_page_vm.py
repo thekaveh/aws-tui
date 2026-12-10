@@ -63,6 +63,30 @@ async def test_credential_recovery_refreshes_focused_read_without_submission() -
 
 
 @pytest.mark.asyncio
+async def test_credential_recovery_restores_a_selected_run_that_the_state_filter_hides() -> None:
+    """The snapshot keeps the selection from all loaded runs, but the restore
+    searched only the filtered list, paged to the end and reported failure."""
+    page, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r-ok", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r-bad", state=JobRunState.FAILED)
+    await page.setup()
+    await page.select_job_run("r-bad")
+    page.job_runs.set_state_filter(frozenset({JobRunState.SUCCESS}))
+    snapshot = page.export_credential_recovery_snapshot()
+    assert snapshot.job_run_id == "r-bad"
+
+    candidate, _ = _make(fake=fake)
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is not PaneState.ERROR
+    assert candidate.job_runs.selected_id == "r-bad"
+    for vm in (candidate, page):
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
 async def test_credential_recovery_returns_typed_logs_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

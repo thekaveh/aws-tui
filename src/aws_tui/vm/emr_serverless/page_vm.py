@@ -699,12 +699,17 @@ class EmrServerlessPageVM(IsolatedComponentVM):
             if self.applications.selected_id != snapshot.application_id:
                 await self.select_application(snapshot.application_id)
         if snapshot.job_run_id is not None:
-            while (
-                not any(run.job_run_id == snapshot.job_run_id for run in self.job_runs.runs)
-                and self.job_runs.has_more
-            ):
-                await self.load_more_job_runs()
-            if not any(run.job_run_id == snapshot.job_run_id for run in self.job_runs.runs):
+            # The snapshot's selection may be a run the state filter hides, so
+            # search every loaded run rather than the filtered list.
+            while not self.job_runs.has_loaded_run(snapshot.job_run_id) and self.job_runs.has_more:
+                # Stop when the page closed or the read failed; either way the
+                # loop would otherwise repeat without progress.
+                if (
+                    not await self._run(self.job_runs.load_more)
+                    or self.job_runs.state is PaneState.ERROR
+                ):
+                    return PaneState.ERROR
+            if not self.job_runs.has_loaded_run(snapshot.job_run_id):
                 return PaneState.ERROR
             if self.job_runs.selected_id != snapshot.job_run_id:
                 await self.select_job_run(snapshot.job_run_id)
