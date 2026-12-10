@@ -19,14 +19,21 @@ _DESCRIBE_DOLLAR_SELECTORS = frozenset({"$elem$", "$key$", "$value$"})
 
 
 def _comment_nesting_variant(base: type[Tokenizer], *, nested: bool) -> type[Tokenizer]:
-    return type(f"{base.__name__}NestedComments{nested}", (base,), {"NESTED_COMMENTS": nested})
+    # An empty COMMANDS set splits EXPLAIN and SHOW bodies into tokens. As one
+    # string token, a body that reads differently under nesting compared equal.
+    return type(
+        f"{base.__name__}NestedComments{nested}",
+        (base,),
+        {"NESTED_COMMENTS": nested, "COMMANDS": set()},
+    )
 
 
 def _athena_routing_rules() -> type[Tokenizer]:
     """Athena's combined quoting rules, without its Trino-or-Hive routing step.
 
-    The Athena dialect chooses Trino or Hive tokens by reading the text with
-    these combined rules, which nest block comments.
+    When the first Trino token may start a Hive statement, the Athena dialect
+    reads the text with these combined rules, which nest block comments, to
+    choose between Trino and Hive tokens.
     """
     athena = Dialect.get_or_raise("athena").tokenizer_class
 
@@ -39,7 +46,8 @@ def _athena_routing_rules() -> type[Tokenizer]:
 # Each pair reads text with the same quoting rules, first with block comments
 # that do not nest and then with block comments that do. Trino rules do not
 # nest, Hive rules do, and Athena's routing rules nest while choosing between
-# them. A comment trick that changes any of these readings is refused.
+# them. A comment trick is refused when it changes a reading whose nesting
+# reader still succeeds.
 _COMMENT_READINGS: tuple[tuple[type[Tokenizer], type[Tokenizer]], ...] = tuple(
     (
         _comment_nesting_variant(base, nested=False),
@@ -555,9 +563,10 @@ class ReadOnlySqlPolicy:
         DESCRIBE and a non-nesting reader sees DROP TABLE. The policy cannot
         tell which reading Athena applies, so such text fails closed.
 
-        A pair is skipped only when its nesting reader fails: that reader then
-        runs nothing, which keeps comments such as ``/* s3://b/logs/* */``
-        usable. Otherwise both readers must produce the same tokens.
+        A pair is skipped only when its nesting reader fails, so comments such
+        as ``/* s3://b/logs/* */`` stay usable. Otherwise both readers must
+        produce the same tokens. Only comment readings are compared; Trino and
+        Hive quoting are not compared with each other.
         """
         if sql.count("/*") < 2:
             return
