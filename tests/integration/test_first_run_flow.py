@@ -105,9 +105,14 @@ def button(app, name):  # type: ignore[no-untyped-def]
 
 async def ready(env, pilot):  # type: ignore[no-untyped-def]
     await drain_workers(env.app)
-    await pilot.pause()
     assert len(env.app.query(FirstRunView)) == 1
-    assert env.app.focused is button(env.app, "first-run-add")
+    # Discovery focuses the first action through call_after_refresh, then
+    # Widget.focus() defers once more. A fixed number of pauses does not wait
+    # for both hops under load, so wait for the focus itself.
+    await wait_until(
+        lambda: env.app.focused is button(env.app, "first-run-add"),
+        what="first-run default focus on the Add action",
+    )
     assert env.fs.calls == []
     assert env.probes == []
 
