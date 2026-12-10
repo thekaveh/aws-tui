@@ -1688,6 +1688,10 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_alive():
             return
         worker = self._workgroup_list.worker
+        if self._workgroup_list.loading_more_worker is worker:
+            # A second call would find the command busy, return at once and
+            # clear the busy flag while the first page is still loading.
+            return
         if self.has_more_workgroups and self._is_current_workgroup(worker):
             self._begin_loading_more("workgroups", worker)
             try:
@@ -1703,6 +1707,10 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_alive():
             return
         worker = self._catalog_list.worker
+        if self._catalog_list.loading_more_worker is worker:
+            # A second call would find the command busy, return at once and
+            # clear the busy flag while the first page is still loading.
+            return
         if self.has_more_catalogs and self._is_current_catalog(worker):
             self._begin_loading_more("catalogs", worker)
             try:
@@ -1718,6 +1726,10 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_alive():
             return
         worker = self._database_list.worker
+        if self._database_list.loading_more_worker is worker:
+            # A second call would find the command busy, return at once and
+            # clear the busy flag while the first page is still loading.
+            return
         if self.has_more_databases and self._is_current_database(worker):
             self._begin_loading_more("databases", worker)
             try:
@@ -1834,6 +1846,10 @@ class AthenaPageVM(IsolatedComponentVM):
             (task is not None and task.cancelling())
             or not self._is_current_context(context_generation)
             or self.history.selected_execution_id != execution_id
+            # results.load returns normally when another load or a reset
+            # superseded it; only switch to the rows that were requested.
+            or self.results.execution_id != execution_id
+            or not self.results.from_history
         ):
             return
         await self.select_view("results")

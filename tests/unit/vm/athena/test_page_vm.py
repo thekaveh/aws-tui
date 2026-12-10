@@ -2637,6 +2637,51 @@ async def test_context_change_during_history_result_load_cannot_switch_to_result
 
 
 @pytest.mark.asyncio
+async def test_superseded_history_result_load_cannot_switch_to_results() -> None:
+    """results.load returns normally when a reset supersedes it; the page then
+    switched to an empty results view."""
+    client = PageClient()
+    client.block_results = True
+    page = make_page_vm(client)
+    await page.setup()
+    await page.select_view("history")
+
+    opening = asyncio.create_task(page.open_history_results())
+    await client.results_started.wait()
+    page.results.clear()
+    client.release_results.set()
+    await opening
+
+    assert page.active_view == "history"
+
+
+@pytest.mark.asyncio
+async def test_a_second_context_load_more_keeps_the_first_one_busy() -> None:
+    client = PageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    page._workgroup_pager._current_token = "next"  # type: ignore[attr-defined]
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_page(*, start_token: str | None = None):
+        started.set()
+        await release.wait()
+        return [], None
+
+    client.list_workgroups_page = slow_page  # type: ignore[method-assign]
+    first = asyncio.create_task(page.load_more_workgroups())
+    await started.wait()
+    assert page.is_loading_more_workgroups
+
+    await page.load_more_workgroups()
+
+    assert page.is_loading_more_workgroups
+    release.set()
+    await first
+    assert not page.is_loading_more_workgroups
+
+
+@pytest.mark.asyncio
 async def test_cancelled_history_result_load_cannot_switch_to_results() -> None:
     client = PageClient()
     client.block_results = True
