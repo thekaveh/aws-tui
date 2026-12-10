@@ -865,7 +865,7 @@ def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
         "/* /* */ ALTER TABLE t SET LOCATION 's3://b/p' -- */ SHOW PARTITIONS t",
         "DESCRIBE /* /* */ x; DROP TABLE t -- */ y",
         "EXPLAIN /* /* */ DROP TABLE t -- */ SELECT 1",
-        "SELECT 1 /* /* */",
+        "/* old: SELECT a /* note */ FROM t */ SELECT 1",
     ],
 )
 def test_text_that_depends_on_comment_nesting_is_refused(sql: str) -> None:
@@ -887,6 +887,8 @@ def test_text_that_depends_on_comment_nesting_is_refused(sql: str) -> None:
         "/* a */ /* b */ SELECT 1",
         "DESCRIBE x /* trailing */",
         "SELECT a FROM t WHERE b LIKE '%/*%'",
+        "/* reads s3://bucket/logs/* partitions */\nSELECT * FROM logs",
+        "SELECT 1 /* /* */",
     ],
 )
 def test_comments_that_read_the_same_either_way_still_pass(sql: str) -> None:
