@@ -279,6 +279,30 @@ async def test_export_action_available_through_real_app_routes(tmp_path, route):
         await pilot.press("escape")
 
 
+async def test_scope_and_format_selectors_work_from_the_keyboard(tmp_path):
+    """The app's priority Up, Down and Enter keys must reach the open lists."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        for selector, steps, expected in (
+            ("#athena-export-scope", 1, "complete"),
+            ("#athena-export-format", 2, "original"),
+        ):
+            select = modal.query_one(selector, Select)
+            await focus_and_settle(select)
+            await pilot.press("enter")
+            await wait_until(lambda select=select: select.expanded, what=f"{selector} open")
+            for _ in range(steps):
+                await pilot.press("down")
+            await pilot.press("enter")
+            await wait_until(
+                lambda select=select, expected=expected: (
+                    not select.expanded and select.value == expected
+                ),
+                what=f"{selector} set to {expected}",
+            )
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_export_controls_fit_small_terminal_and_focus_ring(tmp_path, size):
     async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
