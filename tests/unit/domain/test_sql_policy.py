@@ -866,6 +866,8 @@ def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
         "DESCRIBE /* /* */ x; DROP TABLE t -- */ y",
         "EXPLAIN /* /* */ DROP TABLE t -- */ SELECT 1",
         "/* old: SELECT a /* note */ FROM t */ SELECT 1",
+        # Only the Hive nesting reader tokenizes this; it reads ALTER TABLE.
+        "/* /* */ SELECT '\\''` */ ALTER TABLE t DROP PARTITION (p = ' -- \\' ')",
     ],
 )
 def test_text_that_depends_on_comment_nesting_is_refused(sql: str) -> None:

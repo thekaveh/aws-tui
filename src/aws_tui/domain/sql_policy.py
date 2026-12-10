@@ -539,20 +539,26 @@ class ReadOnlySqlPolicy:
         In ``/* /* */ DROP TABLE t -- */ DESCRIBE x`` a reader that nests
         block comments sees DESCRIBE, and a reader that does not sees DROP
         TABLE. The policy cannot check locally which reading Athena applies,
-        so text that both readers tokenize, but differently, fails closed.
-        A reader that cannot tokenize the text cannot run anything from it,
-        so that case is left to the dialect tokenizer. This keeps comments
-        such as ``/* s3://bucket/logs/* */`` usable: only the nesting reader
-        fails on them. Nesting needs at least two openers.
+        so text that the readers tokenize differently fails closed. When the
+        nesting reader cannot tokenize the text, it cannot run anything from
+        it, so the non-nesting reading is left to the dialect tokenizer. This
+        keeps comments such as ``/* s3://bucket/logs/* */`` usable. When the
+        nesting reader succeeds, the non-nesting reader must produce the same
+        tokens; if it fails, the nesting reading is the only runnable one and
+        nothing else validates it. Nesting needs at least two openers.
         """
         if sql.count("/*") < 2:
             return
         for flat, nested in _COMMENT_READINGS:
             try:
-                same = _token_spans(flat, sql) == _token_spans(nested, sql)
+                nested_spans = _token_spans(nested, sql)
             except SqlglotError:
                 continue
-            if not same:
+            try:
+                flat_spans: list[tuple[TokenType, int, int]] | None = _token_spans(flat, sql)
+            except SqlglotError:
+                flat_spans = None
+            if flat_spans != nested_spans:
                 raise QueryRejectedError("nested block comments are not allowed")
 
     def _tokenize(self, sql: str) -> list[sqlglot.Token]:
