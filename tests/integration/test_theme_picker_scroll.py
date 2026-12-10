@@ -49,6 +49,27 @@ def assert_cursor_visible(modal):
     return row.theme_name
 
 
+async def test_user_theme_names_with_markup_brackets_render_literally(
+    app_context_factory, tmp_path
+):
+    """A theme file name such as my[draft].tcss rendered as "my" with markup on."""
+    directory = tmp_path / "themes"
+    directory.mkdir()
+    carbon = resources.files("aws_tui.ui.themes").joinpath("carbon.tcss").read_text()
+    (directory / "my[draft].tcss").write_text(carbon)
+    ctx = app_context_factory()
+    ctx.theme_store = ThemeStore(user_themes_dir=directory, user_overlay=tmp_path / "theme.tcss")
+    assert "my[draft]" in ctx.theme_store.list_themes()
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("t")
+        await wait_until(lambda: isinstance(app.screen, ThemePickerModal), what="theme picker")
+        modal = app.screen
+        row = next(row for row in modal._rows if row.theme_name == "my[draft]")
+        assert "my[draft]" in str(row.render())
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_every_keyboard_selection_is_visible_and_enter_commits(many_themes, size):
     app, ctx = many_themes()

@@ -45,7 +45,8 @@ class _ThemeRow(HubSubscriberMixin, Static):
     """
 
     def __init__(self, vm: ThemeOptionVM, *, hub: MessageHub[Message]) -> None:
-        super().__init__(self._format(vm))
+        # User theme names come from file names, which may contain markup brackets.
+        super().__init__(self._format(vm), markup=False)
         self._vm: ThemeOptionVM = vm
         self._hub: MessageHub[Message] = hub
 
