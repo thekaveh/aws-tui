@@ -171,7 +171,10 @@ def test_installed_help_and_current_docs_use_executable_contracts() -> None:
     assert "See [b]docs/connections.md[/] in the repo" not in app
     assert '"  docs/connections.md' not in help_modal
     assert "show or hide dotfiles with `.`" not in s3
-    assert 'THEME_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/aws-tui/themes"' in theming
+    # The snippet asks the app for its config folder; a fixed path created
+    # ~/.config/aws-tui on macOS, which makes the app switch to that folder.
+    assert "from aws_tui.infra.paths import config_home" in theming
+    assert '$HOME/.config}/aws-tui/themes"' not in theming
     assert '> "$THEME_DIR/midnight.tcss"' in theming
     assert "The crash dump writer and interactive crash modal are live" not in recording
     assert "The crash dump writer is live" in recording

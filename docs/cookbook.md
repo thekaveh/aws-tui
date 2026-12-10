@@ -385,11 +385,9 @@ the full per-theme palette breakdown.
 A full replacement bypasses the built-in composition. Before installing a custom file, a repository checkout must combine the raw built-in theme, then the shared operational layer:
 
 ```bash
-# Use the folder that holds the config.toml that `aws-tui doctor` reports.
-# The Linux default is shown. On macOS a new install uses
-# "$HOME/Library/Application Support/aws-tui"; do not create ~/.config/aws-tui
-# there, because aws-tui then reads that empty folder instead of your config.
-THEME_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/aws-tui/themes"
+# Ask aws-tui for its own config folder. On macOS, do not create
+# ~/.config/aws-tui by hand: aws-tui then reads that empty folder instead.
+THEME_DIR="$(uv run python -c 'from aws_tui.infra.paths import config_home; print(config_home() / "themes")')"
 mkdir -p "$THEME_DIR"
 cat src/aws_tui/ui/themes/carbon.tcss \
     src/aws_tui/ui/themes/operational-panes.tcss \
