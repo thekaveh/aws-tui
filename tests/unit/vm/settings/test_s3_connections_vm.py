@@ -624,6 +624,44 @@ def test_editing_an_external_reference_with_new_keys_saves_them_to_the_keychain(
     vm.dispose()
 
 
+def test_failed_save_of_a_kept_reference_leaves_a_shared_revision_slot_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kept env: reference writes no keychain slot, so its rollback must not
+    discard the slot it would have used; another connection may hold it."""
+    vm, store, keychain, resolver = _vm_with_external_reference(tmp_path, monkeypatch, "env:MINIO_")
+    shared = app_keychain_revision_service("ext", 0)
+    keychain.set(shared, "access_key_id", "OTHERKEY")
+    keychain.set(shared, "secret_access_key", "OTHERSECRET")
+    store.add_connection(
+        replace(
+            _entry("other"),
+            credentials=f"keychain:{shared}",
+            access_key_id=None,
+            secret_access_key=None,
+        )
+    )
+    shown = resolver.resolve_selected("ext")
+
+    def failing_update(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "update_connection", failing_update)
+    with pytest.raises(OSError, match="disk full"):
+        vm.update(
+            "ext",
+            replace(
+                _entry("ext", region="eu-west-1"),
+                access_key_id=shown.access_key_id,
+                secret_access_key=shown.secret_access_key,
+            ),
+        )
+
+    assert keychain.get(shared, "secret_access_key") == "OTHERSECRET"
+    assert resolver.resolve_selected("other").secret_access_key == "OTHERSECRET"
+    vm.dispose()
+
+
 def test_removing_keychain_connection_deletes_its_secrets(tmp_path: Path) -> None:
     hub = new_hub()
     store = ConfigStore(path=tmp_path / "config.toml")
