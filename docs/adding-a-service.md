@@ -64,7 +64,8 @@ needs a `construct → destruct → dispose` surface.
         def __init__(self, *, aws_session: AwsSession, ...) -> None:
             self._aws_session = aws_session
 
-        def supports(self, connection: Connection) -> bool:
+        @staticmethod
+        def supports(connection: Connection) -> bool:
             return connection.kind == "aws"  # EC2 isn't S3-compat
 
         def build_vm(self, connection: Connection) -> ComponentVM:
@@ -84,6 +85,12 @@ needs a `construct → destruct → dispose` surface.
     ec2_service = EC2Service(aws_session=aws_session, ...)
     registry.register(cast("Service", ec2_service))
     ```
+
+    Also add the class to `service_definitions()` and to the
+    `ServiceDefinition` union in the same file. That list feeds the
+    `--service` choices and launch validation, which call
+    `supports(connection)` on the class itself. This is why `supports` is a
+    `@staticmethod` in the template and in every shipped service.
 
 4. **Add app-shell view routing** if the service does not return a
    `DualPaneVM`. `build_service_view(...)` currently maps
