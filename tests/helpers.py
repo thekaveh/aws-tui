@@ -7,8 +7,11 @@ plain helpers that more than one tier imports directly.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -247,3 +250,16 @@ def capture_ui(app: Any, label: str) -> None:
         (output / f"full-app-{label}-{app.size.width}x{app.size.height}.svg").write_text(
             app.export_screenshot(), encoding="utf-8"
         )
+
+
+def temporary_directory(prefix: str) -> Path:
+    """Create a directory that is removed when the test process exits.
+
+    For setup that runs outside a test function's ``tmp_path``, such as
+    snapshot apps and shared builders. ``tempfile.mkdtemp`` alone left one
+    directory in ``TMPDIR`` per call on every run. Removal waits for process
+    exit because an app may still write its log there during shutdown.
+    """
+    path = Path(tempfile.mkdtemp(prefix=prefix))
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path

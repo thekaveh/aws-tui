@@ -17,6 +17,7 @@ from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.vm.messages import ConnectionChangedMessage
 from aws_tui.vm.root_vm import RootVM
 from aws_tui.vm.services_protocol import ServiceDescriptor, ServiceRegistry
+from tests.helpers import temporary_directory
 
 
 class _FakeService:
@@ -86,12 +87,11 @@ def _minio_conn() -> Connection:
 
 
 def _build_root(*services: _FakeService, tmp_path_factory: object = None) -> RootVM:
-    import tempfile
 
     registry = ServiceRegistry()
     for s in services:
         registry.register(s)
-    log_dir = tempfile.mkdtemp(prefix="awsTuiTest-log-")
+    log_dir = temporary_directory("awsTuiTest-log-")
     from pathlib import Path
 
     root = RootVM(

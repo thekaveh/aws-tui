@@ -28,7 +28,7 @@ from aws_tui.vm._observable import ObserverSafeSubject
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM, FocusedPane
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
-from tests.helpers import wait_until
+from tests.helpers import temporary_directory, wait_until
 
 
 async def _astream(data: bytes) -> AsyncIterator[bytes]:
@@ -234,8 +234,6 @@ async def test_pane_dynamic_mount_with_unreachable_state_does_not_crash() -> Non
     ``call_after_refresh`` — same pattern every other ``_render_body``
     caller already uses.
     """
-    import tempfile
-    from pathlib import Path
 
     from textual.containers import Container
 
@@ -324,7 +322,7 @@ async def test_pane_dynamic_mount_with_unreachable_state_does_not_crash() -> Non
         right=right_vm,
         hub=hub,
         dispatcher=dispatcher,
-        transfer_journal=TransferJournal(base_dir=Path(tempfile.mkdtemp(prefix="aws-tui-test-"))),
+        transfer_journal=TransferJournal(base_dir=temporary_directory("aws-tui-test-")),
     )
     dual_vm.construct()
     try:

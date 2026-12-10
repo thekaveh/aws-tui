@@ -9,9 +9,6 @@ indicator in.
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
-
 from textual.app import App, ComposeResult
 from vmx import NULL_DISPATCHER, Message, MessageHub
 
@@ -91,7 +88,6 @@ class NavMenuApp(_UnfocusedMixin, App[None]):
         super().__init__()
         self.CSS = _load_css(theme)
         self._vm, self._hub = _build_vm()
-        self._tmp = Path(tempfile.mkdtemp(prefix="navmenu-"))
 
     def compose(self) -> ComposeResult:
         yield NavMenu(vm=self._vm, hub=self._hub)

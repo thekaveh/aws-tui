@@ -6,13 +6,12 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.infra.keymap_store import KeymapStore
+from tests.helpers import temporary_directory
 
 # Matches a single SVG <rect> element used for background fills in the
 # Rich terminal SVG output.
@@ -76,7 +75,7 @@ class DemoModeApp(AwsTuiApp):
     def __init__(self, *, theme: str, keymap: KeymapStore | None = None) -> None:
         # snapshot tier reuses the per-theme theme-store: passing
         # the theme via env preserves the existing fixture style.
-        tmpdir = Path(tempfile.mkdtemp(prefix="demo-snapshot-"))
+        tmpdir = temporary_directory("demo-snapshot-")
         local_root = tmpdir / "local"
         local_root.mkdir()
         for name, modified in (
