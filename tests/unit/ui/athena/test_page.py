@@ -2647,6 +2647,4 @@ async def test_restored_draft_focus_waits_for_a_momentarily_unfocusable_editor()
         page._restore_focus_after_drafts("restored")
         await asyncio.sleep(0.1)
         editor.disabled = False
-        await asyncio.sleep(0.3)
-        await pilot.pause()
-        assert app.focused is editor
+        await wait_until(lambda: app.focused is editor, what="editor focus after it is enabled")
