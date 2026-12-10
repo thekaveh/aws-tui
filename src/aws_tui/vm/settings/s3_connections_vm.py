@@ -149,6 +149,7 @@ class S3ConnectionsVM(ComponentVM):
             old_entry = self._config_store.load().connections.get(name)
             if old_entry is not None:
                 entry = replace(entry, protected=old_entry.protected)
+                entry = self._keep_unchanged_external_reference(old_entry, entry)
             old_secrets = self._read_keychain_credentials(old_entry)
             staged_service = self._next_revision_service(name, old_entry)
             self._ensure_credential_service_available(entry, staged_service)
@@ -234,10 +235,40 @@ class S3ConnectionsVM(ComponentVM):
         """
         return entry_from_s3_form(form)
 
+    def _keep_unchanged_external_reference(
+        self, old_entry: ConnectionEntry, entry: ConnectionEntry
+    ) -> ConnectionEntry:
+        """Keep an ``env:`` or ``aws-profile:`` reference whose keys were not edited.
+
+        The edit form shows the keys that the reference resolves to. Saving them
+        unchanged must not copy them into the keychain: the user keeps them in
+        the environment or an AWS profile, and a later rotation there must apply.
+        Keys that the user changed are saved like any other edit.
+        """
+        spec = old_entry.credentials or ""
+        if old_entry.kind != "s3-compatible" or not spec.startswith(("env:", "aws-profile:")):
+            return entry
+        try:
+            current = self._resolver.resolve_credentials(old_entry)
+        except Exception:
+            return entry
+        submitted = (entry.access_key_id, entry.secret_access_key, entry.session_token)
+        if tuple(_normalized_secret(v) for v in submitted) != tuple(
+            _normalized_secret(v) for v in current
+        ):
+            return entry
+        return replace(
+            entry,
+            credentials=spec,
+            access_key_id=None,
+            secret_access_key=None,
+            session_token=None,
+        )
+
     def _persist_credentials(
         self, entry: ConnectionEntry, *, service: str | None = None
     ) -> ConnectionEntry:
-        if self._keychain is None or entry.kind != "s3-compatible":
+        if self._keychain is None or entry.kind != "s3-compatible" or entry.credentials != "static":
             return entry
         service = service or app_keychain_service(entry.name)
         self._keychain.set(service, "access_key_id", entry.access_key_id or "")
@@ -349,6 +380,7 @@ class S3ConnectionsVM(ComponentVM):
         if (
             self._keychain is not None
             and entry.kind == "s3-compatible"
+            and entry.credentials == "static"
             and self._service_is_still_referenced(service)
         ):
             raise ConfigError(
@@ -359,6 +391,10 @@ class S3ConnectionsVM(ComponentVM):
     def _ensure_writable(self) -> None:
         if self._config_store.read_only:
             raise ConfigError("configuration is read-only; connection changes are unavailable")
+
+
+def _normalized_secret(value: str | None) -> str | None:
+    return (value or "").strip() or None
 
 
 def _rollback_failure(

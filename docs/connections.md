@@ -79,7 +79,8 @@ Atomic credential updates alternate between
 config to the newly written revision, and then remove the superseded service. The two-slot scheme keeps rollback-safe committed generations without
 accumulating keychain entries. Hand-authored legacy `keychain:<service>` references and `static` entries remain
 readable; editing a static entry through Settings migrates it to keychain-backed
-storage.
+storage. Editing an `env:` or `aws-profile:` entry keeps that reference unless
+you change its keys; changed keys are saved to the keychain.
 
 Connection setup uses the same validated form and persistence owner as
 Settings; **Save and open** also explicitly selects the saved connection.

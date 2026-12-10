@@ -550,6 +550,80 @@ def test_production_keychain_path_keeps_secrets_out_of_toml(tmp_path: Path) -> N
     vm.dispose()
 
 
+def _vm_with_external_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credentials: str
+) -> tuple[S3ConnectionsVM, ConfigStore, InMemoryKeychain, ConnectionResolver]:
+    monkeypatch.setenv("MINIO_ACCESS_KEY_ID", "ENVKEY")
+    monkeypatch.setenv("MINIO_SECRET_ACCESS_KEY", "ENVSECRET")
+    monkeypatch.delenv("MINIO_SESSION_TOKEN", raising=False)
+    aws_credentials = tmp_path / "aws-credentials"
+    aws_credentials.write_text(
+        "[minio-profile]\naws_access_key_id = ENVKEY\naws_secret_access_key = ENVSECRET\n"
+    )
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(
+        replace(_entry("ext"), credentials=credentials, access_key_id=None, secret_access_key=None)
+    )
+    keychain = InMemoryKeychain()
+    resolver = ConnectionResolver(
+        config_store=store,
+        keychain=keychain,
+        aws_config_path=tmp_path / "aws-config",
+        aws_credentials_path=aws_credentials,
+    )
+    vm = S3ConnectionsVM(
+        resolver=resolver,
+        config_store=store,
+        keychain=keychain,
+        hub=new_hub(),
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+    return vm, store, keychain, resolver
+
+
+@pytest.mark.parametrize("credentials", ["env:MINIO_", "aws-profile:minio-profile"])
+def test_editing_an_external_reference_without_new_keys_keeps_the_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, credentials: str
+) -> None:
+    """The edit form shows the resolved keys; saving them must not copy them
+    into the keychain or replace the environment or profile reference."""
+    vm, store, keychain, resolver = _vm_with_external_reference(tmp_path, monkeypatch, credentials)
+    shown = resolver.resolve_selected("ext")
+    edited = replace(
+        _entry("ext", region="eu-west-1"),
+        access_key_id=shown.access_key_id,
+        secret_access_key=shown.secret_access_key,
+    )
+
+    vm.update("ext", edited)
+
+    persisted = store.load().connections["ext"]
+    assert persisted.credentials == credentials
+    assert persisted.region == "eu-west-1"
+    assert persisted.access_key_id is None
+    assert persisted.secret_access_key is None
+    assert keychain._store == {}
+    assert "ENVSECRET" not in store.path.read_text()
+    vm.dispose()
+
+
+def test_editing_an_external_reference_with_new_keys_saves_them_to_the_keychain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vm, store, _keychain, resolver = _vm_with_external_reference(
+        tmp_path, monkeypatch, "env:MINIO_"
+    )
+
+    vm.update("ext", replace(_entry("ext"), access_key_id="NEWKEY", secret_access_key="NEWSECRET"))
+
+    persisted = store.load().connections["ext"]
+    assert persisted.credentials is not None
+    assert persisted.credentials.startswith("keychain:")
+    assert resolver.resolve_selected("ext").secret_access_key == "NEWSECRET"
+    vm.dispose()
+
+
 def test_removing_keychain_connection_deletes_its_secrets(tmp_path: Path) -> None:
     hub = new_hub()
     store = ConfigStore(path=tmp_path / "config.toml")
