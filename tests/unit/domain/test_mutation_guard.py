@@ -76,6 +76,20 @@ async def test_fresh_policy_no_automatic_replay_and_reads_and_cancellation_allow
     assert calls == ["read", "cancel", "cancel", "start"]
 
 
+def _protocol_members(protocol: type) -> set[str]:
+    """Public members of a protocol; ``__protocol_attrs__`` exists from Python 3.12."""
+    members = getattr(protocol, "__protocol_attrs__", None)
+    if members is not None:
+        return set(members)
+    names: set[str] = set()
+    for base in protocol.__mro__:
+        if base is object or not getattr(base, "_is_protocol", False):
+            continue
+        names.update(vars(base))
+        names.update(getattr(base, "__annotations__", {}))
+    return {name for name in names if not name.startswith("_")}
+
+
 def _provider_with_every_protocol_member() -> object:
     """A provider that satisfies every runtime filesystem protocol.
 
@@ -88,7 +102,7 @@ def _provider_with_every_protocol_member() -> object:
     for name in dir(filesystem):
         protocol = getattr(filesystem, name)
         if getattr(protocol, "_is_runtime_protocol", False):
-            members |= set(protocol.__protocol_attrs__)
+            members |= _protocol_members(protocol)
 
     async def method(*_args: object, **_kwargs: object) -> None:
         return None

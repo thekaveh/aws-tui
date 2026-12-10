@@ -945,6 +945,32 @@ async def test_stream_log_wraps_access_denied_client_error() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [("AccessDenied", "PermissionDeniedError"), ("NoSuchKey", "NotFoundError")],
+)
+async def test_stream_log_maps_s3_error_codes(code: str, expected: str) -> None:
+    from aws_tui.domain import filesystem
+    from aws_tui.domain.emr_logs import DEFAULT_LOG_FILTER, LogFile, LogFileKind, stream_log
+
+    err = botocore.exceptions.ClientError({"Error": {"Code": code, "Message": "m"}}, "GetObject")
+    log_file = LogFile(
+        key="logs/applications/a/jobs/r/SPARK_DRIVER/stderr.gz",
+        kind=LogFileKind.DRIVER_STDERR,
+    )
+    with pytest.raises(getattr(filesystem, expected)):
+        async for _chunk in stream_log(
+            session=_RaisingSession(err),  # type: ignore[arg-type]
+            region_name="us-east-1",
+            log_file=log_file,
+            bucket="b",
+            max_bytes=1024,
+            filter_=DEFAULT_LOG_FILTER,
+        ):
+            pass
+
+
+@pytest.mark.asyncio
 async def test_stream_log_wraps_access_denied_from_body_read() -> None:
     from aws_tui.domain.emr_logs import (
         DEFAULT_LOG_FILTER,
