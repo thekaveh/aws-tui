@@ -88,8 +88,8 @@ needs a `construct → destruct → dispose` surface.
 
     Also add the class to `service_definitions()` and to the
     `ServiceDefinition` union in the same file. That list feeds the
-    `--service` choices and launch validation, which call
-    `supports(connection)` on the class itself. This is why `supports` is a
+    `--service` choices and launch validation. Launch validation calls
+    `supports(connection)` on the class itself, so `supports` is a
     `@staticmethod` in the template and in every shipped service.
 
 4. **Add app-shell view routing** if the service does not return a

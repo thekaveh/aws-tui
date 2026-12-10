@@ -97,10 +97,10 @@ container of the file rows. On each pointer move, Textual restyles the hovered
 widget and every row in it, so a large folder stops responding while the pointer
 moves. `:hover` on `.entry-row` itself is fine.
 
-Textual treats a widget as hover-styled when it has any type, class or ID that a
-rule set with a `:hover` selector names. Keep those names off row containers. For
-example, `ModalButton:hover, ModalButton.-focused` makes the focused file pane
-hover-styled, because that pane also has the `-focused` class.
+Textual treats a widget as hover-styled when it has a type, class or ID from the
+last part of any selector in a rule set that uses `:hover`. Keep those names off
+row containers. For example, `ModalButton:hover, ModalButton.-focused` makes the
+focused file pane hover-styled, because that pane also has the `-focused` class.
 
 ## 4. Palette tokens
 The Carbon palette uses these tokens:

@@ -16,8 +16,8 @@ only through the protocol in `vm/services_protocol.py`. `services/` cannot
 import Textual widgets.
 
 `scripts/check-layers.sh` parses imports with `ast`, resolves relative
-imports, and checks the banned edges in the script. It scans the six layer
-subfolders: `ui`, `vm`, `services`, `domain`, `infra` and `demo`. The top-level
+imports, and checks the banned edges in the script. It scans six subfolders:
+the five layers' `ui`, `vm`, `services`, `domain` and `infra`, plus `demo`. The top-level
 modules, including the composition roots `app.py` and `composition.py`, are not
 scanned.
 
@@ -365,7 +365,7 @@ with `uv run pytest`. Opt into the S3-compatible tier with
 default `addopts` filter excludes (`-m 'not integration'`).
 
 ## 6. Layer-rule check
-`scripts/check-layers.sh` parses Python imports with `ast` across the six layer subfolders (`ui`, `vm`, `services`, `domain`, `infra` and `demo`). It resolves relative imports to absolute module names and matches them against the banned-import rules inlined in the script.
+`scripts/check-layers.sh` parses Python imports with `ast` across six subfolders: the five layers' `ui`, `vm`, `services`, `domain` and `infra`, plus `demo`. It resolves relative imports to absolute module names and matches them against the banned-import rules inlined in the script.
 Modules at the `src/aws_tui/` top level, including the composition root and `app.py`, are not inspected.
 
 ## 7. Where to start reading the code
