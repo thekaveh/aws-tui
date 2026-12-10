@@ -76,13 +76,35 @@ async def test_fresh_policy_no_automatic_replay_and_reads_and_cancellation_allow
     assert calls == ["read", "cancel", "cancel", "start"]
 
 
+def _provider_with_every_protocol_member() -> object:
+    """A provider that satisfies every runtime filesystem protocol.
+
+    Built from the protocols themselves, so a capability added later is
+    covered without editing this test. ``InMemoryFS`` lacks optional members
+    such as ``list_for_browse``, so it cannot catch a capability that the
+    guard forgets to copy.
+    """
+    members: set[str] = set()
+    for name in dir(filesystem):
+        protocol = getattr(filesystem, name)
+        if getattr(protocol, "_is_runtime_protocol", False):
+            members |= set(protocol.__protocol_attrs__)
+
+    async def method(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    return type("EveryCapability", (), dict.fromkeys(members, method))()
+
+
 def test_filesystem_capabilities_are_preserved_without_fabrication():
     from aws_tui.domain.mutation_guard import GuardedRemote
 
     async def allow():
         pass
 
-    for provider in (InMemoryFS(), SimpleNamespace()):
+    full = _provider_with_every_protocol_member()
+    assert isinstance(full, filesystem.BrowseListingProvider)
+    for provider in (InMemoryFS(), SimpleNamespace(), full):
         wrapped = GuardedRemote(provider, allow)
         for name in dir(filesystem):
             protocol = getattr(filesystem, name)
