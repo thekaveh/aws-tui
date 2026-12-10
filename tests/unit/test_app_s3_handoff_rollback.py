@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
-from aws_tui.app import AwsTuiApp
+from aws_tui.app import AwsTuiApp, _await_setup_without_cancelling_it
 
 
 class _RecordingLog:
@@ -62,3 +63,66 @@ async def test_failed_s3_handoff_rollback_is_logged_and_reported_as_not_restored
     assert [event for event, _ in log.events] == ["app.s3_handoff.rollback_failed"]
     assert log.events[0][1]["error_type"] == "ValueError"
     assert navigation.tracked == set()
+
+
+@pytest.mark.asyncio
+async def test_rollback_does_nothing_once_shutdown_has_closed_navigation() -> None:
+    """Quitting cancels the handoff, which rebuilt a page and read AWS during shutdown."""
+    log = _RecordingLog()
+    stub = SimpleNamespace(
+        service_navigation=SimpleNamespace(closed=True),
+        _shutdown_task=None,
+        _app_ctx=SimpleNamespace(log_sink=log),
+    )
+
+    restored = await AwsTuiApp._restore_service_after_s3_handoff_failure(
+        stub, connection=object(), auth_state=object(), service_id="athena"
+    )
+
+    assert restored is False
+    assert log.events == []
+
+
+def _swallowing_setup(release: asyncio.Event) -> asyncio.Task[None]:
+    async def setup() -> None:
+        # Like ContentHostVM's setup wrapper: cancellation ends it quietly.
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            return
+
+    return asyncio.create_task(setup())
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_setup_waiter_stops_and_leaves_the_setup_running() -> None:
+    release = asyncio.Event()
+    setup = _swallowing_setup(release)
+    waiter = asyncio.create_task(_await_setup_without_cancelling_it(setup))
+    await asyncio.sleep(0)
+
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+    assert not setup.done()
+    release.set()
+    await setup
+
+
+@pytest.mark.asyncio
+async def test_setup_wait_returns_when_the_setup_finishes_or_its_owner_cancels_it() -> None:
+    release = asyncio.Event()
+    finished = _swallowing_setup(release)
+    release.set()
+    await _await_setup_without_cancelling_it(finished)
+
+    async def forever() -> None:
+        await asyncio.Event().wait()
+
+    owned = asyncio.create_task(forever())
+    waiter = asyncio.create_task(_await_setup_without_cancelling_it(owned))
+    await asyncio.sleep(0)
+    owned.cancel()
+    await waiter
+    assert owned.cancelled()
