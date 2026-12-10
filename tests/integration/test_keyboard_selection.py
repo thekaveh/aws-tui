@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import pytest
 from textual.widgets import Static
@@ -16,7 +15,7 @@ from aws_tui.ui.widgets.command_palette import CommandPalette
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
 from aws_tui.ui.widgets.pane import Pane
 from aws_tui.ui.widgets.quick_look import QuickLook
-from tests.helpers import drain_workers
+from tests.helpers import capture_ui, drain_workers
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 
 SELECTION = {
@@ -112,9 +111,7 @@ async def test_physical_selection_and_mounted_summary(app_context_factory, size)
         widget = next(widget for widget in app.query(Pane) if widget.vm is pane)
         summary_widget = widget.query_one(".pane-footer", Static)
         assert len(footer(app)) <= summary_widget.content_region.width
-        out = Path("/tmp/aws-tui-selection")
-        out.mkdir(exist_ok=True)
-        app.save_screenshot(str(out / f"selection-{size[0]}.svg"))
+        capture_ui(app, "selection")
         await pilot.press("u")
         await pilot.pause()
         assert pane.is_multiselect_mode
@@ -432,8 +429,7 @@ async def test_large_selected_bytes_fit_narrow_footer(
         assert expected_bytes in footer(app)
         assert len(footer(app)) <= summary_widget.content_region.width
         assert fs.calls == baseline
-        out = Path("/tmp/aws-tui-selection")
-        app.save_screenshot(str(out / f"selection-80-{count}-large.svg"))
+        capture_ui(app, f"selection-{count}-large")
 
 
 @pytest.mark.asyncio

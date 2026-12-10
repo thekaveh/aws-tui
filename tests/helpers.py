@@ -7,8 +7,10 @@ plain helpers that more than one tier imports directly.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from vmx import Message, MessageHub
@@ -229,3 +231,19 @@ async def seed_athena_sql(pilot: object, query_vm: object, editor: TextArea, sql
         query_vm.set_sql(sql)  # type: ignore[attr-defined]
         await pilot.pause()  # type: ignore[attr-defined]
     assert editor.text == sql
+
+
+def capture_ui(app: Any, label: str) -> None:
+    """Save a screenshot only when ``AWS_TUI_SNAPSHOT_ARTIFACT_DIR`` is set.
+
+    Tests must not write to fixed paths such as ``/tmp``: that leaks files on
+    every run, fails on Windows, and makes one test depend on a directory that
+    another test created.
+    """
+    destination = os.environ.get("AWS_TUI_SNAPSHOT_ARTIFACT_DIR")
+    if destination:
+        output = Path(destination)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / f"full-app-{label}-{app.size.width}x{app.size.height}.svg").write_text(
+            app.export_screenshot(), encoding="utf-8"
+        )

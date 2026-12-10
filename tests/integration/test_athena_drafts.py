@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import contextlib
-import os
 from contextlib import asynccontextmanager
 from html import unescape
-from pathlib import Path
 from threading import Event
 
 import pytest
@@ -24,7 +22,13 @@ from aws_tui.ui.widgets.settings_view import SettingsView
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from tests.athena_drafts_helpers import record
-from tests.helpers import drain_workers, focus_and_settle, seed_athena_sql, wait_until
+from tests.helpers import (
+    capture_ui,
+    drain_workers,
+    focus_and_settle,
+    seed_athena_sql,
+    wait_until,
+)
 from tests.integration.test_glue_page import open_service
 from tests.unit.ui.test_first_run import _visible_wrapped_text
 
@@ -103,16 +107,6 @@ async def tab_to(pilot, identity):
         await pilot.press("tab")
         await pilot.pause()
     raise AssertionError(f"keyboard never reached {identity}")
-
-
-def capture_ui(app, label):
-    destination = os.environ.get("AWS_TUI_SNAPSHOT_ARTIFACT_DIR")
-    if destination:
-        output = Path(destination)
-        output.mkdir(parents=True, exist_ok=True)
-        (output / f"full-app-{label}-{app.size.width}x{app.size.height}.svg").write_text(
-            app.export_screenshot(), encoding="utf-8"
-        )
 
 
 async def reveal_settings_field(pilot, widget):
