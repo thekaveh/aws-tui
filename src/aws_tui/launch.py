@@ -148,8 +148,17 @@ def resolve_launch(
         else:
             underlying = selected_resolver.resolve_default()
     except Exception:
-        flag = "--profile" if request.profile is not None else "--connection"
-        raise LaunchError(f"{flag} could not resolve the selected source") from None
+        if request.connection is not None:
+            message = "--connection could not resolve the selected source"
+        elif request.profile is not None:
+            message = "--profile could not resolve the selected source"
+        else:
+            # Name what failed; the user passed neither selector flag.
+            message = (
+                "the default connection could not be resolved; "
+                "check config.toml and the AWS config files"
+            )
+        raise LaunchError(message) from None
     if underlying is None:
         if location is None or location.scheme != "local" or service_id != "s3":
             raise LaunchError("launch requires an available connection or a local directory")
