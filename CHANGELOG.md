@@ -23,7 +23,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
-- A `--service glue` launch or a Glue credential recovery no longer fails when only the selected table's partitions or column statistics fail to load for a reason other than credentials or the network. Those panes show their own error.
+- A `--service glue` launch or a Glue credential recovery no longer fails when only the selected table's partitions or column statistics fail. Credential and network failures there still count; other failures show in those panes.
 - A launch without `--connection` or `--profile` that cannot resolve the default connection says so. Before, the error named `--connection`, a flag the user had not passed.
 - A Glue partitions page that loads after a failed one returns the pane from the error state to its rows.
 - The workspace library reports **Deleted.** or **Renamed.** after those actions instead of **Saved.**
@@ -34,7 +34,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - User theme names and picker tooltips that contain square brackets render literally. A theme file named `my[draft].tcss` showed as `my`, and a tooltip with `[/x]` could fail to render.
 - Cancelling a service switch no longer aborts the new page's load silently. Quitting during an S3 location handoff no longer rebuilds the previous page and reads AWS.
 - EMR Serverless credential recovery restores a selected job run that the state filter hides. Before, recovery paged through every run and then reported a failure.
-- The read-only Athena SQL check rejects text whose statement changes when block comments nest. For example, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`. A reader that does not nest comments sees `DROP TABLE t` in it.
+- The read-only Athena SQL check rejects text whose statement or Trino-or-Hive reading changes when block comments nest. For example, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`. A reader that does not nest comments sees `DROP TABLE t` in it.
 - Moving the pointer over the focused file pane no longer restyles the pane and every row on each move. Every built-in theme gave the focused pane a hover style through the dialog-button rules, so a large folder stopped responding while the pointer moved.
 - Editing an S3-compatible connection whose keys come from `env:` or `aws-profile:` keeps that reference when the keys are unchanged. Before, any edit copied the resolved secret into the keychain, even an edit of the region alone. A later rotation in the environment or profile was then ignored.
 - In a Delete or other danger confirmation, the visible choice follows the keyboard focus when Tab or a mouse press moves it. Before, the confirm button could have focus while the dialog showed no choice, so Enter ran the action.
