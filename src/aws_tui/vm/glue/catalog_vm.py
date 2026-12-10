@@ -620,6 +620,13 @@ class GlueCatalogVM(IsolatedComponentVM):
         )
         if not ok:
             return
+        # As for tables and databases: a good page returns an earlier ERROR to rows.
+        self._partitions_error_text = None
+        self._set_state(
+            "_partitions_state",
+            PaneState.IDLE if self.partitions else PaneState.EMPTY,
+            "partitions_state",
+        )
         self._notify("partitions")
         self._notify("has_more_partitions")
 
