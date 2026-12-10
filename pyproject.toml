@@ -152,8 +152,7 @@ timeout = 60
 markers = [
   # Descriptive only; the default run already includes everything except
   # ``-m 'not integration'``. Applied via ``pytestmark = pytest.mark.unit``
-  # in 15 files — mostly under tests/unit/domain/, plus
-  # tests/unit/vm/athena/test_errors.py. Coverage is deliberately partial,
+  # in a subset of the unit-tier files. Coverage is deliberately partial,
   # so ``pytest -m unit`` selects a subset of the unit tier rather than all
   # of it; prefer ``pytest tests/unit`` to run the tier.
   "unit: pure-Python tests, no external service (run by default)",

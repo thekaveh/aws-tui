@@ -1,10 +1,9 @@
 """EmrServerlessPage — content-host root for the EMR service.
 
 Composes the top strip + 2-pane body and owns the three auto-refresh
-intervals via Textual's ``set_interval``. The intervals are
-independent so they back off independently on
-:class:`ThrottlingException` (PR-B wires the back-off — PR-A
-ships the static cadences from spec §6)."""
+intervals via Textual's ``set_interval``. The cadences are fixed, and the
+pollers do not back off on throttling; the client's own retries do. When no
+run is active, the runs poller refreshes only on every sixth tick."""
 
 from __future__ import annotations
 
@@ -1002,7 +1001,7 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
 
     def on_job_runs_pane_refresh_requested(self, _event: JobRunsPane.RefreshRequested) -> None:
         # Use the same ``emr-poll-runs`` group as ``_tick_runs`` and the
-        # clone-success refresh in ``action_clone_selected_run`` so a
+        # clone-success refresh in ``_settle_clone`` so a
         # manual ``r`` press while the periodic poller is mid-flight
         # supersedes the older worker rather than racing it. Both end up
         # calling ``job_runs.refresh()``,

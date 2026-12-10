@@ -145,7 +145,7 @@ class DualPane(Widget):
           written and nothing is derived from it, which is the "parent calls
           a child's view-only method" carve-out rather than the
           ``child.set_selected(...)`` smell.
-        * ``NavMenu._sync_selection`` -> ``NavRow.set_selected`` is the same
+        * ``NavMenu._repaint_rows`` -> ``NavRow.set_selected`` is the same
           shape and is untouched, so converting only this one would make the
           codebase less uniform, not more.
 
