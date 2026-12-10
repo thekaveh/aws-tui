@@ -18,9 +18,11 @@ from textual.widgets import Static
 from aws_tui.app import AwsTuiApp
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import FileEntry, PathRef
+from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.pane import EntryRow, Pane
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
-from tests.helpers import wait_until
+from tests.helpers import drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -162,6 +164,45 @@ async def test_delete_action_with_confirm_does_not_crash(
             f"Delete command crashed the app: {app._crash_report}"  # type: ignore[attr-defined]
         )
         assert "alpha.txt" not in names
+        assert "beta.txt" in names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("keys", "deleted"),
+    [(("tab",), True), (("tab", "tab"), False), (("shift+tab",), True)],
+)
+async def test_tab_in_delete_confirmation_moves_the_visible_choice(
+    app_context_factory: AppContextBuilder, keys: tuple[str, ...], deleted: bool
+) -> None:
+    """The app's priority Tab once moved real focus to Delete while the dialog
+    still showed no choice, so Tab then Enter deleted with no visible cue."""
+    fs = await _seed_left()
+    ctx = app_context_factory(fs=fs)
+    _use_injected_s3_connection(ctx)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        await pilot.press("d")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="delete confirmation")
+        modal = app.screen
+        assert isinstance(modal, ConfirmModal)
+        assert modal.request.danger
+        for key in keys:
+            await pilot.press(key)
+        expected = "confirm" if deleted else "cancel"
+        await wait_until(
+            lambda: isinstance(app.focused, ModalButton) and app.focused.button_id == expected,
+            what=f"real focus on {expected}",
+        )
+        highlighted = [b.button_id for b in modal.query(ModalButton) if b.has_class("-focused")]
+        assert highlighted == [expected]
+        await pilot.press("enter")
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
+        await drain_workers(app)
+        names = {entry.name for entry in await fs.list(PathRef(()))}
+        assert ("alpha.txt" not in names) is deleted
         assert "beta.txt" in names
 
 

@@ -22,6 +22,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal
 from textual.events import Click
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Static
 from vmx import (
     DialogService,
@@ -76,8 +77,8 @@ class ConfirmModal(ModalScreen[bool]):
         #
         # The class that lights up the button visually (``-focused``)
         # is NOT applied on mount — both buttons start looking
-        # deselected. The user must hover (CSS ``:hover``) or press
-        # an arrow / Tab to make the focus visible. The logical
+        # deselected. The user must press an arrow key or Tab to make
+        # the focus visible; hovering only paints the button. The logical
         # default is still kept here so a reflex Enter still routes
         # to the safe side without any navigation, but it doesn't
         # paint a "this button is selected" border at mount time
@@ -140,6 +141,28 @@ class ConfirmModal(ModalScreen[bool]):
         # default. The custom ``-focused`` class remains hidden until the user
         # navigates, so this does not reintroduce the old double-selection look.
         self._focus_button_widget()
+
+    def focus_next(self, selector: str | type[Any] = "*") -> Widget | None:
+        """Move real focus as Textual does, then show it as the dialog's choice.
+
+        The app's priority Tab binding calls ``screen.focus_next()``, so the
+        ``tab`` binding above never runs in the real app. Before, Tab moved real
+        focus to Confirm while the dialog still showed no choice, and Enter
+        pressed the focused Confirm button.
+        """
+        return self._show_focused_choice(super().focus_next(selector))
+
+    def focus_previous(self, selector: str | type[Any] = "*") -> Widget | None:
+        """Shift+Tab counterpart of :meth:`focus_next`."""
+        return self._show_focused_choice(super().focus_previous(selector))
+
+    def _show_focused_choice(self, widget: Widget | None) -> Widget | None:
+        if isinstance(widget, _ModalButton):
+            self._focus_visible = True
+            self._focused_button_id = widget.button_id
+            for button in self.query(_ModalButton):
+                button.set_class(button is widget, "-focused")
+        return widget
 
     def action_cancel(self) -> None:
         if self._answered:
