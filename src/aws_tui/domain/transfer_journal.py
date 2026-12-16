@@ -302,7 +302,7 @@ class TransferJournal:
                     record = self._safe_state(path)
                     if record is not None and self._safe_state(path) == record:
                         self.purge(record.id)
-            _fsync_directory(self._dir, strict=True)
+            _fsync_directory(self._dir)
 
     def _safe_state(self, path: Path) -> TransferHistoryRecord | None:
         try:
