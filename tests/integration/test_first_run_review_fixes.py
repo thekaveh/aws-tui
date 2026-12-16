@@ -300,8 +300,17 @@ async def test_save_precommit_outcome_survives_navigation_without_activation(
                 assert field.value == "keep"
                 assert form.has_class("-open")
                 expected = "Unable to save connection" if failure else "Connection saved"
-                visible = [toast.render().plain for toast in env.app.query(Toast) if toast.visible]
-                assert any(expected in text for text in visible)
+
+                def visible_toasts() -> list[str]:
+                    return [toast.render().plain for toast in env.app.query(Toast) if toast.visible]
+
+                # The toast stack mounts the notice after the save settles; a
+                # fixed pause does not wait for that mount under load.
+                await wait_until(
+                    lambda: any(expected in text for text in visible_toasts()),
+                    what="save outcome notice",
+                )
+                visible = visible_toasts()
                 assert all("private-endpoint-secret" not in text for text in visible)
                 assert len([model for model in notices if expected in model.text]) == 1
             assert attempts == ["local"]

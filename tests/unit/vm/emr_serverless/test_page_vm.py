@@ -63,6 +63,30 @@ async def test_credential_recovery_refreshes_focused_read_without_submission() -
 
 
 @pytest.mark.asyncio
+async def test_credential_recovery_restores_a_selected_run_that_the_state_filter_hides() -> None:
+    """The snapshot keeps the selection from all loaded runs, but the restore
+    searched only the filtered list, paged to the end and reported failure."""
+    page, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r-ok", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r-bad", state=JobRunState.FAILED)
+    await page.setup()
+    await page.select_job_run("r-bad")
+    page.job_runs.set_state_filter(frozenset({JobRunState.SUCCESS}))
+    snapshot = page.export_credential_recovery_snapshot()
+    assert snapshot.job_run_id == "r-bad"
+
+    candidate, _ = _make(fake=fake)
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is not PaneState.ERROR
+    assert candidate.job_runs.selected_id == "r-bad"
+    for vm in (candidate, page):
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
 async def test_credential_recovery_returns_typed_logs_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -556,6 +580,32 @@ async def test_select_job_run_cascades_to_logs_vm_with_log_uri() -> None:
     )
     await page.setup()
     await page.select_job_run("r1")
+    assert page.job_run_logs.state is LogsState.IDLE
+
+
+@pytest.mark.asyncio
+async def test_reselecting_the_current_run_leaves_its_logs_untouched() -> None:
+    """Enter or a click on the selected row posts the same run again; that
+    used to clear the loaded log lines and stop follow."""
+    from tests.helpers import record_properties
+
+    page, fake = _make()
+    fake.add_application(app_id="a1", name="app")
+    fake.add_job_run(application_id="a1", job_run_id="r1")
+    fake.add_job_run_detail(
+        application_id="a1",
+        job_run_id="r1",
+        entry_point="s3://b/x.py",
+        s3_monitoring_log_uri="s3://logs-bucket/app-logs/",
+    )
+    await page.setup()
+    await page.select_job_run("r1")
+    assert page.job_run_logs.state is LogsState.IDLE
+
+    with record_properties(page.job_run_logs) as changes:
+        await page.select_job_run("r1")
+
+    assert changes == []
     assert page.job_run_logs.state is LogsState.IDLE
 
 

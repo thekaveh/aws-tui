@@ -877,6 +877,32 @@ def test_a_clock_step_back_between_records_does_not_make_the_journal_unreadable(
     assert journal._safe_state(journal._path_for(tid)) is not None
 
 
+def test_a_clock_step_back_before_the_terminal_write_still_records_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mark_terminal stamped the raw clock, so a step back since begin made the
+    record precede its own start; validation refused it and history showed the
+    completed transfer as interrupted."""
+    from datetime import UTC, datetime, timedelta
+
+    import aws_tui.domain.transfer_journal as journal_module
+
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+
+    class _SteppedBack(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[no-untyped-def, override]
+            return datetime.now(tz or UTC) - timedelta(seconds=30)
+
+    monkeypatch.setattr(journal_module, "datetime", _SteppedBack)
+    journal.mark_terminal(tid, status="completed", bytes_done=10, bytes_total=10)
+
+    [record] = TransferJournal(base_dir=tmp_path).load_history()
+    assert record.status == "completed"
+    assert record.started_at <= record.finished_at <= record.updated_at
+
+
 def test_a_part_stamped_before_the_begin_keeps_the_record_readable(tmp_path: Path) -> None:
     """A clock that stepped back past the begin time made the record unreadable.
 

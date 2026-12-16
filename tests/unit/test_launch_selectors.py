@@ -165,6 +165,26 @@ def resolve(sources, **kwargs):
     )
 
 
+@pytest.mark.parametrize(
+    ("selectors", "named"),
+    [
+        ({"service": "glue"}, "the default connection"),
+        ({"service": "glue", "connection": "selected"}, "--connection"),
+        ({"service": "glue", "profile": "analytics"}, "--profile"),
+    ],
+)
+def test_resolution_failure_names_only_the_selector_that_was_used(sources, selectors, named):
+    """A malformed config with no selector flag was reported as a --connection failure."""
+    from aws_tui.launch import LaunchError
+
+    (sources / "config.toml").write_text("[connections.broken\n")
+    with pytest.raises(LaunchError) as raised:
+        resolve(sources, **selectors)
+    message = str(raised.value)
+    assert message.startswith(named)
+    assert all(flag not in message for flag in ("--connection", "--profile") if flag != named)
+
+
 @pytest.mark.parametrize("service", ["s3", "athena", "glue", "emr-serverless"])
 def test_registered_service_acceptance_and_real_registry_agreement(sources, service):
     from aws_tui.composition import build_app_context

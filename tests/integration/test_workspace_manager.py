@@ -94,6 +94,11 @@ async def test_actual_palette_keyboard_save_rename_delete_and_confirmation(
             await pilot.press("enter")
             await drain_workers(app)
             assert [row.name for row in store.list()] == ["Daily"]
+
+            def status() -> str:
+                return str(app.screen.query_one("#workspace-status").render())
+
+            await wait_until(lambda: status() == "Saved.", what="save status")
             saved = store.list()[0]
             assert saved.file_panes is not None
             assert saved.file_panes[0].connection == "dev"
@@ -104,6 +109,7 @@ async def test_actual_palette_keyboard_save_rename_delete_and_confirmation(
             await pilot.press("enter")
             await drain_workers(app)
             assert [row.name for row in store.list()] == ["Renamed"]
+            await wait_until(lambda: status() == "Renamed.", what="rename status")
             await focus_with_tabs(app, pilot, "workspace-delete")
             await pilot.press("enter")
             await wait_until(lambda: len(app.screen_stack) == 3, what="safe delete confirmation")
@@ -116,6 +122,7 @@ async def test_actual_palette_keyboard_save_rename_delete_and_confirmation(
             await pilot.press("right", "enter")
             await drain_workers(app)
             assert store.list() == ()
+            await wait_until(lambda: status() == "Deleted.", what="delete status")
             await pilot.press("escape")
             await wait_until(lambda: len(app.screen_stack) == 1, what="usable current screen")
             assert ctx.root_vm.content_host.current_id == "s3"

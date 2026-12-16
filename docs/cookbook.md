@@ -385,8 +385,9 @@ the full per-theme palette breakdown.
 A full replacement bypasses the built-in composition. Before installing a custom file, a repository checkout must combine the raw built-in theme, then the shared operational layer:
 
 ```bash
-# Substitute your platform's config directory (see docs/platforms.md).
-THEME_DIR="$HOME/.config/aws-tui/themes"
+# Ask aws-tui for its own config folder. On macOS, do not create
+# ~/.config/aws-tui by hand: aws-tui then reads that empty folder instead.
+THEME_DIR="$(uv run python -c 'from aws_tui.infra.paths import config_home; print(config_home() / "themes")')"
 mkdir -p "$THEME_DIR"
 cat src/aws_tui/ui/themes/carbon.tcss \
     src/aws_tui/ui/themes/operational-panes.tcss \
@@ -904,9 +905,10 @@ CREATE TABLE copy AS SELECT * FROM analytics.orders
 INSERT INTO archive SELECT * FROM analytics.orders
 UNLOAD (SELECT 1) TO 's3://example/results/'
 CALL system.runtime.kill_query()
+/* /* */ DROP TABLE t -- */ DESCRIBE x
 ```
 
-Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. This happens before any `start_query_execution` call. The editor retains the rejection as validation
+Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. Text that reads as a different statement when block comments nest, as in the last example, is also rejected. So are dollar-quoted text such as `$$a$$`, escape strings such as `E'a'`, `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE`. The Athena engines read these forms differently. This happens before any `start_query_execution` call. The editor retains the rejection as validation
 feedback and does not dispatch the SQL. IAM, Lake Formation, workgroup, S3,
 bucket, and KMS policies remain the authorization boundary.
 
@@ -1038,8 +1040,8 @@ fresh context validation and same-name credential-account limitations.
    filter and order. `more available` means unfetched rows may match; `safety
    limit` means the 10,000-row ceiling prevented further loading. These controls
    neither rerun SQL nor perform server-side operations or full-result export.
-   Full-execution export is tracked separately in
-   [#254](https://github.com/thekaveh/aws-tui/issues/254).
+   To export the complete execution, see
+   [Athena §5.1](services/athena.md#51-export-results-to-a-local-file).
 
 Changing source/context or replacing/reloading the execution clears these
 transient controls and selection. Filtering a selected row out clears its

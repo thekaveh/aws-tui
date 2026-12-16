@@ -259,7 +259,8 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
                     if changed:
                         self._selection = (record.name, saved.name)
             if changed:
-                self._feedback = "Saved."
+                # Name what happened; a Delete or Rename used to report "Saved.".
+                self._feedback = {"delete": "Deleted.", "rename": "Renamed."}.get(action, "Saved.")
             elif action != "refresh" and self.vm.error_text:
                 # A refused write (busy or read-only) explains itself here.
                 self._feedback = self.vm.error_text

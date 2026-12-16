@@ -6,10 +6,10 @@ aws-tui is pre-release. Only the latest tagged release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 0.9.x   | next release (unreleased) |
-| 0.8.x   | current package metadata; never tagged |
-| 0.7.x   | latest tagged release |
-| < 0.7   | no        |
+| 0.9.x   | not yet: current package metadata, not yet tagged |
+| 0.8.x   | no: never tagged; its changes are part of 0.9.0 |
+| 0.7.x   | yes: latest tagged release |
+| < 0.7   | no |
 
 ## 2. Reporting a vulnerability
 

@@ -23,7 +23,7 @@
   <section class="frame">
     <svg viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
       <title id="title">aws-tui S3, EMR Serverless, Glue, and Athena five-layer architecture</title>
-      <desc id="desc">S3, EMR Serverless, AWS Glue, and Amazon Athena flow through Textual view, VMx view model, service, domain, infrastructure, and external service boundaries. Domain adapters perform runtime AWS + filesystem I/O. Infrastructure owns sessions + SDK client construction and credentials, config, OS-backed stores. Content replacement must await hosted VM shutdown, then dispose outgoing VM. EMR log reads and explicit follow use a connection-owned S3/CloudWatch facade. Optional Peek uses NativeDuckDb for direct S3 reads without Athena execution; its extensions can require network access. Demo providers sit outside production layers and are selected only by composition.</desc>
+      <desc id="desc">For S3, EMR Serverless, AWS Glue, and Amazon Athena, Textual views bind to VMx view models; service plugins build those view models and use domain operations, which reach external services through infrastructure. Arrows point from a layer to a layer that it may import. Domain adapters perform runtime AWS + filesystem I/O. Infrastructure owns sessions + SDK client construction and credentials, config, OS-backed stores. Content replacement must await hosted VM shutdown, then dispose outgoing VM. EMR log reads and explicit follow use a connection-owned S3/CloudWatch facade. Optional Peek uses NativeDuckDb for direct S3 reads without Athena execution; its extensions can require network access. Demo providers sit outside production layers and are selected only by composition.</desc>
       <defs>
         <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
         <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#94a3b8"/></marker>
@@ -53,7 +53,7 @@
 
       <g fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)" data-route="orthogonal">
         <path d="M195 145V220"/><path d="M455 145V220"/><path d="M715 145V220"/><path d="M975 145V220"/>
-        <path d="M195 320V395"/><path d="M455 320V395"/><path d="M715 320V395"/><path d="M975 320V395"/>
+        <path d="M195 395V320"/><path d="M455 395V320"/><path d="M715 395V320"/><path d="M975 395V320"/>
         <path d="M195 450V525"/><path d="M455 450V525"/><path d="M715 450V525"/><path d="M975 450V525"/>
         <path d="M195 610V680"/><path d="M455 610V680"/><path d="M715 610V680"/><path d="M975 610V680"/>
         <path d="M195 740V810"/><path d="M455 740V810"/><path d="M715 740V810"/><path d="M975 740V810"/>

@@ -7,8 +7,9 @@ line-by-line through a compiled filter. Used by ``JobRunLogsVM``;
 not consumed elsewhere.
 
 S3 boto exceptions raised inside ``list_log_files`` and
-``stream_log`` are routed through the sibling
-:func:`aws_tui.domain.emr_serverless.map_boto_error` so they reach
+``stream_log`` are routed through ``_map_s3_error``, which maps S3's
+own error codes and then falls back to the sibling
+:func:`aws_tui.domain.emr_serverless.map_boto_error`, so they reach
 the VM as typed :class:`ProviderError` subclasses
 (``AuthRequiredError`` / ``ProviderUnreachableError`` /
 ``PermissionDeniedError`` / etc). Without that mapping the VM's
@@ -30,6 +31,7 @@ from enum import StrEnum
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Protocol
 
+import botocore.exceptions
 import regex  # type: ignore[import-untyped]
 
 from aws_tui.domain.emr_cloudwatch_logs import (
@@ -39,11 +41,47 @@ from aws_tui.domain.emr_cloudwatch_logs import (
     read_cloudwatch_events,
 )
 from aws_tui.domain.emr_serverless import CloudWatchLogConfiguration, map_boto_error
-from aws_tui.domain.filesystem import ProviderError, ValidationError
+from aws_tui.domain.filesystem import (
+    NotFoundError,
+    PermissionDeniedError,
+    ProviderError,
+    ProviderUnreachableError,
+    ThrottledError,
+    ValidationError,
+)
 
 if TYPE_CHECKING:
     import aioboto3
     from botocore.config import Config as BotoConfig
+
+
+_S3_ERROR_CODES: dict[str, type[ProviderError]] = {
+    "AccessDenied": PermissionDeniedError,
+    "Forbidden": PermissionDeniedError,
+    "403": PermissionDeniedError,
+    "NoSuchBucket": NotFoundError,
+    "NoSuchKey": NotFoundError,
+    "NotFound": NotFoundError,
+    "404": NotFoundError,
+    "SlowDown": ThrottledError,
+    "ServiceUnavailable": ProviderUnreachableError,
+    "503": ProviderUnreachableError,
+}
+
+
+def _map_s3_error(exc: BaseException) -> ProviderError | None:
+    """Map an S3 log read failure, then fall back to the EMR mapper.
+
+    The EMR table knows only the ``...Exception`` codes of the EMR
+    Serverless API. S3 reports ``AccessDenied``, ``NoSuchBucket`` and
+    ``SlowDown`` instead, which that table would turn into a generic error.
+    """
+    if isinstance(exc, botocore.exceptions.ClientError):
+        error = exc.response.get("Error", {})
+        cls = _S3_ERROR_CODES.get(str(error.get("Code", "")))
+        if cls is not None:
+            return cls(error.get("Message") or str(exc))
+    return map_boto_error(exc)
 
 
 class FilterMode(StrEnum):
@@ -296,7 +334,7 @@ async def list_log_files(
                     )
                 seen_tokens.add(next_token)
     except Exception as exc:
-        mapped = map_boto_error(exc)
+        mapped = _map_s3_error(exc)
         if mapped is None:
             raise
         raise mapped from exc
@@ -484,7 +522,7 @@ async def stream_log(
         # ``ProviderError`` catch can route via map_provider_error.
         raise
     except Exception as exc:
-        mapped = map_boto_error(exc)
+        mapped = _map_s3_error(exc)
         if mapped is None:
             raise
         raise mapped from exc

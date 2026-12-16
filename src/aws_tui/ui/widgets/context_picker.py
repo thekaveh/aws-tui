@@ -218,7 +218,8 @@ class ContextPicker(Widget, can_focus=True):
         self._warning = warning and not error
         self._error = error
         self.disabled = disabled
-        self.tooltip = tooltip
+        # Textual renders a string tooltip as markup; callers may pass provider text.
+        self.tooltip = escape_markup(tooltip) if tooltip is not None else None
         self.set_class(loading, "-loading")
         self.set_class(disabled, "-disabled")
         self.set_class(self._warning, "-warning")

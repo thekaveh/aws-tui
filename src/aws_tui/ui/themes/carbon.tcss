@@ -256,15 +256,27 @@ ModalButton {
     text-style: bold;
     margin: 0 1;
 }
+/* Keep :hover selectors out of the .-focused rule sets. Textual gives a
+   hover style to every widget that shares a selector name with a rule set
+   that contains :hover, and the focused file pane also has -focused. Each
+   pointer move would then restyle that pane and all of its rows (#767). */
 ModalButton:hover,
+ModalButton.-primary:hover {
+    background: $bg-elev;
+    border: round $accent;
+    color: $accent;
+}
 ModalButton.-focused,
-ModalButton.-primary:hover,
 ModalButton.-primary.-focused {
     background: $bg-elev;
     border: round $accent;
     color: $accent;
 }
-ModalButton.-danger:hover,
+ModalButton.-danger:hover {
+    background: $bg-elev;
+    border: round $danger;
+    color: $danger;
+}
 ModalButton.-danger.-focused {
     background: $bg-elev;
     border: round $danger;

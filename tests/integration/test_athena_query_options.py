@@ -6,7 +6,7 @@ from textual.widgets import Input, Static, Switch
 
 from aws_tui.domain.query import QueryState
 from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import capture_ui, focus_and_settle, wait_until
 from tests.integration.test_athena_page import _mounted_athena_app
 
 
@@ -133,7 +133,6 @@ async def test_cutoff_from_another_workgroup_is_not_displayed_as_current(tmp_pat
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_actual_demo_reuse_submission_and_modal_fit_at_supported_sizes(tmp_path, size):
-    from pathlib import Path
 
     from textual.widgets import TextArea
 
@@ -170,7 +169,7 @@ async def test_actual_demo_reuse_submission_and_modal_fit_at_supported_sizes(tmp
             assert apply.region.bottom <= size[1]
             assert apply.region.x >= 0
             assert apply.region.right <= size[0]
-            Path(f"/tmp/aws-tui-257-modal-{size[0]}.svg").write_text(app.export_screenshot())
+            capture_ui(app, "query-options-modal")
             modal.query_one("#athena-reuse-enabled", Switch).value = True
             await focus_and_settle(apply)
             await pilot.press("enter")

@@ -494,6 +494,50 @@ async def test_credential_recovery_returns_active_read_state_without_mutation() 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("denied", ["statistics", "partitions"])
+async def test_a_secondary_catalog_denial_does_not_fail_readiness(denied: str) -> None:
+    """A policy without the statistics or partitions action made --service glue
+    launch and credential recovery fail although the credentials worked."""
+    from tests.unit.vm.glue._fake_glue import InMemoryGlue, _seed_glue
+
+    class Denied(InMemoryGlue):
+        async def get_column_statistics(self, ref, columns):  # type: ignore[no-untyped-def]
+            if denied == "statistics":
+                raise PermissionDeniedError("glue:GetColumnStatisticsForTable denied")
+            return await super().get_column_statistics(ref, columns)
+
+        async def list_partitions_page(self, ref, *, start_token=None):  # type: ignore[no-untyped-def]
+            if denied == "partitions":
+                raise PermissionDeniedError("glue:GetPartitions denied")
+            return await super().list_partitions_page(ref, start_token=start_token)
+
+    page = make_page_vm(_seed_glue(Denied()))
+    await page.setup()
+    secondary = (
+        page.catalog.statistics_state if denied == "statistics" else page.catalog.partitions_state
+    )
+    assert secondary is PaneState.FORBIDDEN
+    assert page.credential_recovery_state() in {PaneState.IDLE, PaneState.EMPTY}
+    page.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_credential_failure_on_statistics_still_fails_readiness() -> None:
+    from aws_tui.domain.filesystem import AuthRequiredError
+    from tests.unit.vm.glue._fake_glue import _seed_glue
+
+    class Expired(InMemoryGlue):
+        async def get_column_statistics(self, ref, columns):  # type: ignore[no-untyped-def]
+            raise AuthRequiredError("token expired")
+
+    page = make_page_vm(_seed_glue(Expired()))
+    await page.setup()
+    assert page.catalog.statistics_state is PaneState.AUTH_REQUIRED
+    assert page.credential_recovery_state() is PaneState.AUTH_REQUIRED
+    page.dispose()
+
+
+@pytest.mark.asyncio
 async def test_empty_catalog_refresh_clears_selection_data_notifications_and_store() -> None:
     fake = seeded_glue()
     store = ServiceSelectionStore()

@@ -1388,6 +1388,38 @@ async def test_table_detail_denial_does_not_strand_sibling_panes_loading() -> No
 
 
 @pytest.mark.asyncio
+async def test_a_good_partition_page_after_a_failed_one_returns_the_pane_to_rows() -> None:
+    """load_more_partitions never cleared ERROR, unlike tables and databases."""
+
+    class FlakyPartitions(InMemoryGlue):
+        failures = 1
+
+        async def list_partitions_page(self, ref, *, start_token: str | None = None):
+            if start_token is not None and self.failures:
+                self.failures -= 1
+                raise RuntimeError("temporary failure")
+            return await super().list_partitions_page(ref, start_token=start_token)
+
+    fake = FlakyPartitions()
+    table = fake.add_table("analytics", "events")
+    fake.add_partition(table.ref, "2026-07-24")
+    fake.add_partition(table.ref, "2026-07-25")
+    fake.partition_page_size = 1
+    vm = make_catalog_vm(fake)
+    await vm.setup()
+    await vm.select_database("analytics")
+    await vm.select_table("events")
+
+    await vm.load_more_partitions()
+    assert vm.partitions_state is PaneState.ERROR
+
+    await vm.load_more_partitions()
+    assert vm.partitions_state is PaneState.IDLE
+    assert vm.partitions_error_text is None
+    assert len(vm.partitions) == 2
+
+
+@pytest.mark.asyncio
 async def test_catalog_load_more_unexpected_errors_are_scoped_and_redacted() -> None:
     class BrokenNextPages(InMemoryGlue):
         async def list_databases_page(

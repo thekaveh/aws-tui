@@ -584,8 +584,11 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         self.job_run_detail.set_summary(self.job_runs.selected_summary)
         # Retarget immediately so a failed detail read cannot leave the
         # previously selected run's logs visible beside the new selection.
-        self.job_run_logs.set_target(application_id, run_id, None, metadata_known=False)
+        # Re-selecting the run the logs already show (Enter or a click on the
+        # selected row) must not clear its loaded lines or stop follow.
         target = (application_id, run_id)
+        if (self.job_run_logs.application_id, self.job_run_logs.job_run_id) != target:
+            self.job_run_logs.set_target(application_id, run_id, None, metadata_known=False)
         if not await self._run(self.job_run_detail.refresh):
             return
         if (self.applications.selected_id, self.job_run_detail._job_run_id) != target:
@@ -696,12 +699,17 @@ class EmrServerlessPageVM(IsolatedComponentVM):
             if self.applications.selected_id != snapshot.application_id:
                 await self.select_application(snapshot.application_id)
         if snapshot.job_run_id is not None:
-            while (
-                not any(run.job_run_id == snapshot.job_run_id for run in self.job_runs.runs)
-                and self.job_runs.has_more
-            ):
-                await self.load_more_job_runs()
-            if not any(run.job_run_id == snapshot.job_run_id for run in self.job_runs.runs):
+            # The snapshot's selection may be a run the state filter hides, so
+            # search every loaded run rather than the filtered list.
+            while not self.job_runs.has_loaded_run(snapshot.job_run_id) and self.job_runs.has_more:
+                # Stop when the page closed or the read failed; either way the
+                # loop would otherwise repeat without progress.
+                if (
+                    not await self._run(self.job_runs.load_more)
+                    or self.job_runs.state is PaneState.ERROR
+                ):
+                    return PaneState.ERROR
+            if not self.job_runs.has_loaded_run(snapshot.job_run_id):
                 return PaneState.ERROR
             if self.job_runs.selected_id != snapshot.job_run_id:
                 await self.select_job_run(snapshot.job_run_id)

@@ -20,8 +20,9 @@ from typing import Any, Literal, TypeVar
 
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal
-from textual.events import Click
+from textual.events import Click, DescendantFocus
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Static
 from vmx import (
     DialogService,
@@ -76,8 +77,8 @@ class ConfirmModal(ModalScreen[bool]):
         #
         # The class that lights up the button visually (``-focused``)
         # is NOT applied on mount — both buttons start looking
-        # deselected. The user must hover (CSS ``:hover``) or press
-        # an arrow / Tab to make the focus visible. The logical
+        # deselected. The user must press an arrow key or Tab to make
+        # the focus visible; hovering only paints the button. The logical
         # default is still kept here so a reflex Enter still routes
         # to the safe side without any navigation, but it doesn't
         # paint a "this button is selected" border at mount time
@@ -85,6 +86,9 @@ class ConfirmModal(ModalScreen[bool]):
         # as "both selected" at a glance.
         self._focused_button_id: str = "cancel" if request.danger else "confirm"
         self._focus_visible: bool = False
+        # Becomes True once the mount-time focus lands on the logical default;
+        # Textual's automatic first focus may land on another button before it.
+        self._mount_focus_settled = False
         if request.danger:
             self.add_class("-danger")
 
@@ -140,6 +144,45 @@ class ConfirmModal(ModalScreen[bool]):
         # default. The custom ``-focused`` class remains hidden until the user
         # navigates, so this does not reintroduce the old double-selection look.
         self._focus_button_widget()
+
+    def focus_next(self, selector: str | type[Any] = "*") -> Widget | None:
+        """Move real focus as Textual does, then show it as the dialog's choice.
+
+        The app's priority Tab binding calls ``screen.focus_next()``, so the
+        ``tab`` binding above never runs in the real app. Before, Tab moved real
+        focus to Confirm while the dialog still showed no choice, and Enter
+        pressed the focused Confirm button.
+        """
+        return self._show_focused_choice(super().focus_next(selector))
+
+    def focus_previous(self, selector: str | type[Any] = "*") -> Widget | None:
+        """Shift+Tab counterpart of :meth:`focus_next`."""
+        return self._show_focused_choice(super().focus_previous(selector))
+
+    def on_descendant_focus(self, event: DescendantFocus) -> None:
+        """Show a choice that focus reached another way, such as a mouse press.
+
+        A press on a button that is released elsewhere focuses it without a
+        Click, and Enter then presses it. Focus events during mount are ignored
+        until focus lands on the logical default, which stays hidden. Once a
+        choice is shown, the user is navigating, so focus is always followed.
+        """
+        widget = event.widget
+        if not isinstance(widget, _ModalButton):
+            return
+        if not self._focus_visible and widget.button_id == self._focused_button_id:
+            self._mount_focus_settled = True
+            return
+        if self._mount_focus_settled or self._focus_visible:
+            self._show_focused_choice(widget)
+
+    def _show_focused_choice(self, widget: Widget | None) -> Widget | None:
+        if isinstance(widget, _ModalButton):
+            self._focus_visible = True
+            self._focused_button_id = widget.button_id
+            for button in self.query(_ModalButton):
+                button.set_class(button is widget, "-focused")
+        return widget
 
     def action_cancel(self) -> None:
         if self._answered:

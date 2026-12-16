@@ -113,7 +113,8 @@ Scopes follow the layer names (`infra`, `domain`, `vm`, `services`, `ui`, `app`,
 - Verification runs locally. Run applicable tests, `uv run pre-commit run --all-files`,
   and `make docs-check` before merging. Validate package changes with
   `uv build --no-build-isolation`, `uv run python -m scripts.check_dist dist/`,
-  and `uv run twine check dist/*`. Record results and platform limitations in
+  and `uv run twine check dist/*`. Remove an old `dist/` first: `uv build` adds
+  to it, and both checks read every artifact there. Record results and platform limitations in
   the PR. Snapshot test changes need explicit review of the goldens diff.
 - GitHub Actions workflows are manual-only; pushes, pull requests, and tags do
   not start hosted checks. Do not dispatch workflows during local-only work.

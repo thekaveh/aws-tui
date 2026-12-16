@@ -59,6 +59,7 @@ class GuardedRemote:
     )
     _CAPABILITIES = (
         "list",
+        "list_for_browse",
         "stat",
         "read_stream",
         "verify_directory",

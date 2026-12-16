@@ -6,6 +6,7 @@ import sqlglot
 from sqlglot import Dialect, TokenType, exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.tokens import Tokenizer
 
 from aws_tui.domain.data_catalog import TableRef
 from aws_tui.domain.filesystem import ValidationError
@@ -15,6 +16,93 @@ _EXPLAIN_FORMATS = frozenset({"GRAPHVIZ", "JSON", "TEXT"})
 _EXPLAIN_TYPES = frozenset({"DISTRIBUTED", "IO", "LOGICAL", "VALIDATE"})
 _SHOW_SCOPE_TOKENS = frozenset({TokenType.FROM, TokenType.IN})
 _DESCRIBE_DOLLAR_SELECTORS = frozenset({"$elem$", "$key$", "$value$"})
+
+
+def _comments_depend_on_nesting(sql: str) -> bool:
+    """Whether a comment ends at a different place when block comments nest.
+
+    Athena's engines differ: Trino comments do not nest, and DuckDB and recent
+    Hive comments do. At every ``/*`` this compares where each kind of reader
+    ends the comment. It ignores quoting, because the engines quote differently,
+    so an opener inside a string is checked too. A comment that never ends for a
+    nesting engine is no risk, because that engine rejects the whole text.
+    """
+    if sql.count("/*") < 2:
+        return False
+    length = len(sql)
+    # nested_end[i] is where a nesting reader ends a comment whose body is at i.
+    nested_end: list[int | None] = [None] * (length + 1)
+    for index in range(length - 2, -1, -1):
+        if sql.startswith("*/", index):
+            nested_end[index] = index + 2
+        elif sql.startswith("/*", index):
+            inner_end = nested_end[index + 2]
+            nested_end[index] = None if inner_end is None else nested_end[inner_end]
+        else:
+            nested_end[index] = nested_end[index + 1]
+    opener = sql.find("/*")
+    while opener != -1:
+        body = opener + 2
+        ending = nested_end[body]
+        if ending is not None and ending != sql.find("*/", body) + 2:
+            return True
+        opener = sql.find("/*", opener + 1)
+    return False
+
+
+def _is_escape_string(sql: str, quote: int) -> bool:
+    """Whether the string at ``quote`` is DuckDB's ``E'...'`` form, not ``DATE'...'``."""
+    if not sql.startswith("'", quote) or sql[max(quote - 1, 0) : quote] not in {"e", "E"}:
+        return False
+    before = sql[max(quote - 2, 0) : quote - 1]
+    return not (before.isalpha() or before == "_")
+
+
+def _is_skipped_text(sql: str, position: int, end: int) -> bool:
+    """Whether every Athena engine skips ``sql[position:end]``.
+
+    That is whitespace, line comments, and block comments that end at the first
+    closer. This scans forward only: a regular expression could backtrack into
+    another reading, and took exponential time on a dashed header.
+    """
+    while position < end:
+        if sql[position].isspace():
+            position += 1
+        elif sql.startswith("--", position):
+            while position < len(sql) and sql[position] not in "\r\n":
+                position += 1
+        elif sql.startswith("/*", position):
+            closer = sql.find("*/", position + 2)
+            if closer == -1:
+                return False
+            position = closer + 2
+        else:
+            return False
+    return position == end
+
+
+def _has_unread_text(sql: str, tokens: list[sqlglot.Token]) -> bool:
+    """Whether the tokens leave out text that an engine would read.
+
+    The policy validates tokens, so text that the tokenizer skips is never
+    checked. sqlglot skips ``{# #}`` and does not always end nested comments
+    where an engine does.
+    """
+    position = 0
+    for index, token in enumerate(tokens):
+        start, end = token.start, token.end + 1
+        if index == 1 and tokens[0].token_type in Tokenizer.COMMANDS:
+            # EXPLAIN and SHOW keep their body as one raw string, whose span is
+            # wrong. The caller tokenizes the body again and checks it here.
+            body = sql[position:]
+            start = position + len(body) - len(body.lstrip())
+            end = start + len(token.text)
+            if sql[start:end] != token.text:
+                return True
+        if not _is_skipped_text(sql, position, start):
+            return True
+        position = end
+    return not _is_skipped_text(sql, position, len(sql))
 
 
 class QueryRejectedError(ValidationError):
@@ -117,6 +205,10 @@ class ReadOnlySqlPolicy:
         normalized = sql.strip()
         if not normalized:
             raise QueryRejectedError("query is empty")
+        if _comments_depend_on_nesting(normalized):
+            # For example, in ``/* /* */ DROP TABLE t -- */ DESCRIBE x`` a nesting
+            # reader sees DESCRIBE and any other reader sees DROP TABLE.
+            raise QueryRejectedError("nested block comments are not allowed")
 
         cursor = _TokenCursor(self._tokenize(normalized), normalized)
         statement = cursor.peek()
@@ -124,6 +216,7 @@ class ReadOnlySqlPolicy:
             self._validate_describe_tokens(cursor)
             return normalized
 
+        self._reject_unknown_characters(cursor.tokens)
         statements = self._parse(normalized)
         if len(statements) != 1 or statements[0] is None:
             raise QueryRejectedError("exactly one read-only statement is required")
@@ -294,6 +387,10 @@ class ReadOnlySqlPolicy:
             # fail-closed gate in front of every execution, so an escape here
             # reached Textual's ``_handle_exception`` and tore the app down.
             raise QueryRejectedError("query is nested too deeply to validate") from None
+        except Exception:
+            # sqlglot raises plain errors such as AttributeError on some malformed
+            # text, for example ``SELECT {:}``. Those must refuse it as well.
+            raise QueryRejectedError("query could not be parsed as Athena SQL") from None
 
     def _validate_expression(self, expression: exp.Expr) -> None:
         if isinstance(expression, (exp.Select, exp.SetOperation)):
@@ -481,6 +578,7 @@ class ReadOnlySqlPolicy:
             self._validate_describe_tokens(cursor)
             return
 
+        self._reject_unknown_characters(tokens[cursor.index :])
         explained = self._parse(body[statement.start :])
         if len(explained) != 1 or explained[0] is None:
             raise QueryRejectedError("EXPLAIN form is not read-only")
@@ -507,9 +605,18 @@ class ReadOnlySqlPolicy:
             if not cursor.consume_type(TokenType.COMMA):
                 raise QueryRejectedError("EXPLAIN option is not read-only")
 
+    def _reject_unknown_characters(self, tokens: list[sqlglot.Token]) -> None:
+        """Refuse characters outside Trino's grammar, such as a backtick.
+
+        DuckDB reads backticks as quotes, so a quote between them could hide a
+        statement. ``DESCRIBE`` and ``SHOW`` allow backticks and check them.
+        """
+        if any(token.token_type is TokenType.UNKNOWN for token in tokens):
+            raise QueryRejectedError("query contains a character that Athena SQL does not use")
+
     def _tokenize(self, sql: str) -> list[sqlglot.Token]:
         try:
-            return [
+            tokens = [
                 token
                 for token in Dialect.get_or_raise("athena").tokenizer().tokenize(sql)
                 if token.token_type is not TokenType.HIVE_TOKEN_STREAM
@@ -518,6 +625,17 @@ class ReadOnlySqlPolicy:
             raise QueryRejectedError("query could not be parsed as Athena SQL") from None
         except RecursionError:
             raise QueryRejectedError("query is nested too deeply to validate") from None
+        if _has_unread_text(sql, tokens):
+            raise QueryRejectedError("query contains text that cannot be validated")
+        # DuckDB reads $$...$$ and E'...' as strings that Trino and Hive end
+        # elsewhere, so either could hide a statement. Trino uses neither.
+        for token in tokens:
+            if token.token_type is TokenType.STRING:
+                if _is_escape_string(sql, token.start):
+                    raise QueryRejectedError("escape strings such as E'...' are not allowed")
+            elif token.token_type is not TokenType.IDENTIFIER and "$" in token.text:
+                raise QueryRejectedError("dollar-quoted text is not allowed")
+        return tokens
 
     def _reject_write_nodes(self, expression: exp.Expr) -> None:
         forbidden = (

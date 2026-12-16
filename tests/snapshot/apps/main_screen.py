@@ -32,6 +32,7 @@ from aws_tui.vm.file_manager.transfers_vm import TransfersVM
 from aws_tui.vm.messages import TransferState
 from aws_tui.vm.nav_menu_vm import NavMenuVM as ServicesMenuVM
 from aws_tui.vm.services_protocol import ServiceDescriptor, ServiceRegistry
+from tests.helpers import temporary_directory
 from tests.snapshot.apps._seed import seed_left, seed_right
 
 
@@ -168,10 +169,8 @@ class MainScreenApp(App[None]):
         self._menu_vm.construct()
 
         # Now seed FS and build dual pane VM.
-        import tempfile
-        from pathlib import Path
 
-        self._journal_dir = Path(tempfile.mkdtemp(prefix="aws-tui-snap-"))
+        self._journal_dir = temporary_directory("aws-tui-snap-")
         left_fs = await seed_left()
         right_fs = await seed_right()
         left = PaneVM(

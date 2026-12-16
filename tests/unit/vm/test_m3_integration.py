@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 from vmx import NULL_DISPATCHER, ComponentVM, ConstructionStatus
@@ -71,7 +70,7 @@ def _minio_conn() -> Connection:
     )
 
 
-async def test_m3_full_lifecycle() -> None:
+async def test_m3_full_lifecycle(tmp_path: Path) -> None:
     """Compose the whole shell against fakes, drive a few transitions."""
     registry = ServiceRegistry()
     s3 = _CountingService("s3", supports_kind=("aws", "s3-compatible"))
@@ -79,12 +78,11 @@ async def test_m3_full_lifecycle() -> None:
     registry.register(s3)
     registry.register(ec2)
 
-    log_dir = tempfile.mkdtemp(prefix="awsTuiTest-log-")
     root = RootVM(
         registry=registry,
         keymap=KeymapStore(),
         theme=ThemeStore(),
-        log=LogSink(base_dir=Path(log_dir)),
+        log=LogSink(base_dir=tmp_path / "log"),
         dispatcher=NULL_DISPATCHER,
     )
     root.construct()

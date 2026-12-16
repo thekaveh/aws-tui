@@ -77,8 +77,9 @@ Drop a full `.tcss` file under `<config-dir>/themes/<name>.tcss` and select
 it with `t` or `:` then **Theme picker**. A full replacement bypasses the built-in composition. Use a repository checkout to compose the raw built-in theme, then the shared operational layer, in that file:
 
 ```bash
-# Linux shown; see docs/platforms.md for the macOS and Windows locations.
-THEME_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/aws-tui/themes"
+# Ask aws-tui for its own config folder. On macOS, do not create
+# ~/.config/aws-tui by hand: aws-tui then reads that empty folder instead.
+THEME_DIR="$(uv run python -c 'from aws_tui.infra.paths import config_home; print(config_home() / "themes")')"
 mkdir -p "$THEME_DIR"
 cat src/aws_tui/ui/themes/carbon.tcss \
     src/aws_tui/ui/themes/operational-panes.tcss \
@@ -89,6 +90,17 @@ cat src/aws_tui/ui/themes/carbon.tcss \
 styling that built-in themes receive automatically. Per-theme dynamic entries
 such as `theme switch ▸ voidline` remain deferred and are not a way to select
 a custom theme.
+
+### 3.3. Hover styles
+Do not put `:hover` on `Pane`, `DualPane`, `#pane-body`, `Screen` or any other
+container of the file rows. On each pointer move, Textual restyles the hovered
+widget and every row in it, so a large folder stops responding while the pointer
+moves. `:hover` on `.entry-row` itself is fine.
+
+Textual treats a widget as hover-styled when it has a type, class or ID from the
+last part of any selector in a rule set that uses `:hover`. Keep those names off
+row containers. For example, `ModalButton:hover, ModalButton.-focused` makes the
+focused file pane hover-styled, because that pane also has the `-focused` class.
 
 ## 4. Palette tokens
 The Carbon palette uses these tokens:

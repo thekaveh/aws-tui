@@ -2,8 +2,8 @@
 
 Each snapshot test parametrizes itself across every built-in theme
 via ``@pytest.mark.parametrize("theme", THEMES)`` and pins the terminal
-to ``TERMINAL_SIZE``. The M5 plan keeps this tier on Python 3.12 /
-Ubuntu only (rendering-tolerance reasons).
+to ``TERMINAL_SIZE``. The manual CI snapshot job runs it on Python 3.12 on
+Ubuntu and macOS.
 """
 
 from __future__ import annotations

@@ -25,6 +25,7 @@ from aws_tui.vm.service_source_vm import (
 GlueView: TypeAlias = Literal["catalog", "jobs", "crawlers"]
 _VIEWS = frozenset({"catalog", "jobs", "crawlers"})
 _SUCCESS_STATES = frozenset({PaneState.IDLE, PaneState.EMPTY})
+_CREDENTIAL_OR_NETWORK_STATES = frozenset({PaneState.AUTH_REQUIRED, PaneState.UNREACHABLE})
 _RECOVERY_FAILURE_STATES = frozenset(
     {
         PaneState.AUTH_REQUIRED,
@@ -314,12 +315,18 @@ class GluePageVM(IsolatedComponentVM):
         """Return the terminal state of the currently restored read-only surface."""
         states: tuple[PaneState, ...]
         if self._active_view == "catalog":
+            # Partitions and column statistics need their own IAM actions and
+            # show their own pane errors. Only a credential or network failure
+            # there means the credentials still fail.
             states = (
                 self.catalog.databases_state,
                 self.catalog.tables_state,
                 self.catalog.detail_state,
-                self.catalog.partitions_state,
-                self.catalog.statistics_state,
+                *(
+                    state
+                    for state in (self.catalog.partitions_state, self.catalog.statistics_state)
+                    if state in _CREDENTIAL_OR_NETWORK_STATES
+                ),
             )
             fallback = self.catalog.state
         elif self._active_view == "jobs":
