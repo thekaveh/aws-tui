@@ -19,7 +19,7 @@ from aws_tui.ui.widgets.confirm_modal import ask_with_scratch_confirmation
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
 from aws_tui.vm.athena.page_vm import AthenaPageVM
 from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
-from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM
+from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 
 DraftModalResult = Literal["restored", "closed"]
 
@@ -263,6 +263,10 @@ class AthenaDraftsModal(DeferredWorkerMixin, ModalScreen[DraftModalResult]):
                     lambda: self._confirm("Replace unsaved SQL?"),
                 )
                 if restored and self.is_mounted:
+                    if self._focus_coordinator is not None:
+                        # The app returns focus to this slot. Without it, the app and the page
+                        # disagree, and the Drafts button took the focus back from the editor.
+                        self._focus_coordinator.set_underlying_slot(FocusSlot.ATHENA_PRIMARY)
                     self.dismiss("restored")
             elif identity == "athena-drafts-delete" and selected is not None:
                 if await self._confirm("Delete this local draft?", danger=True):
