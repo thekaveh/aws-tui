@@ -21,3 +21,6 @@ class ConnectionDiscoveryDisplay(Protocol):
 
     @property
     def invalid_sources(self) -> tuple[str, ...]: ...
+
+    @property
+    def config_error(self) -> str | None: ...

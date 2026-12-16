@@ -11,6 +11,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Changed
 
+- `config.toml` refuses a key or table that aws-tui does not know, and the setup screen and Settings name it. Before, a misspelled `protected` was ignored and the connection stayed unprotected. A file with extra keys must be repaired once; keep notes as `#` comments.
+- A change made in the app keeps the comments and layout of `config.toml`. Before, every save rewrote the file without them.
 - Remove unused file-manager request commands and orphan signals. Navigation, copy, move and delete retain their existing behavior.
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 

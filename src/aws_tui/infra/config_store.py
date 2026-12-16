@@ -12,6 +12,7 @@ leaves the original file untouched.
 from __future__ import annotations
 
 import contextlib
+import difflib
 import errno
 import importlib
 import math
@@ -34,9 +35,38 @@ from aws_tui.infra.connection_validation import validate_endpoint_url
 from aws_tui.infra.paths import config_home
 from aws_tui.infra.redaction import safe_endpoint_display
 from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
+from aws_tui.infra.toml_edit import TablePath, edit_toml
 
 #: The two supported connection kinds.
 VALID_KINDS: Final[frozenset[str]] = frozenset({"aws", "s3-compatible"})
+
+_ROOT_KEYS: Final = frozenset({"athena", "connections", "defaults", "keybindings"})
+_CONNECTION_KEYS: Final = frozenset(
+    {
+        "access_key_id",
+        "credentials",
+        "endpoint_url",
+        "force_path_style",
+        "kind",
+        "profile",
+        "protected",
+        "region",
+        "secret_access_key",
+        "session_token",
+        "verify_tls",
+    }
+)
+_DEFAULTS_KEYS: Final = frozenset({"connection", "theme"})
+_ATHENA_KEYS: Final = frozenset({"sql_drafts"})
+# The value that means the same as leaving the key out. An edit that returns a setting to its
+# default writes this, so the line and its comment stay.
+_DEFAULT_VALUES: Final[dict[str, object]] = {
+    "force_path_style": False,
+    "protected": False,
+    "sql_drafts": False,
+    "theme": "carbon",
+    "verify_tls": True,
+}
 _DEFAULT_LOCK_TIMEOUT: Final[float] = 5.0
 _LOCK_POLL_INTERVAL: Final[float] = 0.025
 
@@ -436,6 +466,7 @@ class ConfigStore:
 
     @staticmethod
     def _parse(raw: dict[str, Any]) -> Config:
+        _refuse_unknown_keys(raw, _ROOT_KEYS)
         connections: dict[str, ConnectionEntry] = {}
         raw_conns = raw.get("connections", {})
         if not isinstance(raw_conns, dict):
@@ -443,6 +474,7 @@ class ConfigStore:
         for name, body in raw_conns.items():
             if not isinstance(body, dict):
                 raise ConfigError(f"[connections.{name}] must be a table")
+            _refuse_unknown_keys(body, _CONNECTION_KEYS, table=f"connections.{name}")
             kind = body.get("kind")
             if not isinstance(kind, str) or kind not in VALID_KINDS:
                 raise ConfigError(
@@ -491,6 +523,7 @@ class ConfigStore:
         raw_defaults = raw.get("defaults", {})
         if not isinstance(raw_defaults, dict):
             raise ConfigError("[defaults] must be a table")
+        _refuse_unknown_keys(raw_defaults, _DEFAULTS_KEYS, table="defaults")
         default_connection = _optional_str_field(
             raw_defaults,
             field="connection",
@@ -522,6 +555,7 @@ class ConfigStore:
         raw_athena = raw.get("athena", {})
         if type(raw_athena) is not dict:
             raise ConfigError("[athena] must be a table")
+        _refuse_unknown_keys(raw_athena, _ATHENA_KEYS, table="athena")
         sql_drafts = raw_athena.get("sql_drafts", False)
         if type(sql_drafts) is not bool:
             raise ConfigError("[athena].sql_drafts must be a boolean")
@@ -644,7 +678,7 @@ class ConfigStore:
         with contextlib.suppress(OSError, NotImplementedError):
             self._path.parent.chmod(0o700)
         target = self._path.resolve()
-        payload = self._serialize(config)
+        payload = self._render(config)
 
         # Same-directory temp ensures os.replace is a true atomic rename.
         sweep_orphaned_stages(target.parent, ".config-", ".toml.tmp")
@@ -662,7 +696,7 @@ class ConfigStore:
                     os.close(tmp_fd)
                 raise
             with file as fh:
-                tomli_w.dump(payload, fh)
+                fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
             # Path.replace delegates to os.replace, so test patches on
@@ -679,6 +713,19 @@ class ConfigStore:
             with contextlib.suppress(FileNotFoundError):
                 tmp_path.unlink()
             raise
+
+    def _render(self, config: Config) -> bytes:
+        """Return the new file content, keeping the user's comments and layout where possible."""
+        try:
+            text = self._path.read_bytes().decode("utf-8")
+            current = self._parse(tomllib.loads(text))
+            edited = edit_toml(text, _tables(current), _tables(config), _DEFAULT_VALUES)
+            if self._parse(tomllib.loads(edited)) == config:
+                return edited.encode("utf-8")
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ConfigError):
+            # No file yet, or one that cannot be edited in place: write it from scratch.
+            pass
+        return tomli_w.dumps(self._serialize(config)).encode("utf-8")
 
     @staticmethod
     def _serialize(config: Config) -> dict[str, Any]:
@@ -813,6 +860,30 @@ class ConfigStore:
         if type(enabled) is not bool:
             raise ConfigError("[athena].sql_drafts must be a boolean")
         self._mutate(lambda cfg: replace(cfg, athena_sql_drafts=enabled))
+
+
+def _refuse_unknown_keys(
+    body: dict[str, Any], known: frozenset[str], *, table: str | None = None
+) -> None:
+    """Refuse a key that nothing reads, so a misspelled setting cannot pass as a working one."""
+    unknown = next((key for key in body if key not in known), None)
+    if unknown is None:
+        return
+    where = f"[{table}] has an unknown key" if table else "config.toml has an unknown table or key"
+    close = difflib.get_close_matches(unknown, sorted(known), n=1)
+    hint = f"did you mean {close[0]!r}?" if close else f"expected one of {', '.join(sorted(known))}"
+    raise ConfigError(f"{where} {unknown!r}; {hint}")
+
+
+def _tables(config: Config) -> dict[TablePath, dict[str, Any]]:
+    """Return the serialized config as one mapping per ``[table]`` of the file."""
+    raw = ConfigStore._serialize(config)
+    tables: dict[TablePath, dict[str, Any]] = {
+        ("connections", name): body for name, body in raw.pop("connections", {}).items()
+    }
+    # Only a connection can be removed. The other tables stay, empty if need be.
+    tables.update({(name,): raw.get(name, {}) for name in ("defaults", "keybindings", "athena")})
+    return tables
 
 
 def _bool_field(body: dict[str, Any], *, field: str, default: bool, table: str) -> bool:
