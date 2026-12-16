@@ -873,12 +873,18 @@ def test_ordinary_relations_and_scalar_functions_still_pass(sql: str) -> None:
         # The nested comment flips Athena's routing from Hive to Trino, so the
         # policy validated one odd identifier while Hive rules read DROP TABLE.
         "/* /* */ DESCRIBE `tb'` ; DROP TABLE t ; -- */ SELECT \"\\\", `'`",
+        # sqlglot does not nest these comments where an engine does. A nesting
+        # lexer such as DuckDB's runs the write.
+        "/*/* */ SELECT 1 -- */ DROP TABLE t",
+        "EXPLAIN /*/* */ SELECT * FROM t -- */ ANALYZE DELETE FROM t",
+        "/* /* /* */ SELECT 1 -- */* */ DROP TABLE t",
+        "/*+ /* */ SELECT 1 -- */ DELETE FROM t WHERE p <> E'\\''",
         # Only the Hive nesting reader tokenizes this; it reads ALTER TABLE.
         "/* /* */ SELECT '\\''` */ ALTER TABLE t DROP PARTITION (p = ' -- \\' ')",
     ],
 )
 def test_text_that_depends_on_comment_nesting_is_refused(sql: str) -> None:
-    """Hive rules nest block comments and Trino rules do not.
+    """DuckDB and recent Hive nest block comments, and Trino does not.
 
     In each case one reading is a read-only statement and the other is a
     write or a second statement, so the policy must not pick a reading.
@@ -897,10 +903,122 @@ def test_text_that_depends_on_comment_nesting_is_refused(sql: str) -> None:
         "DESCRIBE x /* trailing */",
         "SELECT a FROM t WHERE b LIKE '%/*%'",
         "/* reads s3://bucket/logs/* partitions */\nSELECT * FROM logs",
+        "/* reads s3://bucket/logs/* */ SELECT * FROM logs /* last week */",
+        "SELECT * FROM t WHERE p LIKE '%/*%' /* a */ AND 1 = 1 /* b */",
+        "SELECT 2*/* c */3 /* d *//* e */",
         "SELECT 1 /* /* */",
     ],
 )
 def test_comments_that_read_the_same_either_way_still_pass(sql: str) -> None:
+    assert ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH q AS (SELECT $$/*$$ AS a) DELETE FROM t -- */ AS a) SELECT 1 FROM q",
+        "WITH q AS (SELECT $x$/*$x$ AS a) DELETE FROM t -- */ AS a) SELECT 1 FROM q",
+        "EXPLAIN SELECT $$a$$",
+    ],
+)
+def test_dollar_quoted_text_is_refused(sql: str) -> None:
+    """DuckDB reads ``$$...$$`` as a string, which hid the comment opener."""
+    with pytest.raises(QueryRejectedError, match="dollar-quoted"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # sqlglot ends this comment after DROP TABLE; no engine does.
+        "/* /* *//*/*/ DROP TABLE t -- */ DESCRIBE x",
+        # A line comment must not end early to let the next line look like a comment.
+        "/* /* *//*/*/ -- */ /*\n DROP TABLE t -- */ DESCRIBE x",
+        # A dashed header once took exponential time here.
+        "-" * 200 + "\n{# model docs #}\nSELECT 1",
+        # sqlglot skips {# #}, and DuckDB reads a MAP key.
+        "WITH q AS (SELECT MAP {#1: 2} AS m) DELETE FROM t -- #} AS m) SELECT 1 FROM q",
+        "EXPLAIN SELECT {# x #} 1",
+        "SHOW TABLES {# x #}",
+        "SELECT 1 /* a */ {# b #}",
+    ],
+)
+def test_text_that_the_tokenizer_skips_is_refused(sql: str) -> None:
+    """The policy validates tokens, so skipped text was never checked."""
+    with pytest.raises(QueryRejectedError, match="text that cannot be validated"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH q AS (SELECT JOIN E'\\'' ) DELETE FROM t --' ) SELECT 1 FROM q",
+        "SELECT e'a'",
+        "SELECT 1E'x'",
+    ],
+)
+def test_escape_strings_are_refused(sql: str) -> None:
+    """DuckDB ends ``E'\\''`` one quote later than Trino does."""
+    with pytest.raises(QueryRejectedError, match="escape strings"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        '  -- lead\n\tSELECT "a b" /* m\nn */ FROM t ;',
+        "SELECT 1 -- c\r\nFROM t",
+        "EXPLAIN   (TYPE IO, FORMAT TEXT)  SELECT 1 /* x */ -- done",
+        "SHOW  PARTITIONS  db.t  -- all",
+        "SELECT DATE'2020-01-01', X'65683F', split(p, '\\'), '{# x #}' FROM t",
+    ],
+)
+def test_ordinary_layout_comments_and_typed_literals_still_pass(sql: str) -> None:
+    assert ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select release, count(*) from deploys group by release order by 2 desc",
+        "SELECT id AS release -- app version\nFROM deploys",
+        "-" * 200 + "\nSELECT 1\n" + "-" * 200,
+    ],
+)
+def test_command_words_as_names_and_dashed_headers_still_pass(sql: str) -> None:
+    """Only the first word can start a command whose body is one raw string."""
+    assert ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH q AS (SELECT 1 AS a, `'`) DELETE FROM t -- ') SELECT 1 FROM q",
+        "EXPLAIN SELECT 1 AS a, `x`",
+    ],
+)
+def test_backticks_are_refused_outside_describe_and_show(sql: str) -> None:
+    """DuckDB reads backticks as quotes, which hid the string opener."""
+    with pytest.raises(QueryRejectedError, match="character that Athena SQL does not use"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+def test_an_internal_parser_error_is_a_refusal() -> None:
+    """sqlglot raised AttributeError here, which escaped the policy."""
+    with pytest.raises(QueryRejectedError, match="could not be parsed"):
+        ReadOnlySqlPolicy().validate("SELECT {:}")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT "$path" FROM "db"."t$snapshots"',
+        "SELECT regexp_replace(a, '^x$', '$1'), '$5' FROM t -- costs $5",
+        "DESCRIBE orders payload.'$elem$'",
+        "DESCRIBE `a$b`",
+    ],
+)
+def test_dollar_signs_in_quoted_names_strings_and_comments_still_pass(sql: str) -> None:
     assert ReadOnlySqlPolicy().validate(sql)
 
 
