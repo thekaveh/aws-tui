@@ -1931,6 +1931,42 @@ async def test_same_context_snapshot_restore_is_fully_local() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("same_context", [True, False])
+async def test_a_restore_keeps_the_workgroup_settings_that_are_current_now(
+    same_context: bool,
+) -> None:
+    """A restore put back the settings saved with the snapshot over ones read a moment before.
+
+    After a credential recovery the page could show an old output location or scan limit, or call
+    a disabled workgroup enabled.
+    """
+    client = PageClient()
+    source = make_page_vm(client)
+    await source.setup()
+    if not same_context:
+        await source.select_workgroup("analysts")
+    snapshot = source.export_snapshot()
+    old = source.workgroup_detail
+    assert old is not None
+
+    read = client.get_workgroup
+
+    async def changed(workgroup: str) -> AthenaWorkgroupDetail:
+        detail = await read(workgroup)
+        return replace(detail, output_location="s3://moved/results/")
+
+    client.get_workgroup = changed  # type: ignore[method-assign]
+    destination = make_page_vm(client)
+    await destination.setup()
+    assert (destination.context == snapshot.context) is same_context
+
+    await destination.restore_snapshot(snapshot)
+
+    assert destination.context == snapshot.context
+    assert destination.workgroup_detail == replace(old, output_location="s3://moved/results/")
+
+
+@pytest.mark.asyncio
 async def test_same_context_snapshot_restores_after_failed_context_refresh_without_calls() -> None:
     client = PageClient()
     store = ServiceSelectionStore()
