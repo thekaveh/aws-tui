@@ -346,7 +346,7 @@ async def test_synchronous_mark_observer_cannot_redirect_confirmed_operation(
         redirected = []
 
         def redirect(_property):
-            if source.marked_entries and not redirected:
+            if any(entry.shows_mark for entry in source.entries) and not redirected:
                 redirected.append(True)
                 dual.switch_focus_command.execute()
 
