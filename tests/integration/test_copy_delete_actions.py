@@ -309,56 +309,98 @@ async def test_switching_to_settings_cancels_active_copy_worker(
         await asyncio.wait_for(fs.read_cancelled.wait(), timeout=2.0)
 
 
-@pytest.mark.asyncio
-async def test_delete_worker_does_not_cancel_an_in_flight_copy(
-    app_context_factory: AppContextBuilder,
-) -> None:
-    """Copy and delete must not share an exclusive worker group.
+class _HoldAlphaFS(InMemoryFS):
+    """Hold every read and delete of ``alpha.txt`` open until released."""
 
-    ``exclusive=True`` cancels the group's prior worker, and the copy worker
-    awaits the entire byte-streaming batch — so confirming a delete killed a
-    running transfer mid-batch, leaving a partial object at the destination.
-    ``_run_copy`` catches only ``Exception``, so the resulting ``CancelledError``
-    produced no toast and no log line either.
-    """
-    from aws_tui.app import (
-        _TRANSFER_COPY_GROUP,
-        _TRANSFER_DELETE_GROUP,
-        _TRANSFER_MUTATION_GROUP,
-        _TRANSFER_WORKER_GROUPS,
-    )
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.cancelled = False
 
-    assert _TRANSFER_COPY_GROUP != _TRANSFER_DELETE_GROUP
-    # The content-swap cancellation must still reach both.
-    assert set(_TRANSFER_WORKER_GROUPS) == {
-        _TRANSFER_COPY_GROUP,
-        _TRANSFER_DELETE_GROUP,
-        _TRANSFER_MUTATION_GROUP,
-    }
-    assert len(set(_TRANSFER_WORKER_GROUPS)) == 3
-
-    cancelled: list[str] = []
-
-    async def _long(name: str) -> None:
+    async def _hold(self, path: PathRef) -> None:
+        if path.name != "alpha.txt":
+            return
+        self.started.set()
         try:
-            await asyncio.sleep(5)
+            await self.release.wait()
         except asyncio.CancelledError:
-            cancelled.append(name)
+            self.cancelled = True
             raise
 
-    app = AwsTuiApp(app_context_factory(fs=await _seed_left()))
-    async with app.run_test(size=(120, 40)):
-        app.run_worker(_long("copy"), exclusive=True, group=_TRANSFER_COPY_GROUP)
-        await asyncio.sleep(0)
-        app.run_worker(_long("delete"), exclusive=True, group=_TRANSFER_DELETE_GROUP)
-        await asyncio.sleep(0.05)
+    async def read_stream(
+        self, path: PathRef, *, chunk_size: int = 8 * 1024 * 1024
+    ) -> AsyncIterator[bytes]:
+        await self._hold(path)
+        return await super().read_stream(path, chunk_size=chunk_size)
 
-        assert cancelled == [], "a delete must not cancel an in-flight copy"
+    async def delete(self, path: PathRef) -> None:
+        await self._hold(path)
+        await super().delete(path)
 
-        # Exclusivity within a single group is retained.
-        app.run_worker(_long("copy-2"), exclusive=True, group=_TRANSFER_COPY_GROUP)
-        await asyncio.sleep(0.05)
-        assert cancelled == ["copy"]
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["c", "d"], ids=["copy", "delete"])
+@pytest.mark.parametrize("first", ["c", "d"], ids=["copy", "delete"])
+async def test_a_second_operation_runs_beside_the_first_and_acts_on_its_own_row(
+    app_context_factory: AppContextBuilder, first: str, second: str
+) -> None:
+    """A second copy or delete cancelled the running one mid-batch.
+
+    It also has to act on the row under the cursor. With nothing selected the first operation
+    shows its own row as marked, and that must not be read as the user's selection.
+    """
+    fs = _HoldAlphaFS()
+    await fs.write_stream(PathRef(("alpha.txt",)), _stream(b"alpha-content"))
+    await fs.write_stream(PathRef(("beta.txt",)), _stream(b"beta"))
+    ctx = app_context_factory(fs=fs)
+    _use_injected_s3_connection(ctx)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _wait_until_entry_rows(app)
+        dual = ctx.root_vm.content_host.current
+        assert isinstance(dual, DualPaneVM)
+        source, destination = dual.focused_pane, dual.other_pane
+
+        def select(name: str) -> None:
+            names = [entry.name for entry in source.filtered_entries]
+            source.move_cursor_to(names.index(name))
+
+        async def run(key: str, name: str) -> None:
+            select(name)
+            await pilot.press(key)
+            await wait_until(
+                lambda: isinstance(app.screen, ConfirmModal), what="the confirmation to open"
+            )
+            assert name in " ".join(str(node.render()) for node in app.screen.query(Static))
+            if key == "d":
+                await pilot.press("right")
+                await wait_until(
+                    lambda: (
+                        isinstance(app.focused, ModalButton) and app.focused.button_id == "confirm"
+                    ),
+                    what="the delete button to be chosen",
+                )
+            await pilot.press("enter")
+
+        await run(first, "alpha.txt")
+        await asyncio.wait_for(fs.started.wait(), timeout=2.0)
+        assert source.marked_entries == (), "a running operation is not the user's selection"
+
+        await run(second, "beta.txt")
+        if second == "c":
+            await _wait_until_names(destination.provider, contains="beta.txt")
+        names = await _wait_until_names(fs, omits="beta.txt" if second == "d" else None)
+        assert ("beta.txt" in names) is (second == "c")
+        assert "alpha.txt" in names, "the first operation is still held open"
+        assert fs.cancelled is False
+
+        fs.release.set()
+        await drain_workers(app)
+        assert fs.cancelled is False
+        local = [entry.name for entry in await destination.provider.list(destination.path)]
+        assert ("alpha.txt" in local) is (first == "c")
+        assert ("beta.txt" in local) is (second == "c")
 
 
 @pytest.mark.asyncio
@@ -374,17 +416,16 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
 
     * The row repaints. It does that off its own
       ``EntryVM.on_property_changed`` binding, so a direct
-      ``entry.set_marked`` from ``app.py`` would satisfy this half on its
-      own. Asserted on the mounted widget's classes and glyph, not on
+      ``entry.set_in_operation`` from ``app.py`` would satisfy this half on
+      its own. Asserted on the mounted widget's classes and glyph, not on
       ``entry_vm.is_marked``: the model flag stayed correct throughout the
       regression this pins, while the screen showed nothing.
     * The pane's footer Static repaints with the marked count. Nothing
       refreshes that widget except ``Pane._refresh_chrome``, and nothing
       calls it except the pane-level ``"viewmodel"`` notify — which only
-      ``PaneVM.set_marked_entries`` emits. A bypass straight to
-      ``EntryVM.set_marked`` repaints the row and leaves the footer on
-      screen stating the wrong count, which is exactly the failure
-      ``PaneVM.set_marked_entries``'s own docstring describes. Asserted on
+      ``PaneVM.show_operation`` emits. A bypass straight to
+      ``EntryVM.set_in_operation`` repaints the row and leaves the footer on
+      screen stating the wrong count. Asserted on
       the rendered Static and NOT on ``pane.viewmodel.summary``: that
       property is derived on every read, so it reports the new count
       whether or not anything was ever notified.
@@ -428,10 +469,10 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
             "the cursor-fallback row is not painted as the copy's target"
         )
         assert "*" in target.render_line(0).text
-        # The half only the owning view model can satisfy. ``set_marked_entries``
+        # The half only the owning view model can satisfy. ``show_operation``
         # emits the pane-level ``"viewmodel"`` notify that drives
         # ``Pane._refresh_chrome``; the rows' own bindings do not, so a bypass
-        # to ``EntryVM.set_marked`` paints the row above and leaves this
+        # to ``EntryVM.set_in_operation`` paints the row above and leaves this
         # Static showing the pre-transfer line.
         footer_during = str(footer.render_line(0).text)
         assert footer_during != footer_before

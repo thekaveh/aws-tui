@@ -572,6 +572,10 @@ class PaneVM(IsolatedComponentVM):
 
     @property
     def marked_entries(self) -> tuple[EntryVM, ...]:
+        """The user's selection: what copy, move and delete act on."""
+        return tuple(entry for entry in self._actionable_entries() if entry.is_marked)
+
+    def _actionable_entries(self) -> tuple[EntryVM, ...]:
         # Snapshot first — _entries is the same list ``_reload`` rewrites
         # under ``_replace_entries``. ``filtered_entries`` already takes
         # this precaution; apply it here for parity. Belt-and-braces
@@ -593,8 +597,7 @@ class PaneVM(IsolatedComponentVM):
             # the footer count over a listing the user could not see. Nothing is
             # actionable mid-reload, so report nothing.
             return ()
-        snapshot = self.filtered_entries
-        return tuple(e for e in snapshot if e.is_marked and not e.is_parent_link)
+        return tuple(e for e in self.filtered_entries if not e.is_parent_link)
 
     @property
     def entry_tooltip_hint(self) -> str:
@@ -621,7 +624,8 @@ class PaneVM(IsolatedComponentVM):
 
     @property
     def viewmodel(self) -> PaneViewModel:
-        marked_entries = self.marked_entries
+        # The footer counts the rows that show a mark, so it agrees with the list.
+        marked_entries = tuple(entry for entry in self._actionable_entries() if entry.shows_mark)
         marked = len(marked_entries)
         total_bytes = sum((e.entry.size or 0) for e in self._entries)
         marked_bytes = sum((e.entry.size or 0) for e in marked_entries)
@@ -644,7 +648,7 @@ class PaneVM(IsolatedComponentVM):
             summary=_summary_text(
                 # Exclude the synthetic ``..`` row: it is navigation chrome,
                 # not an object in the listing. ``marked`` already excludes it
-                # (``_marked_entries`` filters ``is_parent_link``), so counting
+                # (``_actionable_entries`` filters ``is_parent_link``), so counting
                 # it here made the two halves of the same line disagree -- three
                 # files rendered "4 obj", and an empty subdirectory rendered
                 # "1 obj · 0 B" instead of "empty".
@@ -1055,24 +1059,15 @@ class PaneVM(IsolatedComponentVM):
     def set_marked_entries(self, entries: Iterable[EntryVM], *, marked: bool) -> None:
         """Set the mark flag on specific entries and republish the viewmodel.
 
-        The app-level copy/delete workers flash the cursor-fallback target as
-        marked for the duration of the transfer, so the user can see which row
-        the operation is acting on. They hold the ``EntryVM`` objects directly
-        rather than filtered indices, which is why this takes entries and not
-        positions like :meth:`mark_at`.
-
         The ``_notify`` is what republishes the *pane-level* view model: the
         footer summary counts marked entries (``_summary_text``), and nothing
         else would recompute it. The rows themselves need no help — each one
         binds to its own ``EntryVM.on_property_changed`` — but calling
         ``entry.set_marked`` directly from outside this VM still leaves the
-        footer stating the wrong count, which is why the flash goes through
-        here rather than through the entries.
+        footer stating the wrong count.
 
-        Deliberately does NOT enter multi-select mode: this is a transient
-        visual flash owned by a worker, not a user selection, and flipping
-        ``is_multiselect_mode`` would rewrite the footer summary for the
-        duration of the transfer.
+        Deliberately does NOT enter multi-select mode, which would rewrite the
+        footer summary.
         """
         changed = False
         for entry in entries:
@@ -1082,6 +1077,16 @@ class PaneVM(IsolatedComponentVM):
             changed = True
         if changed:
             self._notify("viewmodel")
+
+    def show_operation(self, entries: Iterable[EntryVM], *, running: bool) -> None:
+        """Show which rows a running copy, move or delete acts on.
+
+        The rows look marked but do not join :attr:`marked_entries`, so a
+        second operation never takes them for the user's selection.
+        """
+        for entry in entries:
+            entry.set_in_operation(running)
+        self._notify("viewmodel")
 
     def move_cursor_to(self, target_index: int) -> None:
         """Place the cursor directly at ``target_index`` (clamped). Used by

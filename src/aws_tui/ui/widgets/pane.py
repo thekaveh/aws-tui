@@ -267,7 +267,7 @@ class EntryRow(Widget):
             self.add_class("-selected")
         else:
             self.remove_class("-selected")
-        if self._entry_vm.is_marked:
+        if self._entry_vm.shows_mark:
             self.add_class("-marked")
         else:
             self.remove_class("-marked")

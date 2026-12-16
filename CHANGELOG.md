@@ -25,6 +25,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- A second copy or delete runs beside the one in progress. Before, it cancelled the running batch partway, including a folder upload or a version recovery. With nothing selected, it now also acts on the row under the cursor; the row of the running operation counted as the selection.
+- An Athena restore, for example after a credential recovery, keeps the workgroup settings just read from AWS. Before, it put back the output location, scan limit and state saved earlier.
+- A transfer is no longer reported as "history could not be saved" when only the final directory flush fails, which some network file systems refuse every time (#776). The record was already on disk.
 - A `--service glue` launch or a Glue credential recovery no longer fails when only the selected table's partitions or column statistics fail. Credential and network failures there still count; other failures show in those panes.
 - A launch without `--connection` or `--profile` that cannot resolve the default connection says so. Before, the error named `--connection`, a flag the user had not passed.
 - A Glue partitions page that loads after a failed one returns the pane from the error state to its rows.

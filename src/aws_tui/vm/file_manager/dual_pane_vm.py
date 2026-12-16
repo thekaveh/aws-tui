@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING
@@ -364,12 +364,15 @@ class DualPaneVM(IsolatedComponentVM):
     # ── Async cross-pane operations ────────────────────────────────────────
 
     async def copy_across(
-        self, *, on_conflict: ConflictResolution = ConflictResolution.ERROR
+        self,
+        *,
+        targets: Sequence[EntryVM] | None = None,
+        on_conflict: ConflictResolution = ConflictResolution.ERROR,
     ) -> None:
-        """Copy every marked entry from the focused pane to the other one."""
+        """Copy ``targets``, or every marked entry, from the focused pane to the other one."""
         src_pane = self.focused_pane
         dst_pane = self.other_pane
-        targets = list(src_pane.marked_entries)
+        targets = list(src_pane.marked_entries if targets is None else targets)
         if not targets:
             return
         source_provider, destination_provider = src_pane.provider, dst_pane.provider
@@ -444,12 +447,15 @@ class DualPaneVM(IsolatedComponentVM):
             await self._refresh_after_operation(dst_pane)
 
     async def move_across(
-        self, *, on_conflict: ConflictResolution = ConflictResolution.ERROR
+        self,
+        *,
+        targets: Sequence[EntryVM] | None = None,
+        on_conflict: ConflictResolution = ConflictResolution.ERROR,
     ) -> None:
-        """Copy then delete each marked entry."""
+        """Copy then delete each of ``targets``, or each marked entry."""
         src_pane = self.focused_pane
         dst_pane = self.other_pane
-        targets = list(src_pane.marked_entries)
+        targets = list(src_pane.marked_entries if targets is None else targets)
         if not targets:
             return
         source_provider, destination_provider = src_pane.provider, dst_pane.provider
@@ -512,8 +518,8 @@ class DualPaneVM(IsolatedComponentVM):
                     locations=((source_provider, src_base), (destination_provider, dst_base)),
                 )
 
-    async def delete_in_focused(self) -> None:
-        """Attempt every marked original path, aggregating provider failures.
+    async def delete_in_focused(self, *, targets: Sequence[EntryVM] | None = None) -> None:
+        """Attempt ``targets``, or every marked entry, aggregating provider failures.
 
         Each attempted item settles through the durable runtime. Genuine
         cancellation stops the batch, drains started work and refreshes the
@@ -521,7 +527,7 @@ class DualPaneVM(IsolatedComponentVM):
         """
         pane = self.focused_pane
         provider, base = pane.provider, pane.path
-        targets = list(pane.marked_entries)
+        targets = list(pane.marked_entries if targets is None else targets)
         tids = await self._pre_register_pending(targets, pane, None, operation="delete")
         consumed: set[str] = set()
         failures: list[tuple[str, BaseException]] = []
