@@ -734,3 +734,16 @@ async def test_open_picker_tracks_pending_identity_when_options_are_reordered_or
         await pilot.press("enter")
         assert picker.value == "primary"
         assert pilot.app.changes == ["primary"]
+
+
+@pytest.mark.parametrize("text", ["denied [/x] by policy", "role [bold]admin[/bold]", "plain"])
+def test_state_tooltip_renders_provider_text_literally(text: str) -> None:
+    """Textual renders a string tooltip as markup, so an unescaped ``[/x]`` in
+    provider error text raised MarkupError when the tooltip was shown."""
+    from textual.content import Content
+
+    picker = ContextPicker("Workgroup", _OPTIONS, selected=None, id="tooltip-picker")
+    picker.set_state(error=True, tooltip=text)
+
+    assert isinstance(picker.tooltip, str)
+    assert Content.from_markup(picker.tooltip).plain == text

@@ -8,8 +8,9 @@ and a meta row (bytes done/total + speed + eta).
 
 Wiring: the overlay docks on the ``notifications`` layer (same one
 ToastStack uses) so it floats above the dual-pane without taking flow
-space. It listens for ``transfers`` PropertyChanged on the hub and
-re-mounts children on each batch update.
+space. It listens for ``transfers`` PropertyChanged on the hub and, on
+each batch update, removes rows that are no longer shown and mounts only
+the new ones.
 """
 
 from __future__ import annotations

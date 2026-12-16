@@ -428,6 +428,22 @@ class _DiscoverySourceTarget:
     region: str
 
 
+async def _await_setup_without_cancelling_it(task: asyncio.Task[Any]) -> None:
+    """Wait for a content setup task without letting this waiter cancel it.
+
+    Cancelling a task that awaits another task cancels the awaited one too. The
+    content host's setup wrapper returns normally when cancelled, so a cancelled
+    waiter aborted the page's setup and then carried on as if it had finished.
+    The waiter's own cancellation now propagates. A setup that its owner
+    cancelled counts as finished.
+    """
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        if not task.cancelled():
+            raise
+
+
 async def _first_bytes(source: AsyncIterator[bytes], limit: int) -> AsyncGenerator[bytes, None]:
     """Yield chunks from ``source`` until ``limit`` bytes have been emitted.
 
@@ -8591,7 +8607,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     async def _wait_for_current_service_setup(self) -> None:
         task = self._app_ctx.root_vm.content_host._setup_task
         if task is not None and not task.done():
-            await task
+            await _await_setup_without_cancelling_it(task)
         await self.screen.wait_for_refresh()
 
     async def _restore_table_handoff(
@@ -8973,6 +8989,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         glue: _GluePageSnapshot | None = None,
     ) -> bool:
         """Restore the coherent service snapshot captured before a handoff."""
+        if self.service_navigation.closed or self._shutdown_task is not None:
+            # Quitting cancels the content-mount worker, which lands a handoff
+            # here; rebuilding a page during shutdown only adds AWS reads.
+            return False
         if connection is None or auth_state is None or service_id is None:
             self._app_ctx.log_sink.error(
                 "service_navigation.s3_rollback_failed",
@@ -9017,8 +9037,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             return False
         setup_task = self._app_ctx.root_vm.content_host._setup_task
         if setup_task is not None and not setup_task.done():
-            with contextlib.suppress(asyncio.CancelledError):
-                await setup_task
+            # A superseded rollback is cancelled; it must stop here rather than
+            # restore a snapshot and read AWS for a page nobody shows.
+            await _await_setup_without_cancelling_it(setup_task)
         current = self._app_ctx.root_vm.content_host.current
         if service_id == "athena" and isinstance(current, AthenaPageVM):
             if athena is not None:

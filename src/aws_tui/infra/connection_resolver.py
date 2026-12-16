@@ -432,6 +432,12 @@ class ConnectionResolver:
     # s3-compatible credential dispatch
     # ------------------------------------------------------------------
 
+    def resolve_credentials(
+        self, entry: ConnectionEntry
+    ) -> tuple[str | None, str | None, str | None]:
+        """Return the keys that an s3-compatible entry's credential reference names now."""
+        return self._dispatch_s3_credentials(entry)
+
     def _dispatch_s3_credentials(
         self, entry: ConnectionEntry, invalid_sources: set[str] | None = None
     ) -> tuple[str | None, str | None, str | None]:

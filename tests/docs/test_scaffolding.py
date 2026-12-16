@@ -415,6 +415,7 @@ def test_athena_sql_grammar_matches_policy_tests() -> None:
         "INSERT INTO archive SELECT * FROM analytics.orders",
         "UNLOAD (SELECT 1) TO 's3://example/results/'",
         "CALL system.runtime.kill_query()",
+        "/* /* */ DROP TABLE t -- */ DESCRIBE x",
     )
     accepted = _sql_examples_after(cookbook, "Accepted examples (one statement per line)")
     rejected = _sql_examples_after(cookbook, "Rejected examples (one statement per line)")

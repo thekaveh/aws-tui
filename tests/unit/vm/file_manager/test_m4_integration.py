@@ -11,7 +11,6 @@ dispose/reconstruct lifecycle works against the actual VM tree.
 from __future__ import annotations
 
 import asyncio
-import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -132,13 +131,12 @@ async def test_m4_switch_to_s3_hosts_dual_pane_vm(tmp_path: Path) -> None:
     registry = ServiceRegistry()
     registry.register(s3_service)
 
-    log_dir = tempfile.mkdtemp(prefix="awsTuiTest-m4-")
     root = RootVM(
         registry=registry,
         hub=hub,
         keymap=KeymapStore(),
         theme=ThemeStore(),
-        log=LogSink(base_dir=Path(log_dir)),
+        log=LogSink(base_dir=tmp_path / "log"),
         dispatcher=NULL_DISPATCHER,
     )
     root.construct()
@@ -185,13 +183,12 @@ async def test_m4_switch_connection_clears_dual_pane(tmp_path: Path) -> None:
     registry = ServiceRegistry()
     registry.register(s3_service)
 
-    log_dir = tempfile.mkdtemp(prefix="awsTuiTest-m4-")
     root = RootVM(
         registry=registry,
         hub=hub,
         keymap=KeymapStore(),
         theme=ThemeStore(),
-        log=LogSink(base_dir=Path(log_dir)),
+        log=LogSink(base_dir=tmp_path / "log"),
         dispatcher=NULL_DISPATCHER,
     )
     root.construct()
@@ -233,13 +230,12 @@ async def test_m4_switching_to_other_service_disposes_dual_pane(tmp_path: Path) 
     registry.register(s3_service)
     registry.register(other)
 
-    log_dir = tempfile.mkdtemp(prefix="awsTuiTest-m4-")
     root = RootVM(
         registry=registry,
         hub=hub,
         keymap=KeymapStore(),
         theme=ThemeStore(),
-        log=LogSink(base_dir=Path(log_dir)),
+        log=LogSink(base_dir=tmp_path / "log"),
         dispatcher=NULL_DISPATCHER,
     )
     root.construct()

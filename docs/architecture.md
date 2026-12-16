@@ -2,17 +2,24 @@
 
 ![aws-tui five-layer architecture: Textual S3, EMR Serverless, Glue and Iceberg, and Athena views; Glue and Athena VM trees plus S3 and EMR view models; service plugins; domain operations with shared TableRef and QueryContext models; connection, configuration, keychain, platform-path, and logging infrastructure; the AWS Glue, Athena, S3, and Lake Formation boundary; CloudWatch log reads and explicit follow; optional direct-S3 DuckDB Peek; and a separate demo-mode composition boundary.](diagrams/img/architecture.png)
 
-aws-tui follows a five-layer architecture with enforced forbidden edges:
+aws-tui has five layers with enforced forbidden edges. Each arrow points from
+a layer to a layer that it may import:
 
 ```
-View (Textual)  →  ViewModel (VMx)  →  Service plugins  →  Domain ops  →  Infrastructure
+View (Textual)   →  ViewModel (VMx)  →  Domain ops  →  Infrastructure
+Service plugins  →  ViewModel (VMx)
 ```
+
+Service plugins build the view models for their pages, so `services/` imports
+concrete VMs. A view model never imports a service: `RootVM` reaches services
+only through the protocol in `vm/services_protocol.py`. `services/` cannot
+import Textual widgets.
 
 `scripts/check-layers.sh` parses imports with `ast`, resolves relative
-imports, and checks the banned edges in the script. `app.py` and
-`composition.py` are trusted composition roots and are not scanned.
-`services/` is a service-composition boundary: it can import concrete
-VMs to build service pages, but it cannot import Textual widgets.
+imports, and checks the banned edges in the script. It scans six subfolders:
+the five layers' `ui`, `vm`, `services`, `domain` and `infra`, plus `demo`. The top-level
+modules, including the composition roots `app.py` and `composition.py`, are not
+scanned.
 
 ## 1. Layers
 
@@ -292,8 +299,8 @@ single `MessageHub`. Parent VMs orchestrate their owned children directly when
 the interaction stays inside one subtree. Custom envelopes (defined in
 `src/aws_tui/vm/messages.py`):
 
-- `ConnectionChangedMessage`, `ThemeChangedMessage`,
-  `TransferProgressMessage`, `FocusChangedMessage`, `PaletteActionFailedMessage`,
+- `ConnectionChangedMessage`, `ConnectionProtectionChangedMessage`,
+  `ThemeChangedMessage`, `TransferProgressMessage`, `PaletteActionFailedMessage`,
   `TransferCancelRequestedMessage`, `ConnectionListChangedMessage`,
   `OpenS3LocationRequest`, `OpenAthenaTableRequest`,
   `OpenGlueTableRequest`, `CopyTableReferenceRequest`, and
@@ -340,6 +347,8 @@ with the VM lifecycle.
 | Snapshot | `tests/snapshot` | View rendering against golden SVGs per theme × screen-state combination, plus paired content-presence guards that reject blank-but-valid output |
 | Integration (in-process) | `tests/integration` | Full-app smoke + regression flows (app pilot, modal forwarding, multi-select, source swap, settings nav-page toggle, expired-SSO probe, etc.) |
 | E2E | `tests/e2e` | Pilot-driven user journeys |
+| Docs | `tests/docs` | Documentation contracts: executed examples, generators, links and ledger parity |
+| Minimum runtime | `tests/minimum_runtime` | Runtime smoke coverage at the declared direct dependency floors |
 | Integration (S3-compatible) | `-m integration` | Adobe S3Mock via testcontainers (opt-in) |
 
 Counts change as coverage grows, so they are not restated here. Recount any
@@ -358,9 +367,8 @@ with `uv run pytest`. Opt into the S3-compatible tier with
 default `addopts` filter excludes (`-m 'not integration'`).
 
 ## 6. Layer-rule check
-`scripts/check-layers.sh` parses Python imports with `ast` across the five layer subtrees. It resolves relative imports to absolute module names and matches them against the banned-import rules inlined in the script.
-The composition root and `app.py` are deliberately excluded — they live
-at `src/aws_tui/` top-level so the check never inspects them.
+`scripts/check-layers.sh` parses Python imports with `ast` across six subfolders: the five layers' `ui`, `vm`, `services`, `domain` and `infra`, plus `demo`. It resolves relative imports to absolute module names and matches them against the banned-import rules inlined in the script.
+Modules at the `src/aws_tui/` top level, including the composition root and `app.py`, are not inspected.
 
 ## 7. Where to start reading the code
 
@@ -373,8 +381,8 @@ at `src/aws_tui/` top-level so the check never inspects them.
     `src/aws_tui/vm/emr_serverless/page_vm.py::EmrServerlessPageVM` —
     another concrete page VM; a richer pattern
     that orchestrates four child VMs (`ApplicationsVM`,
-    `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`) and runs three independent
-    pollers.
+    `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`). Its three independent
+    pollers are Textual intervals in `ui/widgets/emr_serverless/page.py`.
 
 4. `src/aws_tui/services/s3/service.py` — the first concrete service
     in v0.7.0; pattern for future ones.

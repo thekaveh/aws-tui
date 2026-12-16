@@ -304,6 +304,24 @@ def test_cross_service_message_ledger_matches_request_classes() -> None:
     )
 
 
+def test_architecture_envelope_list_matches_message_classes() -> None:
+    """The ledger's copy of this list is guarded; this copy drifted without one."""
+    import ast
+
+    tree = ast.parse(_text("src/aws_tui/vm/messages.py"))
+    envelopes = {
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and any(isinstance(base, ast.Name) and base.id == "_SelfSender" for base in node.bases)
+    }
+    architecture = _text("docs/architecture.md")
+    start = architecture.index("Custom envelopes (defined in")
+    block = architecture[start : architecture.index("\n\n", architecture.index("\n- ", start))]
+    listed = set(re.findall(r"`([A-Z]\w+(?:Message|Request))`", block))
+    assert listed == envelopes
+
+
 def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
     lock = tomllib.loads(_text("uv.lock"))
     versions = {

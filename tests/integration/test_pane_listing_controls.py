@@ -5,7 +5,7 @@ from textual.widgets import Input, Static
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.ui.widgets.pane import EntryRow, Pane
-from tests.helpers import drain_workers
+from tests.helpers import capture_ui, drain_workers
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import seeded
 
@@ -33,7 +33,7 @@ async def test_live_filter_and_persistent_clear(app_context_factory, size):
         assert pane.filter_text == "ALPHA"
         assert "1 / 3 matches" in str(widget.query_one(".pane-filter-status", Static).render())
         assert [r.entry_vm.name for r in widget.query(EntryRow)] == ["alpha.txt"]
-        app.save_screenshot(f"/tmp/aws-tui-240-filter-{size[0]}.svg")
+        capture_ui(app, "pane-filter")
         await pilot.click(widget.query_one(".pane-clear-filter"))
         await pilot.pause()
         assert pane.filter_text == ""
@@ -189,7 +189,7 @@ async def test_parent_zero_match_and_directory_find_do_not_open(app_context_fact
         assert "0 / 1 matches" in str(widget.query_one(".pane-filter-status", Static).render())
         assert widget.query_one(".pane-filter-status").region.height >= 2 if size[0] == 80 else True
         assert widget.query_one(".pane-clear-filter", ModalButton).region.width == 7
-        app.save_screenshot(f"/tmp/aws-tui-240-zero-{size[0]}.svg")
+        capture_ui(app, "pane-filter-zero")
         before_path = pane.path
         await pilot.press("ctrl+p", *"[directory]", "enter")
         await pilot.pause()

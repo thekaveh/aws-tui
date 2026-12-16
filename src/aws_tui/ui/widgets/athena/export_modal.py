@@ -12,7 +12,7 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.dom import DOMNode
 from textual.events import Click
-from textual.widgets import Input, Select, Static, Switch
+from textual.widgets import Input, OptionList, Select, Static, Switch
 
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import _PrivateSqlInput, _SqlPrompt
@@ -225,6 +225,29 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
         self._vm.cancel()
         if not self._working:
             super().invalidate()
+
+    def _expanded_select(self) -> Select[str] | None:
+        return next((select for select in self.query(Select) if select.expanded), None)
+
+    # The app's priority Up, Down and Enter bindings reach a modal only through
+    # these hooks, so without them the Scope and Format lists cannot be used
+    # from the keyboard.
+    def action_move_up(self) -> None:
+        expanded = self._expanded_select()
+        if expanded is not None:
+            expanded.query_one(OptionList).action_cursor_up()
+
+    def action_move_down(self) -> None:
+        expanded = self._expanded_select()
+        if expanded is not None:
+            expanded.query_one(OptionList).action_cursor_down()
+
+    def action_commit_focused(self) -> None:
+        expanded = self._expanded_select()
+        if expanded is not None:
+            expanded.query_one(OptionList).action_select()
+        elif isinstance(self.focused, Select):
+            self.focused.action_show_overlay()
 
     def action_cancel(self) -> None:
         self._vm.cancel()

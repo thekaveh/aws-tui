@@ -23,6 +23,26 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- A `--service glue` launch or a Glue credential recovery no longer fails when only the selected table's partitions or column statistics fail. Credential and network failures there still count; other failures show in those panes.
+- A launch without `--connection` or `--profile` that cannot resolve the default connection says so. Before, the error named `--connection`, a flag the user had not passed.
+- A Glue partitions page that loads after a failed one returns the pane from the error state to its rows.
+- Leaving Settings while the connection policies load no longer closes the app.
+- The workspace library reports **Deleted.** or **Renamed.** after those actions instead of **Saved.**
+- A transfer that completes after the system clock stepped back is recorded as completed. Before, its history record failed validation and Recovery listed it as interrupted.
+- An Athena context refresh that reaches the 1,000-item list limit keeps the list and the current selection. Before, it showed the list as failed, and credential recovery reported a failure.
+- Opening an Athena history result no longer switches to an empty results view when another load or a reset replaced the request first.
+- A second **Load more** on an Athena workgroup, catalog or database list no longer clears the loading indicator while the first page is still loading.
+- User theme names and picker tooltips that contain square brackets render literally. A theme file named `my[draft].tcss` showed as `my`, and a tooltip with `[/x]` could fail to render.
+- Cancelling a service switch no longer aborts the new page's load silently. Quitting during an S3 location handoff no longer rebuilds the previous page and reads AWS.
+- EMR Serverless credential recovery restores a selected job run that the state filter hides. Before, recovery paged through every run and then reported a failure.
+- The read-only Athena SQL check rejects text that reads differently when block comments nest. It also rejects dollar-quoted text, escape strings (`E'a'`), `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE`. The Athena engines read these forms differently, so a write could pass as a query. For example, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`. A reader that does not nest comments sees `DROP TABLE t` in it.
+- Moving the pointer over the focused file pane no longer restyles the pane and every row on each move. Every built-in theme gave the focused pane a hover style through the dialog-button rules, so a large folder stopped responding while the pointer moved.
+- Editing an S3-compatible connection whose keys come from `env:` or `aws-profile:` keeps that reference when the keys are unchanged. Before, any edit copied the resolved secret into the keychain, even an edit of the region alone. A later rotation in the environment or profile was then ignored.
+- In a Delete or other danger confirmation, the visible choice follows the keyboard focus when Tab or a mouse press moves it. Before, the confirm button could have focus while the dialog showed no choice, so Enter ran the action.
+- EMR Serverless log reads from S3 report S3's own errors correctly. An S3 `AccessDenied` showed an unknown source state instead of access denied, and a missing bucket or throttling was not told apart from other errors.
+- The Scope and Format lists in the Athena export dialog work from the keyboard. Enter opens a list, the arrow keys move in it, and Enter chooses. Before, only a mouse could choose **Complete execution** or the JSON and original CSV formats.
+- Pressing Enter on, or clicking, the selected EMR Serverless job run no longer clears its loaded logs or stops follow.
+- An S3 folder that holds a key with an empty path component lists with a notice on Python 3.12 and 3.13, as on 3.11. The connection-protection wrapper hid the browse listing from the pane, so the folder failed to list.
 - Log and crash-dump redaction no longer shows the second secret when two sensitive keys appear in whitespace form, as in `password aws_secret_access_key <value>`.
 - Loading more Athena results while a page is still loading no longer appends the same page twice.
 - Athena history no longer stays in the loading state when a refresh is cancelled, and a second load-more no longer clears the busy indicator while the first page is still loading.
