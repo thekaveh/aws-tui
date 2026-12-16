@@ -2,7 +2,8 @@
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
-from textual.widget import Widget
+from textual.css.query import NoMatches
+from textual.widget import MountError, Widget
 from textual.widgets import Button, Static
 
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
@@ -41,19 +42,35 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
         try:
             rows = await self._vm.rows()
         except Exception:
-            self.query_one("#connection-protection-status", Static).update(
-                "Cannot read connection policies. Reopen Settings to retry."
-            )
+            self._set_status("Cannot read connection policies. Reopen Settings to retry.")
             return
-        if not self.is_mounted:
+        if not self._is_live():
             return
+        try:
+            await self._show(rows)
+        except (NoMatches, MountError):
+            # Children can be removed before the parent lifecycle flags change. An
+            # exception here would end the app because the user left Settings.
+            return
+
+    def _is_live(self) -> bool:
+        # ``is_mounted`` alone stays true after the panel is removed.
+        return self.is_mounted and self.is_attached and self.is_running
+
+    def _set_status(self, text: str) -> None:
+        if self._is_live():
+            for status in self.query("#connection-protection-status").results(Static):
+                status.update(text)
+
+    async def _show(self, rows: tuple[ConnectionProtectionRow, ...]) -> None:
         same_rows = bool(rows) and tuple(row.name for row in rows) == tuple(
             row.name for row in self._rows
         )
-        self._rows = rows
         container = self.query_one("#connection-protection-rows", Vertical)
+        self._rows = rows
         if not same_rows:
             await container.remove_children()
+        children: list[Widget] = []
         for index, row in enumerate(rows):
             label = f"{row.name} · {row.kind} · {row.region} · {'Protected' if row.protected else 'Unprotected'}"
             button_label = "Disable protection" if row.protected else "Enable protection"
@@ -61,16 +78,18 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
                 container.query_one(f"#connection-protection-label-{index}", Static).update(label)
                 container.query_one(f"#connection-protection-{index}", Button).label = button_label
             else:
-                await container.mount(
+                children += [
                     Static(label, id=f"connection-protection-label-{index}", markup=False),
                     Button(
                         button_label,
                         id=f"connection-protection-{index}",
                         disabled=self._vm.read_only,
                     ),
-                )
+                ]
         if not rows:
-            await container.mount(Static("No connections are available.", markup=False))
+            children.append(Static("No connections are available.", markup=False))
+        if children:
+            await container.mount(*children)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id is None or not event.button.id.startswith("connection-protection-"):
@@ -94,16 +113,12 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
         row = self._rows[index]
         try:
             await self._vm.set_protected(row, not row.protected)
-            if self.is_mounted:
-                self.query_one("#connection-protection-status", Static).update(
-                    "Policy saved. Blocked operations are not replayed."
-                )
-                await self._load()
+            self._set_status("Policy saved. Blocked operations are not replayed.")
+            await self._load()
         except Exception:
-            if self.is_mounted:
-                self.query_one("#connection-protection-status", Static).update(
-                    "Could not save protection. Reopen Settings to refresh the connection."
-                )
+            self._set_status(
+                "Could not save protection. Reopen Settings to refresh the connection."
+            )
         finally:
             self._pending = False
             self.disabled = False

@@ -26,6 +26,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A `--service glue` launch or a Glue credential recovery no longer fails when only the selected table's partitions or column statistics fail. Credential and network failures there still count; other failures show in those panes.
 - A launch without `--connection` or `--profile` that cannot resolve the default connection says so. Before, the error named `--connection`, a flag the user had not passed.
 - A Glue partitions page that loads after a failed one returns the pane from the error state to its rows.
+- Leaving Settings while the connection policies load no longer closes the app.
 - The workspace library reports **Deleted.** or **Renamed.** after those actions instead of **Saved.**
 - A transfer that completes after the system clock stepped back is recorded as completed. Before, its history record failed validation and Recovery listed it as interrupted.
 - An Athena context refresh that reaches the 1,000-item list limit keeps the list and the current selection. Before, it showed the list as failed, and credential recovery reported a failure.

@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button
@@ -5,7 +7,7 @@ from vmx import MessageHub
 
 from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
 from aws_tui.infra.connection_resolver import ConnectionResolver
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 
 
 @pytest.mark.asyncio
@@ -46,3 +48,40 @@ async def test_settings_policy_control_persists_and_can_be_reversed(tmp_path):
         await wait_until(
             lambda: not store.load().connections["synthetic"].protected, what="policy disabled"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_policy_read_that_outlives_the_panel_children_does_not_end_the_app(fails):
+    """Leaving Settings removes the children before the panel's lifecycle flags
+    change, so the late worker raised NoMatches and closed the app."""
+    from aws_tui.ui.widgets.settings.connection_protection_panel import ConnectionProtectionPanel
+
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class SlowPolicies:
+        read_only = False
+
+        async def rows(self):
+            started.set()
+            await release.wait()
+            finished.set()
+            if fails:
+                raise OSError("unreadable")
+            return ()
+
+    panel = ConnectionProtectionPanel(vm=SlowPolicies())
+
+    class Host(App):
+        def compose(self) -> ComposeResult:
+            yield panel
+
+    app = Host()
+    async with app.run_test() as pilot:
+        await wait_until(started.is_set, what="policy read started")
+        await panel.remove_children()
+        assert panel.is_mounted
+        release.set()
+        await wait_until(finished.is_set, what="late policy read")
+        await drain_workers(app)
+        await pilot.pause()
