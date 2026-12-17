@@ -237,7 +237,10 @@ async def test_invalid_configuration_repairs_via_retry(
         env.aws_config.write_bytes(b"[broken")
     async with env.app.run_test(size=(120, 40)) as pilot:
         await ready(env, pilot)
-        assert str(env.app.query_one("#first-run-status", Static).content) == INVALID_CONFIGURATION
+        status = str(env.app.query_one("#first-run-status", Static).content)
+        assert status.splitlines()[0] == INVALID_CONFIGURATION
+        # Only the app's own file reports a reason; AWS files can hold credentials.
+        assert ("config.toml is not valid TOML" in status) is (bad_source == "app")
         path = env.ctx.config_store.path if bad_source == "app" else env.aws_config
         path.write_text("")
         before = aws_bytes(env)
@@ -998,3 +1001,22 @@ async def test_content_mount_failure_logs_its_traceback(
     assert failures, "the lifecycle failure was not logged"
     assert "RuntimeError" in str(failures[0]["traceback"])
     assert "content mount exploded" in str(failures[0]["traceback"])
+
+
+@pytest.mark.asyncio
+async def test_a_misspelled_key_is_named_on_the_setup_screen_and_opens_nothing(
+    app_context_factory, monkeypatch
+):  # type: ignore[no-untyped-def]
+    """A connection whose ``protected`` key is misspelled must not open unprotected."""
+    env = setup_context(
+        app_context_factory,
+        monkeypatch,
+        config=b'[connections.prod]\nkind = "aws"\nprofile = "prod"\nprotectd = true\n',
+    )
+    env.aws_config.write_text("[profile prod]\nregion=us-east-1\n")
+    async with env.app.run_test(size=(120, 40)) as pilot:
+        await ready(env, pilot)
+        status = str(env.app.query_one("#first-run-status", Static).content)
+        assert "[connections.prod] has an unknown key 'protectd'" in status
+        assert "did you mean 'protected'?" in status
+        assert env.ctx.root_vm.active_connection is None

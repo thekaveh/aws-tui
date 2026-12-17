@@ -1216,3 +1216,51 @@ def test_saving_through_a_symlink_leaves_the_dotfiles_directory_mode_alone(tmp_p
 
     assert stat.S_IMODE(dotfiles.stat().st_mode) == 0o755
     assert stat.S_IMODE(config_dir.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (
+            '[connections.prod]\nkind = "aws"\nprotectd = true\n',
+            r"\[connections\.prod\] has an unknown key 'protectd'; did you mean 'protected'\?",
+        ),
+        (
+            '[connections.prod]\nkind = "aws"\nread_only = true\n',
+            r"\[connections\.prod\] has an unknown key 'read_only'; expected one of access_key_id,",
+        ),
+        (
+            '[connection.prod]\nkind = "aws"\nprotected = true\n',
+            r"config\.toml has an unknown table or key 'connection'; did you mean 'connections'\?",
+        ),
+        (
+            'protected = true\n[connections.prod]\nkind = "aws"\n',
+            r"config\.toml has an unknown table or key 'protected'; expected one of athena,",
+        ),
+        (
+            "[defaults]\nprotected = true\n",
+            r"\[defaults\] has an unknown key 'protected'; expected one of connection, theme",
+        ),
+        (
+            "[athena]\nsql_draft = true\n",
+            r"\[athena\] has an unknown key 'sql_draft'; did you mean 'sql_drafts'\?",
+        ),
+    ],
+)
+def test_an_unknown_key_is_refused_by_name(config_path: Path, text: str, message: str) -> None:
+    """A misspelled ``protected`` must not silently leave a connection unprotected."""
+    config_path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=message):
+        ConfigStore(path=config_path).load()
+
+
+def test_an_unknown_key_error_never_repeats_the_value(config_path: Path) -> None:
+    config_path.write_text(
+        '[connections.x]\nkind = "aws"\nsecret_acess_key = "HUNTER2"\n', encoding="utf-8"
+    )
+
+    with pytest.raises(ConfigError) as caught:
+        ConfigStore(path=config_path).load()
+
+    assert "HUNTER2" not in str(caught.value)

@@ -328,12 +328,10 @@ _ATHENA_RESULT_ACTIONS = frozenset(
         "athena.export_results",
     }
 )
-# Copy and delete run in SEPARATE exclusive groups. Sharing one group meant
-# ``exclusive=True`` made a confirmed delete cancel an in-flight copy: the copy
-# worker awaits the whole byte-streaming batch, so it died mid-transfer leaving
-# a partial object at the destination, and because ``_run_copy`` catches only
-# ``Exception`` the ``CancelledError`` produced no toast and no log line.
-# Exclusivity within each group still prevents two concurrent copies.
+# Every worker in these groups starts with ``exclusive=False``. An exclusive start
+# cancels the workers already in its group, and a transfer worker awaits its whole
+# batch, so starting a second copy stopped the first one partway. The groups exist
+# for a content swap or shutdown, which cancels all of them.
 _TRANSFER_COPY_GROUP = "transfer-copy"
 _TRANSFER_DELETE_GROUP = "transfer-delete"
 _TRANSFER_MUTATION_GROUP = "transfer-mutation"
@@ -677,43 +675,17 @@ def _mutation_log_context(dual: object) -> dict[str, str]:
     return context
 
 
-def _flash_cursor_fallback_marks(
-    src_pane: object,
-    targets: list[object],
-    *,
-    marked: bool,
-) -> None:
-    """Mark the rows a cursor-fallback copy/delete is acting on.
-
-    NOT cosmetic, despite the name, and do not "simplify" it away.
-    ``DualPaneVM.copy_across`` and ``PaneVM.delete_marked`` re-derive their
-    own targets from ``src_pane.marked_entries`` and this app takes no
-    target argument when it invokes them, so with nothing multi-selected
-    these marks ARE the channel that tells the transfer which entry to move.
-    Drop the call and a cursor-fallback copy or delete becomes a silent
-    no-op. (That overloading is a known design debt — the operation's
-    targets should be their own VM concept rather than a borrowed
-    user-facing bit — but it is the contract today.)
-
-    Routed through ``PaneVM.set_marked_entries`` rather than
-    ``EntryVM.set_marked`` because the pane VM owns the collection and the
-    notification. The rows themselves need no help: each one binds to its
-    own ``EntryVM.on_property_changed`` and would repaint either way. What
-    only ``set_marked_entries`` does is emit the pane-level ``"viewmodel"``
-    notify, and that is the one thing that recomputes the footer summary's
-    marked count — bypass it and the row lights up while the footer keeps
-    reporting the pre-transfer line.
+def _show_operation(src_pane: object, targets: list[object], *, running: bool) -> None:
+    """Show the cursor row that a copy, move or delete with no selection acts on.
 
     ``src_pane`` is the pane captured when the action fired, not
-    ``dual.focused_pane`` re-read here — focus can move while the confirm
-    modal is open, and the flash must land on the pane the targets came
-    from. ``getattr`` because the worker's collaborators are duck-typed
-    (same convention as ``copy_across``/``delete_in_focused`` above).
+    ``dual.focused_pane`` re-read here: focus can move while the confirm modal
+    is open. ``getattr`` because the worker's collaborators are duck-typed
+    (same convention as ``copy_across``/``delete_in_focused``).
     """
-    setter = getattr(src_pane, "set_marked_entries", None)
-    if setter is None:
-        return
-    setter(targets, marked=marked)
+    show = getattr(src_pane, "show_operation", None)
+    if show is not None:
+        show(targets, running=running)
 
 
 SHUTDOWN_NOTICE_SECONDS = 3.0
@@ -3347,8 +3319,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 entry is target for entry, target in zip(marked, confirmed, strict=True)
             )
             if cursor_fallback:
-                # The worker's own transient mark may already be installed.
-                return source.selected_entry is confirmed[0] and (not marked or same_marks)
+                return source.selected_entry is confirmed[0] and not marked
             return same_marks
 
         return current
@@ -6195,6 +6166,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._run_lifecycle_worker(
                 partial(self._run_copy, dual, src_pane, targets, used_cursor_fallback, is_current),
                 group=_TRANSFER_COPY_GROUP,
+                exclusive=False,
             )
         finally:
             self._confirmation_pending = False
@@ -6231,12 +6203,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._file_confirmation_invalidated()
             return
         if used_cursor_fallback:
-            _flash_cursor_fallback_marks(src_pane, targets, marked=True)
+            _show_operation(src_pane, targets, running=True)
         try:
             if not is_current():
                 self._file_confirmation_invalidated()
                 return
-            await transfer()
+            await transfer(targets=targets)
         except asyncio.CancelledError:
             # Cancelled by navigation or a worker-group cancel. Report it, then cancel as asked;
             # the log or toast can itself fail during quit, so it must not replace the cancel.
@@ -6270,7 +6242,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         finally:
             self._refresh_transfer_history()
             if used_cursor_fallback:
-                _flash_cursor_fallback_marks(src_pane, targets, marked=False)
+                _show_operation(src_pane, targets, running=False)
 
     @staticmethod
     def _file_operation_location(pane: PaneVM) -> str:
@@ -6521,6 +6493,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     self._run_delete, dual, src_pane, targets, used_cursor_fallback, is_current
                 ),
                 group=_TRANSFER_DELETE_GROUP,
+                exclusive=False,
             )
         finally:
             self._confirmation_pending = False
@@ -6542,12 +6515,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._file_confirmation_invalidated()
             return
         if used_cursor_fallback:
-            _flash_cursor_fallback_marks(src_pane, targets, marked=True)
+            _show_operation(src_pane, targets, running=True)
         try:
             if not is_current():
                 self._file_confirmation_invalidated()
                 return
-            await delete_in_focused()
+            await delete_in_focused(targets=targets)
         except asyncio.CancelledError:
             # Cancelled by navigation or a worker-group cancel. Report it, then cancel as asked.
             with contextlib.suppress(Exception):
@@ -6582,7 +6555,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         finally:
             self._refresh_transfer_history()
             if used_cursor_fallback:
-                _flash_cursor_fallback_marks(src_pane, targets, marked=False)
+                _show_operation(src_pane, targets, running=False)
 
     def action_cycle_theme(self) -> None:
         """Cycle to the next built-in theme without opening the picker modal.

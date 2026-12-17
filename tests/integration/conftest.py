@@ -179,7 +179,9 @@ def app_context_factory() -> Iterator[AppContextBuilder]:
         clipboard: ClipboardPort | None = None,
         keymap: KeymapStore | None = None,
     ) -> AppContext:
-        tmp = Path(tempfile.mkdtemp(prefix="aws-tui-ictx-"))
+        # Resolved because the transfer journal refuses a path with a symlink in it, and the
+        # default temporary directory on macOS has one (``/var``).
+        tmp = Path(tempfile.mkdtemp(prefix="aws-tui-ictx-")).resolve()
         created_tmpdirs.append(tmp)
         hub: MessageHub = MessageHub()
         dispatcher = RxDispatcher.immediate()

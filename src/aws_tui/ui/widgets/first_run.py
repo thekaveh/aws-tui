@@ -180,6 +180,8 @@ class FirstRunView(VerticalScroll):
     def show_discovery(self, snapshot: ConnectionDiscoveryDisplay) -> None:
         if snapshot.invalid_sources:
             self._status = INVALID_CONFIGURATION
+            if snapshot.config_error is not None:
+                self._status += f"\n{snapshot.config_error}"
         elif not snapshot.connections:
             self._status = NO_CONNECTIONS
         else:

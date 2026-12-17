@@ -58,12 +58,14 @@ def _is_escape_string(sql: str, quote: int) -> bool:
     return not (before.isalpha() or before == "_")
 
 
-def _is_skipped_text(sql: str, position: int, end: int) -> bool:
-    """Whether every Athena engine skips ``sql[position:end]``.
+def _skip_text(sql: str, position: int, end: int) -> int:
+    """Return where the text that every Athena engine skips stops, at ``end`` or before.
 
-    That is whitespace, line comments, and block comments that end at the first
-    closer. This scans forward only: a regular expression could backtrack into
-    another reading, and took exponential time on a dashed header.
+    Skipped text is whitespace, line comments, and block comments that end at
+    the first closer. A comment that runs past ``end`` returns its own end, and
+    one that never ends returns its start. This scans forward only: a regular
+    expression could backtrack into another reading, and took exponential time
+    on a dashed header.
     """
     while position < end:
         if sql[position].isspace():
@@ -74,11 +76,29 @@ def _is_skipped_text(sql: str, position: int, end: int) -> bool:
         elif sql.startswith("/*", position):
             closer = sql.find("*/", position + 2)
             if closer == -1:
-                return False
+                return position
             position = closer + 2
         else:
-            return False
-    return position == end
+            return position
+    return position
+
+
+def _hides_text(sql: str, token: sqlglot.Token) -> bool:
+    """Whether a keyword of several words has unchecked text between its words.
+
+    From sqlglot 30.32 on, ``GROUP /* x */ BY`` is one token that spans the
+    comment, and so is ``GROUP {# x #} BY``.
+    """
+    end = token.end + 1
+    if " " not in token.text or sql[end - 1] in "'\"`":
+        return False
+    position = token.start
+    for word in token.text.split():
+        position = _skip_text(sql, position, end)
+        if sql[position : position + len(word)].upper() != word.upper():
+            return True
+        position += len(word)
+    return position != end
 
 
 def _has_unread_text(sql: str, tokens: list[sqlglot.Token]) -> bool:
@@ -99,10 +119,12 @@ def _has_unread_text(sql: str, tokens: list[sqlglot.Token]) -> bool:
             end = start + len(token.text)
             if sql[start:end] != token.text:
                 return True
-        if not _is_skipped_text(sql, position, start):
+        elif _hides_text(sql, token):
+            return True
+        if _skip_text(sql, position, start) != start:
             return True
         position = end
-    return not _is_skipped_text(sql, position, len(sql))
+    return _skip_text(sql, position, len(sql)) != len(sql)
 
 
 class QueryRejectedError(ValidationError):

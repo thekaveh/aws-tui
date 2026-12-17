@@ -395,10 +395,10 @@ class TransferHistoryStore:
                     stream.flush()
                     os.fsync(stream.fileno())
                 staging.replace(target)
-                fsync_directory(self.base_dir, strict=True)
+                fsync_directory(self.base_dir)
                 for expired in self._load_all()[self.retention_limit :]:
                     self._remove_owned(expired)
-                fsync_directory(self.base_dir, strict=True)
+                fsync_directory(self.base_dir)
             finally:
                 staging.unlink(missing_ok=True)
 
@@ -435,4 +435,4 @@ class TransferHistoryStore:
             for record in self._load_all():
                 if record.id not in exclude_ids:
                     self._remove_owned(record)
-            fsync_directory(self.base_dir, strict=True)
+            fsync_directory(self.base_dir)

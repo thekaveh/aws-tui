@@ -956,6 +956,7 @@ class TestDiscovery:
         assert snapshot.invalid_sources == ("app-config",)
         assert [c.name for c in snapshot.connections] == ["added"]
         assert "private-error-text" not in repr(snapshot)
+        assert snapshot.config_error is None
         with pytest.raises(PermissionError):
             resolver.list()
 

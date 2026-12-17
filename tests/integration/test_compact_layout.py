@@ -33,9 +33,9 @@ from tests.snapshot.apps.demo_mode import DemoModeApp
 
 def _registered_service_ids() -> tuple[str, ...]:
     with TemporaryDirectory(prefix="compact-service-registry-") as directory:
-        context = build_app_context(
-            config_dir=Path(directory), cache_dir=Path(directory), demo=True
-        )
+        # Resolved for the same reason as in ``tests.helpers.temporary_directory``.
+        root = Path(directory).resolve()
+        context = build_app_context(config_dir=root, cache_dir=root, demo=True)
         try:
             return tuple(service.descriptor.id for service in context.registry.all())
         finally:
