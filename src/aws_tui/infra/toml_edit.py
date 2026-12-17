@@ -36,7 +36,7 @@ def edit_toml(
     # Not ``splitlines``: it also splits at characters that TOML allows inside a comment.
     lines = [line for line in re.split(r"(?<=\n)", text) if line]
     for path in (path for path in before if path not in after):
-        _remove_table(lines, path)
+        _remove_table(lines, path, eol)
     for path, values in after.items():
         old = before.get(path, {})
         changed = {key: value for key, value in values.items() if old.get(key) != value}
@@ -90,7 +90,7 @@ def _end_of_values(lines: list[str], start: int, end: int) -> int:
     return end
 
 
-def _remove_table(lines: list[str], path: TablePath) -> None:
+def _remove_table(lines: list[str], path: TablePath, eol: str) -> None:
     found = _find_table(lines, path)
     if found is None:
         return
@@ -106,8 +106,14 @@ def _remove_table(lines: list[str], path: TablePath) -> None:
     heading = start
     while heading > 0 and lines[heading - 1].lstrip().startswith("#"):
         heading -= 1
-    # A comment that opens the file may describe the whole file, so it stays.
-    del lines[heading if heading > 0 else start : end]
+    if heading > 0 or start == 0:
+        del lines[heading:end]
+        return
+    # A comment that opens the file may describe the whole file, so it stays. The blank line keeps
+    # it from becoming the heading of the next table.
+    del lines[start:end]
+    if start < len(lines) and lines[start].strip():
+        lines.insert(start, eol)
 
 
 def _edit_table(
@@ -127,7 +133,7 @@ def _edit_table(
             lines[-1] += eol
         if lines and lines[-1].strip():
             lines.append(eol)
-        lines.extend(line + eol for line in tomli_w.dumps(table).splitlines())
+        lines.extend(line + eol for line in tomli_w.dumps(table).rstrip("\n").split("\n"))
         return
     start, end = found
     updates = dict(changed)

@@ -31,7 +31,8 @@ the default keys apply.
 
 A change made in the app edits only the affected lines of `config.toml`. Your
 comments, order and spacing stay. Removing a connection also removes the comments
-inside it and directly above it. The app rewrites the whole file without comments if it
+inside it and directly above it. A comment at the top of the file stays, and so does
+a comment with a blank line after it. The app rewrites the whole file without comments if it
 cannot edit the file this way, for example when connections are written as inline tables
 (`prod = { kind = "aws" }`) or dotted keys (`prod.kind = "aws"`).
 

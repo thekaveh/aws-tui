@@ -143,7 +143,8 @@ class ConnectionDiscovery:
 
     connections: tuple[Connection, ...]
     invalid_sources: tuple[str, ...] = ()
-    # What is wrong with config.toml. Names the table and key, never a value.
+    # What is wrong with config.toml. Names the table and key. An invalid ``kind`` is the only
+    # value it repeats.
     config_error: str | None = None
 
 

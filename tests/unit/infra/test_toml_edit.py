@@ -131,12 +131,40 @@ def test_removing_the_first_table_keeps_the_comment_that_opens_the_file(tmp_path
     assert _text(store) == "# My settings\n"
 
 
+@pytest.mark.parametrize("gap", ["\n", "", "# note on b\n"], ids=["blank", "none", "comment"])
+@pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_opening_comment_never_becomes_the_heading_of_the_next_connection(
+    tmp_path: Path, gap: str, eol: str
+) -> None:
+    """``# Production`` ended up directly above the sandbox connection."""
+    table_b = '[connections.b]\nkind = "aws"\n'
+    text = f'# Production, be careful\n[connections.a]\nkind = "aws"\n{gap}{table_b}'
+    store = _store(tmp_path, text.replace("\n", eol))
+
+    store.remove_connection("a")
+
+    kept = gap if gap.startswith("#") else ""
+    expected = f"# Production, be careful\n\n{kept}{table_b}"
+    assert store.path.read_bytes().decode() == expected.replace("\n", eol)
+
+
 def test_adding_a_connection_appends_it(tmp_path: Path) -> None:
     store = _store(tmp_path)
 
     store.add_connection(ConnectionEntry(name="b.c", kind="aws", profile="b"))
 
     assert _text(store) == COMMENTED + '\n[connections."b.c"]\nkind = "aws"\nprofile = "b"\n'
+
+
+def test_a_new_value_with_an_unusual_line_separator_keeps_the_comments(tmp_path: Path) -> None:
+    """``splitlines`` also splits at U+2028, which TOML allows inside a value."""
+    store = _store(tmp_path)
+    entry = ConnectionEntry(name="new", kind="aws", profile="a\u2028b")
+
+    store.add_connection(entry)
+
+    assert _text(store).startswith(COMMENTED)
+    assert store.load().connections["new"] == entry
 
 
 def test_the_drafts_setting_is_added_and_removed_in_place(tmp_path: Path) -> None:
