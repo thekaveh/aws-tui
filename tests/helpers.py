@@ -259,7 +259,10 @@ def temporary_directory(prefix: str) -> Path:
     snapshot apps and shared builders. ``tempfile.mkdtemp`` alone left one
     directory in ``TMPDIR`` per call on every run. Removal waits for process
     exit because an app may still write its log there during shutdown.
+
+    Resolved because private app directories refuse a path with a symlink in
+    it, and the default temporary directory on macOS has one (``/var``).
     """
-    path = Path(tempfile.mkdtemp(prefix=prefix))
+    path = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
     atexit.register(shutil.rmtree, path, ignore_errors=True)
     return path
