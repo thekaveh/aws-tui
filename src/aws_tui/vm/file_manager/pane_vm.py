@@ -359,6 +359,9 @@ class PaneVM(IsolatedComponentVM):
         self._listing_notice: str | None = None
         self._reload_generation: int = 0
         self._is_multiselect_mode: bool = False
+        # One item for each entry of each running operation, with the listing it was shown in.
+        # A refresh replaces the rows, so a row cannot hold this itself.
+        self._in_use: list[tuple[EntryVM, FileSystemProvider, PathRef | None]] = []
 
         self._inner: CompositeVM[ComponentVMOf[EntryState]] = (
             CompositeVM[ComponentVMOf[EntryState]]
@@ -1085,8 +1088,23 @@ class PaneVM(IsolatedComponentVM):
         second operation never takes them for the user's selection.
         """
         for entry in entries:
-            entry.set_in_operation(running)
+            if running:
+                self._in_use.append((entry, self._provider, self._entries_path))
+            else:
+                used = next((item for item in self._in_use if item[0] is entry), None)
+                if used is not None:
+                    self._in_use.remove(used)
+        self._show_rows_in_use(self._entries, self._entries_path)
         self._notify("viewmodel")
+
+    def _show_rows_in_use(self, rows: list[EntryVM], path: PathRef | None) -> None:
+        in_use = {
+            entry.name
+            for entry, provider, base in self._in_use
+            if provider is self._provider and base == path
+        }
+        for row in rows:
+            row.set_in_operation(row.name in in_use)
 
     def move_cursor_to(self, target_index: int) -> None:
         """Place the cursor directly at ``target_index`` (clamped). Used by
@@ -1386,7 +1404,7 @@ class PaneVM(IsolatedComponentVM):
                 0,
                 FileEntry(name="..", kind=EntryKind.DIRECTORY, size=None, modified=None),
             )
-        return [
+        rows = [
             EntryVM(
                 entry=entry,
                 hub=self._hub,
@@ -1395,6 +1413,8 @@ class PaneVM(IsolatedComponentVM):
             )
             for entry in materialized
         ]
+        self._show_rows_in_use(rows, path)
+        return rows
 
     def _reload_is_current(
         self,

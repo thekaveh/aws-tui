@@ -106,6 +106,41 @@ async def test_pane_setup_lists_root() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_row_in_use_shows_it_until_its_last_operation_ends() -> None:
+    """The mark was lost when another operation refreshed the listing and replaced the rows."""
+    fs = await _seed_fs()
+    await fs.write_stream(PathRef(("b", "a.txt")), _astream(b"same name, other directory"))
+    pane = await _make_pane(fs)
+
+    def in_use() -> list[str]:
+        return [entry.name for entry in pane.entries if entry.shows_mark]
+
+    first = [entry for entry in pane.entries if entry.name == "a.txt"]
+    pane.show_operation(first, running=True)
+    await pane.refresh()
+    assert in_use() == ["a.txt"]
+    assert pane.marked_entries == (), "a row in use is not the user's selection"
+
+    second = [entry for entry in pane.entries if entry.name == "a.txt"]
+    pane.show_operation(second, running=True)
+    await pane.navigate_to(PathRef(("b",)))
+    assert "a.txt" in [entry.name for entry in pane.entries]
+    assert in_use() == [], "only the listing the operation started in has the row"
+    pane.show_operation(first, running=False)
+    assert in_use() == []
+
+    await pane.navigate_to(PathRef(()))
+    assert in_use() == ["a.txt"], "the second operation still runs"
+    pane.show_operation(second, running=False)
+    assert in_use() == []
+
+    pane.show_operation([entry for entry in pane.entries if entry.name == "a.txt"], running=True)
+    await pane.swap_provider(await _seed_fs())
+    assert in_use() == [], "another source has the same name"
+    pane.dispose()
+
+
+@pytest.mark.asyncio
 async def test_the_current_entry_is_the_selected_entry(monkeypatch: pytest.MonkeyPatch) -> None:
     fs = await _seed_fs()
     pane = await _make_pane(fs)

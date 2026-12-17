@@ -394,10 +394,14 @@ async def test_a_second_operation_runs_beside_the_first_and_acts_on_its_own_row(
         assert ("beta.txt" in names) is (second == "c")
         assert "alpha.txt" in names, "the first operation is still held open"
         assert fs.cancelled is False
+        await source.refresh()
+        in_use = [entry.name for entry in source.entries if entry.shows_mark]
+        assert "alpha.txt" in in_use, "a refresh must not make a row in use look idle"
 
         fs.release.set()
         await drain_workers(app)
         assert fs.cancelled is False
+        assert [entry.name for entry in source.entries if entry.shows_mark] == []
         local = [entry.name for entry in await destination.provider.list(destination.path)]
         assert ("alpha.txt" in local) is (first == "c")
         assert ("beta.txt" in local) is (second == "c")

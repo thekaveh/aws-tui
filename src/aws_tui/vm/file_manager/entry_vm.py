@@ -93,8 +93,7 @@ class EntryVM:
     ) -> None:
         self._hub: MessageHub[Message] = hub
         self._disposed: bool = False
-        # Running copies, moves and deletes that act on this entry.
-        self._operations: int = 0
+        self._in_operation: bool = False
 
         initial_state = EntryState(entry=entry)
         # Name is unique-enough within a pane (entries within a directory
@@ -154,7 +153,7 @@ class EntryVM:
     @property
     def shows_mark(self) -> bool:
         """True when the row shows the mark: selected, or in use by a running operation."""
-        return self._inner.model.is_marked or self._operations > 0
+        return self._inner.model.is_marked or self._in_operation
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
@@ -254,9 +253,9 @@ class EntryVM:
         self._notify("is_marked")
 
     def set_in_operation(self, value: bool) -> None:
-        """Count one more, or one fewer, running operation that acts on this entry."""
+        """Imperative setter used by ``PaneVM``, which knows the running operations."""
         shown = self.shows_mark
-        self._operations = max(0, self._operations + (1 if value else -1))
+        self._in_operation = value
         if self.shows_mark != shown:
             self._notify("is_marked")
 
