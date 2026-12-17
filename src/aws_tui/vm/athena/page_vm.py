@@ -760,7 +760,7 @@ class AthenaPageVM(IsolatedComponentVM):
             context=self._context,
             context_state=_SnapshotContextStage(
                 context=self._context,
-                workgroups=self.workgroups,
+                workgroups=_rows_with_current(self.workgroups, detail),
                 workgroups_token=self._workgroup_pager.current_token,
                 workgroup_detail=detail,
                 catalogs=self.catalogs,
@@ -1176,7 +1176,7 @@ class AthenaPageVM(IsolatedComponentVM):
         )
         seed_token_pager(
             workgroup_worker.pager,
-            context.workgroups,
+            _rows_with_current(context.workgroups, workgroup_detail),
             context.workgroups_token,
             limit_reached=context.workgroups_limit_reached,
         )
@@ -3162,6 +3162,17 @@ def _prepare_page_snapshot(
     if not AthenaPageVM.snapshot_is_valid(value):
         return None, "invalid"
     return value, None
+
+
+def _rows_with_current(
+    rows: tuple[AthenaWorkgroupSummary, ...], detail: AthenaWorkgroupDetail
+) -> tuple[AthenaWorkgroupSummary, ...]:
+    """Return ``rows`` with the row of ``detail`` brought up to date.
+
+    The detail is read after the list, so a workgroup changed in between differs in the two.
+    """
+    current = detail.summary
+    return tuple(current if row.name == current.name else row for row in rows)
 
 
 def _snapshot_context_stage_is_valid(
