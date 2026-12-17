@@ -760,7 +760,7 @@ class AthenaPageVM(IsolatedComponentVM):
             context=self._context,
             context_state=_SnapshotContextStage(
                 context=self._context,
-                workgroups=self.workgroups,
+                workgroups=_rows_with_current(self.workgroups, detail),
                 workgroups_token=self._workgroup_pager.current_token,
                 workgroup_detail=detail,
                 catalogs=self.catalogs,
@@ -856,7 +856,8 @@ class AthenaPageVM(IsolatedComponentVM):
             raise ValueError("Athena snapshot restore is unavailable") from None
         page_before = self._snapshot_restore_token()
         query_generation = self.query.snapshot_generation
-        if not await self._preflight_snapshot(prepared):
+        workgroup_detail = await self._preflight_snapshot(prepared)
+        if workgroup_detail is None:
             raise ValueError("Athena snapshot context is unavailable")
 
         async with self.query.snapshot_restore_guard(query_generation):
@@ -872,7 +873,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 unchanged = False
             if not unchanged:
                 raise ValueError("Athena snapshot restore is unavailable")
-            self._install_snapshot(prepared)
+            self._install_snapshot(prepared, workgroup_detail)
 
     @staticmethod
     def snapshot_is_valid(snapshot: object) -> bool:
@@ -930,20 +931,32 @@ class AthenaPageVM(IsolatedComponentVM):
     async def _preflight_snapshot(
         self,
         snapshot: AthenaPageSnapshot,
-    ) -> bool:
-        if not await self._preflight_snapshot_context(snapshot):
-            return False
-        if snapshot.context == self._context:
-            return True
-        return await self._preflight_snapshot_children(snapshot)
+    ) -> AthenaWorkgroupDetail | None:
+        """Return the newest detail of the snapshot's workgroup, or ``None`` to refuse it.
+
+        The workgroup can change after the snapshot was taken: it can be disabled, or get another
+        output location or scan limit. The user's place is restored; its settings are not replayed.
+        """
+        context = snapshot.context
+        if context == self._context:
+            live = self._workgroup_detail
+            if (
+                self._workgroup_detail_state is PaneState.IDLE
+                and live is not None
+                and live.summary.name == context.workgroup
+            ):
+                return live
+            return snapshot.context_state.workgroup_detail
+        detail = await self._preflight_snapshot_context(snapshot)
+        if detail is None or not await self._preflight_snapshot_children(snapshot):
+            return None
+        return detail
 
     async def _preflight_snapshot_context(
         self,
         snapshot: AthenaPageSnapshot,
-    ) -> bool:
+    ) -> AthenaWorkgroupDetail | None:
         context = snapshot.context
-        if context == self._context:
-            return True
         try:
             workgroup_available = await self._snapshot_identity_is_available(
                 lambda token: self._client.list_workgroups_page(start_token=token),
@@ -952,13 +965,13 @@ class AthenaPageVM(IsolatedComponentVM):
                 identity=lambda row: row.name,
             )
             if not workgroup_available:
-                return False
-            detail = await self._client.get_workgroup(context.workgroup)
+                return None
+            detail: AthenaWorkgroupDetail = await self._client.get_workgroup(context.workgroup)
             if (
                 not valid_athena_workgroup_detail(detail)
                 or detail.summary.name != context.workgroup
             ):
-                return False
+                return None
             catalog_available = await self._snapshot_identity_is_available(
                 lambda token: self._client.list_catalogs_page(
                     workgroup=context.workgroup,
@@ -969,7 +982,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 identity=lambda row: row.name,
             )
             if not catalog_available:
-                return False
+                return None
             database_available = await self._snapshot_identity_is_available(
                 lambda token: self._client.list_databases_page(
                     context.catalog,
@@ -986,9 +999,9 @@ class AthenaPageVM(IsolatedComponentVM):
                 identity=lambda row: row.ref,
             )
             if not database_available:
-                return False
+                return None
         except ProviderError:
-            return False
+            return None
         except Exception as exc:
             report_unexpected_service_error(
                 self._hub,
@@ -998,8 +1011,8 @@ class AthenaPageVM(IsolatedComponentVM):
                 source=context.connection_name,
                 region=context.region,
             )
-            return False
-        return True
+            return None
+        return detail
 
     async def _preflight_snapshot_children(
         self,
@@ -1131,6 +1144,7 @@ class AthenaPageVM(IsolatedComponentVM):
     def _install_snapshot(
         self,
         snapshot: AthenaPageSnapshot,
+        workgroup_detail: AthenaWorkgroupDetail,
     ) -> None:
         if not self.query.can_restore_draft_provenance(snapshot.query.draft):
             raise ValueError("Athena editor provenance is unavailable")
@@ -1149,7 +1163,7 @@ class AthenaPageVM(IsolatedComponentVM):
         self.tables.replace_context(self._context, notify=False)
         self._loaded_views = set(snapshot.loaded_views)
         self._active_view = snapshot.active_view
-        self._workgroup_detail = context.workgroup_detail
+        self._workgroup_detail = workgroup_detail
         self._workgroup_detail_state = PaneState.IDLE
         self._workgroup_detail_error_text = None
         workgroup_worker = self._replace_workgroup_worker()
@@ -1162,7 +1176,7 @@ class AthenaPageVM(IsolatedComponentVM):
         )
         seed_token_pager(
             workgroup_worker.pager,
-            context.workgroups,
+            _rows_with_current(context.workgroups, workgroup_detail),
             context.workgroups_token,
             limit_reached=context.workgroups_limit_reached,
         )
@@ -3148,6 +3162,17 @@ def _prepare_page_snapshot(
     if not AthenaPageVM.snapshot_is_valid(value):
         return None, "invalid"
     return value, None
+
+
+def _rows_with_current(
+    rows: tuple[AthenaWorkgroupSummary, ...], detail: AthenaWorkgroupDetail
+) -> tuple[AthenaWorkgroupSummary, ...]:
+    """Return ``rows`` with the row of ``detail`` brought up to date.
+
+    The detail is read after the list, so a workgroup changed in between differs in the two.
+    """
+    current = detail.summary
+    return tuple(current if row.name == current.name else row for row in rows)
 
 
 def _snapshot_context_stage_is_valid(

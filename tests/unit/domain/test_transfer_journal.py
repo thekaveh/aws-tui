@@ -462,6 +462,59 @@ def test_durable_terminal_summary_survives_restart(tmp_path: Path, status: str) 
     assert not (tmp_path / "journal" / f"{transfer_id}.jsonl").exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="directory fsync is POSIX only")
+def test_a_refused_directory_fsync_does_not_deny_a_change_that_is_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some network file systems refuse a directory fsync every time.
+
+    The save raised after its rename had published the record. The transfer then reported that its
+    history could not be saved, and its journal was left behind.
+    """
+    real_fsync = os.fsync
+    refused: list[int] = []
+
+    def fsync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            refused.append(fd)
+            raise OSError(errno.EINVAL, "directory fsync is not supported")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    journal = TransferJournal(base_dir=tmp_path / "journal")
+    done, interrupted = safe_begin(journal), safe_begin(journal)
+
+    journal.mark_terminal(done, status="completed", bytes_done=10, bytes_total=10)
+    assert {record.id: record.status for record in journal.load_history()} == {
+        done: "completed",
+        interrupted: "outcome_unknown",
+    }
+    assert not (tmp_path / "journal" / f"{done}.jsonl").exists()
+
+    journal.clear_history()
+    assert journal.load_history() == ()
+    assert refused
+
+
+def test_a_failed_file_fsync_still_refuses_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before the rename nothing is published, so that failure must reach the caller."""
+    journal = TransferJournal(base_dir=tmp_path / "journal")
+    transfer_id = safe_begin(journal)
+
+    def refuse(_fd: int) -> None:
+        raise OSError(errno.EIO, "disk error")
+
+    monkeypatch.setattr(os, "fsync", refuse)
+    with pytest.raises(OSError, match="disk error"):
+        journal.mark_terminal(transfer_id, status="completed", bytes_done=1, bytes_total=1)
+    monkeypatch.undo()
+
+    [record] = journal.load_history()
+    assert record.status == "outcome_unknown"
+
+
 def test_terminal_persistence_precedes_purge_and_dominates_leftover_journal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

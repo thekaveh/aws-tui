@@ -772,3 +772,27 @@ async def test_a_delete_during_a_pending_save_does_not_strand_the_save_form(
             assert not form.has_class("-open")
     finally:
         s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_settings_names_the_config_key_that_is_wrong(tmp_path: Path) -> None:
+    from textual.widgets import Static as _Static
+
+    hub = new_hub()
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.path.write_text('[connections.prod]\nkind = "aws"\nprotectd = true\n', encoding="utf-8")
+    s3_vm = S3ConnectionsVM(
+        resolver=ConnectionResolver(config_store=store),
+        config_store=store,
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    s3_vm.construct()
+    try:
+        app = _PanelHost(S3ConnectionsPanel(vm=s3_vm, hub=hub))
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            rendered = " ".join(str(node.render()) for node in app.query(_Static))
+            assert "[connections.prod] has an unknown key 'protectd'" in rendered
+    finally:
+        s3_vm.dispose()

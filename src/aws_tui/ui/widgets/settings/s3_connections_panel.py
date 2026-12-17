@@ -10,7 +10,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
-from aws_tui.infra.config_store import ConnectionEntry
+from aws_tui.infra.config_store import ConfigError, ConnectionEntry
 from aws_tui.infra.redaction import redact_text, safe_endpoint_display
 from aws_tui.ui.widgets.confirm_modal import ask_with_scratch_confirmation
 from aws_tui.ui.widgets.settings.connection_form import (
@@ -125,14 +125,13 @@ class S3ConnectionsPanel(Widget):
             conns = self._vm.connection_metadata
         except Exception as exc:
             self._id_to_name = {}
+            # A ConfigError names the table and key to repair. Other errors may carry private text.
+            reason = str(exc) if isinstance(exc, ConfigError) else f"{type(exc).__name__}."
             return [
                 Vertical(
                     Static("S3-compatible connections are unavailable."),
                     Static(""),
-                    Static(
-                        f"Connection metadata could not be read: {type(exc).__name__}.",
-                        markup=False,
-                    ),
+                    Static(f"Connection metadata could not be read: {reason}", markup=False),
                     Static("Check the configuration and reopen Settings."),
                     classes="empty-state",
                 )

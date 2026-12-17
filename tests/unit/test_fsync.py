@@ -12,24 +12,23 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="directory fsync is P
 
 
 @posix_only
-def test_a_default_fsync_ignores_a_directory_it_cannot_open(tmp_path: Path) -> None:
+def test_a_directory_that_cannot_be_opened_is_ignored(tmp_path: Path) -> None:
     fsync_directory(tmp_path / "missing")
 
 
 @posix_only
-def test_a_strict_fsync_raises_when_the_directory_cannot_be_opened(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        fsync_directory(tmp_path / "missing", strict=True)
+def test_a_refused_fsync_is_ignored_and_closes_the_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    descriptors: list[int] = []
 
+    def refuse(fd: int) -> None:
+        descriptors.append(fd)
+        raise OSError(errno.EINVAL, "directory fsync is not supported")
 
-@posix_only
-def test_a_strict_fsync_refuses_a_symlinked_directory(tmp_path: Path) -> None:
-    real = tmp_path / "real"
-    real.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(real)
+    monkeypatch.setattr(os, "fsync", refuse)
+    fsync_directory(tmp_path)
 
-    # The errno is the assertion; the message text differs by platform.
-    with pytest.raises(OSError) as caught:  # noqa: PT011
-        fsync_directory(link, strict=True)
-    assert caught.value.errno == errno.ELOOP
+    [fd] = descriptors
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(fd)

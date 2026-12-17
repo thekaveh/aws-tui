@@ -2,31 +2,30 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 
 
-def fsync_directory(path: Path, *, strict: bool = False) -> None:
+def fsync_directory(path: Path) -> None:
     """Flush a directory entry to disk so a rename survives a crash.
 
     POSIX only: Windows has no directory fsync, and the call is a no-op there.
-    By default a failure is ignored, because the rename has already happened and this only
-    narrows the window in which it could be lost. A ``strict`` caller needs the flush to have
-    happened, so a failure raises, and it refuses a symlinked directory.
+    A failure is ignored. The rename or unlink before it has already happened, so reporting an
+    error would deny a change that is on disk. The flush only narrows the window in which a
+    crash could lose it, and some network file systems refuse it every time.
     """
     if os.name != "posix":
         return
-    flags = os.O_RDONLY | (getattr(os, "O_NOFOLLOW", 0) if strict else 0)
     try:
-        fd = os.open(path, flags)
+        fd = os.open(path, os.O_RDONLY)
     except OSError:
-        if strict:
-            raise
         return
     try:
-        os.fsync(fd)
-    except OSError:
-        if strict:
-            raise
+        with contextlib.suppress(OSError):
+            os.fsync(fd)
     finally:
         os.close(fd)
+
+
+__all__ = ["fsync_directory"]

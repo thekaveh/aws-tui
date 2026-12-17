@@ -941,6 +941,11 @@ def test_dollar_quoted_text_is_refused(sql: str) -> None:
         "EXPLAIN SELECT {# x #} 1",
         "SHOW TABLES {# x #}",
         "SELECT 1 /* a */ {# b #}",
+        # From sqlglot 30.32 on, these two words are one token that spans the text between them.
+        "SELECT a FROM t GROUP {# x #} BY a",
+        "SELECT a FROM t GROUP /* y */ {# x #} BY a",
+        "SELECT a FROM t ORDER {#1: 2}) DROP TABLE t #} BY a",
+        "EXPLAIN SELECT a FROM t ORDER {# BY #} BY a",
     ],
 )
 def test_text_that_the_tokenizer_skips_is_refused(sql: str) -> None:
@@ -1001,6 +1006,12 @@ def test_backticks_are_refused_outside_describe_and_show(sql: str) -> None:
     """DuckDB reads backticks as quotes, which hid the string opener."""
     with pytest.raises(QueryRejectedError, match="character that Athena SQL does not use"):
         ReadOnlySqlPolicy().validate(sql)
+
+
+@pytest.mark.parametrize("between", [" ", "\n\t", "  \r\n "])
+def test_a_keyword_of_several_words_passes_with_any_spacing(between: str) -> None:
+    sql = f"SELECT a, ' GROUP  BY ' AS \"order  by\" FROM t GROUP{between}BY a ORDER{between}BY a"
+    assert ReadOnlySqlPolicy().validate(sql) == sql
 
 
 def test_an_internal_parser_error_is_a_refusal() -> None:

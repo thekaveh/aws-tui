@@ -619,6 +619,57 @@ async def test_actual_manager_skipped_records_warning_and_confirmed_clear(
         assert unrelated.read_text() == "leave me"
 
 
+async def test_a_restored_draft_keeps_the_focus_in_the_editor(tmp_path, monkeypatch):
+    """Two deferred callbacks restore focus after the manager closes, one by the app, one by the page.
+
+    The app sent focus back to the Drafts button. When its callback ran last, the editor that
+    had just received the draft lost the focus again.
+    """
+    async with mounted_draft_app(tmp_path, monkeypatch) as (
+        app,
+        ctx,
+        runtime,
+        store,
+        _config,
+        _client,
+        pilot,
+    ):
+        assert await runtime.set_enabled(True)
+        await open_service(ctx, pilot, "athena")
+        await drain_workers(app)
+        page = app.query_one(AthenaPage)
+        await page.vm.select_workgroup("primary")
+        await page.vm.select_catalog("AwsDataCatalog")
+        await page.vm.select_database("default")
+        saved = record(page.vm.context.cache_key)
+        assert store.save(saved, permit=DraftPermit()).code is None
+        await runtime.refresh()
+
+        ran = []
+        restore = app._restore_focus_after_modal
+
+        def restore_last(slot):
+            def run():
+                restore(slot)
+                ran.append(slot)
+
+            app.set_timer(0.2, run)
+
+        await focus_and_settle(page.query_one("#athena-drafts", Button))
+        await pilot.press("enter")
+        await wait_until(lambda: isinstance(app.screen, AthenaDraftsModal), what="manager mounted")
+        await drain_workers(app)
+        monkeypatch.setattr(app, "_restore_focus_after_modal", restore_last)
+        await tab_to(pilot, "athena-drafts-restore")
+        await pilot.press("enter")
+        await wait_until(lambda: bool(ran), what="the app's focus restoration")
+        await pilot.pause()
+
+        assert page.vm.query.sql == saved.sql
+        assert app.focused is page.query_one("#athena-editor", TextArea)
+        assert ctx.focus_coordinator.focused_slot is FocusSlot.ATHENA_PRIMARY
+
+
 @pytest.mark.parametrize("unknown", [False, True])
 async def test_actual_settings_failed_enable_has_keyboard_retry(tmp_path, monkeypatch, unknown):
     from aws_tui.infra import athena_draft_store as module

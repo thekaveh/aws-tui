@@ -465,7 +465,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
                 "config",
                 "invalid_config",
                 {"path": str(paths.config_file)},
-                "Repair config.toml syntax and connection fields, including required static credential keys, and ensure it is readable.",
+                "Repair config.toml syntax, unknown or misspelled keys, and connection fields, including required static credential keys, and ensure it is readable. Settings in the app names the entry.",
                 True,
             )
         )

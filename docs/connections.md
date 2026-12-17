@@ -52,7 +52,10 @@ do not include URL username/password, query strings, or fragments.
 
 The UI
 and config loader apply the same validation, so an invalid hand-edited entry
-fails with a configuration error before a client is created. Every
+fails with a configuration error before a client is created. A key or table that
+aws-tui does not know is also an error, so a misspelled `protected` cannot leave a
+connection unprotected. The setup screen and **Settings → S3-compatible connections**
+name the key. Use a `#` comment for your own notes. Every
 S3-compatible entry requires one of the credential specifications below;
 `static` also requires nonblank `access_key_id` and `secret_access_key`.
 

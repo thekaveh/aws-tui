@@ -143,6 +143,9 @@ class ConnectionDiscovery:
 
     connections: tuple[Connection, ...]
     invalid_sources: tuple[str, ...] = ()
+    # What is wrong with config.toml. Names the table and key. An invalid ``kind`` is the only
+    # value it repeats.
+    config_error: str | None = None
 
 
 def _default_aws_config_path() -> Path:
@@ -210,10 +213,12 @@ class ConnectionResolver:
     def discover(self) -> ConnectionDiscovery:
         """Read fresh local sources, retaining usable connections on file errors."""
         invalid_sources: set[str] = set()
+        config_error: str | None = None
         try:
             cfg = self._config_store.load()
-        except (ConfigError, OSError, UnicodeDecodeError, TypeError):
+        except (ConfigError, OSError, UnicodeDecodeError, TypeError) as exc:
             invalid_sources.add("app-config")
+            config_error = str(exc) if isinstance(exc, ConfigError) else None
             explicit = []
         else:
             explicit = self._explicit_connections(cfg, invalid_sources)
@@ -225,6 +230,7 @@ class ConnectionResolver:
                 for source in ("app-config", "aws-config", "aws-credentials")
                 if source in invalid_sources
             ),
+            config_error=config_error,
         )
 
     def _merge_connections(

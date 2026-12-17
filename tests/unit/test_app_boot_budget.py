@@ -270,7 +270,8 @@ async def test_a_cancelled_file_transfer_is_reported_and_still_cancels(
             del fields
             logged.append(event)
 
-    async def cancelled_transfer() -> None:
+    async def cancelled_transfer(*, targets: object) -> None:
+        del targets
         raise asyncio.CancelledError
 
     def record_notice(stack: object, **kwargs: object) -> None:
@@ -369,7 +370,8 @@ async def test_a_cancelled_delete_is_logged_and_noticed_and_still_propagates(mon
             del fields
             logged.append(event)
 
-    async def cancelled_delete() -> None:
+    async def cancelled_delete(*, targets: object) -> None:
+        del targets
         raise asyncio.CancelledError
 
     def record_notice(stack: object, **kwargs: object) -> None:
@@ -404,7 +406,8 @@ async def test_a_failed_delete_toast_redacts_the_provider_text(monkeypatch) -> N
     """
     messages: list[str] = []
 
-    async def refused() -> None:
+    async def refused(*, targets: object) -> None:
+        del targets
         raise PermissionError("refused, password=[ab]SECRETTAIL")
 
     monkeypatch.setattr(

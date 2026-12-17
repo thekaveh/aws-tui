@@ -93,6 +93,7 @@ class EntryVM:
     ) -> None:
         self._hub: MessageHub[Message] = hub
         self._disposed: bool = False
+        self._in_operation: bool = False
 
         initial_state = EntryState(entry=entry)
         # Name is unique-enough within a pane (entries within a directory
@@ -146,7 +147,13 @@ class EntryVM:
 
     @property
     def is_marked(self) -> bool:
+        """True when the user selected this entry."""
         return self._inner.model.is_marked
+
+    @property
+    def shows_mark(self) -> bool:
+        """True when the row shows the mark: selected, or in use by a running operation."""
+        return self._inner.model.is_marked or self._in_operation
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
@@ -180,8 +187,8 @@ class EntryVM:
 
     @property
     def mark_glyph(self) -> str:
-        """``*`` when marked, space otherwise — multi-select indicator."""
-        return "*" if self._inner.model.is_marked else " "
+        """``*`` when the row shows the mark, space otherwise."""
+        return "*" if self.shows_mark else " "
 
     @property
     def cursor_glyph(self) -> str:
@@ -244,6 +251,13 @@ class EntryVM:
             return
         self._inner.model = replace(self._inner.model, is_marked=value)
         self._notify("is_marked")
+
+    def set_in_operation(self, value: bool) -> None:
+        """Imperative setter used by ``PaneVM``, which knows the running operations."""
+        shown = self.shows_mark
+        self._in_operation = value
+        if self.shows_mark != shown:
+            self._notify("is_marked")
 
     def toggle_mark(self) -> None:
         self.set_marked(not self._inner.model.is_marked)

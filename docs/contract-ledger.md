@@ -892,13 +892,18 @@ The declared dependency ranges are unchanged, including the DuckDB `<2` cap.
 
 | Consumer | Current locked versions |
 | --- | --- |
-| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.5`, `sqlglot==30.31.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.9.29` |
+| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.5`, `sqlglot==30.35.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.9.29` |
 | Optional local preview | `duckdb==1.5.5` |
 | Developer tooling | `pip==26.3`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.6`, `mypy==2.4.1`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
 | Documentation glyph rendering | `fonttools==4.68.0` |
 
 `build-system.requires` constrained to `hatchling>=1.31.0,<2` remains unchanged.
 The local harness retains `adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92`.
+
+sqlglot moved to 30.35.0 on 2026-12-16. From 30.32 on, its tokenizer joins a keyword of several words across a
+comment, so `GROUP {# x #} BY` is one token and the text inside it is no longer a gap between tokens. The read-only
+Athena check reads that text itself and refuses what an engine would not skip. The declared range still admits both
+behaviors. Before another sqlglot update, compare its tokenizer and repeat the fuzz comparison with an older check as control.
 
 AnyIO supplies filesystem operations, thread ownership and cancellation, and Athena polling sleeps.
 The existing descriptor claims/drains and preview engine-owner shielding remain required:

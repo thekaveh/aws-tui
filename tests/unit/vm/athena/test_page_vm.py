@@ -1930,6 +1930,98 @@ async def test_same_context_snapshot_restore_is_fully_local() -> None:
     assert _page_restore_state(page, store) == expected
 
 
+def _change_workgroup(client: PageClient, name: str, change: dict[str, str]) -> None:
+    """Change a workgroup in AWS, in both the list and its own settings."""
+    client.workgroups = [
+        replace(row, **change) if row.name == name else row for row in client.workgroups
+    ]
+    summary = next(row for row in client.workgroups if row.name == name)
+    client.workgroup_details[name] = replace(client.workgroup_details[name], summary=summary)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_context", [True, False])
+async def test_a_restore_keeps_the_workgroup_settings_that_are_current_now(
+    same_context: bool,
+) -> None:
+    """A restore put back the settings saved with the snapshot over ones read a moment before.
+
+    After a credential recovery the page could show an old output location or scan limit, or call
+    a disabled workgroup enabled.
+    """
+    client = PageClient()
+    source = make_page_vm(client)
+    await source.setup()
+    if not same_context:
+        await source.select_workgroup("analysts")
+    snapshot = source.export_snapshot()
+    old = source.workgroup_detail
+    assert old is not None
+
+    read = client.get_workgroup
+
+    async def changed(workgroup: str) -> AthenaWorkgroupDetail:
+        detail = await read(workgroup)
+        return replace(detail, output_location="s3://moved/results/")
+
+    client.get_workgroup = changed  # type: ignore[method-assign]
+    destination = make_page_vm(client)
+    await destination.setup()
+    assert (destination.context == snapshot.context) is same_context
+
+    await destination.restore_snapshot(snapshot)
+
+    assert destination.context == snapshot.context
+    assert destination.workgroup_detail == replace(old, output_location="s3://moved/results/")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"state": "DISABLED"}, {"description": "edited"}])
+@pytest.mark.parametrize("same_context", [True, False])
+async def test_a_restored_page_can_be_saved_again_after_its_workgroup_changed(
+    same_context: bool, change: dict[str, str]
+) -> None:
+    """The saved list and the current settings disagreed, and no later snapshot was possible.
+
+    Opening a table or the S3 results was then refused until the workgroups were refreshed.
+    """
+    client = PageClient()
+    source = make_page_vm(client)
+    await source.setup()
+    if not same_context:
+        await source.select_workgroup("analysts")
+    snapshot = source.export_snapshot()
+    name = snapshot.context.workgroup
+    _change_workgroup(client, name, change)
+    destination = make_page_vm(client)
+    await destination.setup()
+    assert (destination.context == snapshot.context) is same_context
+
+    await destination.restore_snapshot(snapshot)
+
+    detail = destination.workgroup_detail
+    assert detail is not None
+    assert detail.summary == next(row for row in client.workgroups if row.name == name)
+    assert [row for row in destination.workgroups if row.name == name] == [detail.summary]
+    assert destination.export_snapshot().context_state.workgroup_detail == detail
+
+
+@pytest.mark.asyncio
+async def test_a_workgroup_that_changed_after_it_was_listed_can_be_saved() -> None:
+    """The settings are read after the list, so the two can disagree without any restore."""
+    client = PageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    _change_workgroup(client, "analysts", {"description": "edited"})
+
+    await page.select_workgroup("analysts")
+
+    state = page.export_snapshot().context_state
+    assert state.workgroup_detail.summary.description == "edited"
+    assert [row.name for row in state.workgroups] == [row.name for row in client.workgroups]
+    assert state.workgroup_detail.summary in state.workgroups
+
+
 @pytest.mark.asyncio
 async def test_same_context_snapshot_restores_after_failed_context_refresh_without_calls() -> None:
     client = PageClient()
