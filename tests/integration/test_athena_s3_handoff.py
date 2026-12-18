@@ -722,7 +722,7 @@ async def test_runtime_alias_uses_lazy_cached_athena_and_exact_s3_result_store(
     original_connections = tuple(ctx.connection_resolver.list())
     connections = (alias, *original_connections)
     by_name = {connection.name: connection for connection in connections}
-    ctx.connection_resolver.list = lambda: connections  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: connections  # type: ignore[method-assign]
     ctx.connection_resolver.resolve = lambda name: by_name[name]  # type: ignore[method-assign]
     athena_factory = _athena_service(ctx)._client_factory
     s3_service = ctx.registry.get("s3")

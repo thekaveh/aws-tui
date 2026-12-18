@@ -328,7 +328,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
     ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
     dev = ctx.connection_resolver.resolve("dev")
     prod = ctx.connection_resolver.resolve("prod")
-    ctx.connection_resolver.list = lambda: [dev, prod]  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: [dev, prod]  # type: ignore[method-assign]
 
     def build_client(connection: Connection) -> _InMemoryEmr:
         client = _InMemoryEmr()

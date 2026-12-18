@@ -25,6 +25,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- Moving the cursor in a file list no longer reads S3-compatible secrets. After the command palette had been opened once, each key press read every keychain-stored secret several times, and each read can block the screen. The palette now lists connections by name, kind and region only, and reads secrets only when you choose a source.
 - A second copy or delete runs beside the one in progress. Before, it cancelled the running batch partway, including a folder upload or a version recovery. With nothing selected, it now also acts on the row under the cursor; the row of the running operation counted as the selection.
 - The Athena editor keeps the focus after a local draft is restored. Sometimes the **Drafts** button took it back, so typing did nothing.
 - An Athena restore, for example after a credential recovery, keeps the workgroup settings just read from AWS. Before, it put back the output location, scan limit and state saved earlier.

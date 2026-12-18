@@ -265,7 +265,9 @@ class _LaunchConnectionResolver(ConnectionResolver):
             current = super().resolve_selected_metadata(name)
         return self._apply_session(current, strict=True)
 
-    def list(self) -> list[Connection]:
+    def list(self, *, metadata_only: bool = False) -> list[Connection]:
+        # Listing never reads a secret here, so both forms are the same.
+        del metadata_only
         connections = super().list()
         selected = self._launch.connection
         if selected is not None and self._launch.request.profile is not None:

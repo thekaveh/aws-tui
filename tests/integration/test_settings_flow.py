@@ -189,7 +189,7 @@ async def test_startup_warns_for_plaintext_static_credentials_and_disabled_tls(
         "verify_tls = false\n",
     )
     ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
-    ctx.connection_resolver.list = lambda: []  # type: ignore[assignment,method-assign]
+    ctx.connection_resolver.list = lambda **_: []  # type: ignore[assignment,method-assign]
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
@@ -1225,7 +1225,7 @@ async def test_expired_sso_proactively_falls_back_to_local(tmp_path: Path) -> No
         source="auto-aws-profile",
         profile="dev-sso",
     )
-    ctx.connection_resolver.list = lambda: [fake_conn]  # type: ignore[assignment,method-assign]
+    ctx.connection_resolver.list = lambda **_: [fake_conn]  # type: ignore[assignment,method-assign]
     ctx.aws_session.probe_token = lambda _c: TokenProbeResult(  # type: ignore[assignment,method-assign]
         state=TokenState.EXPIRED
     )
@@ -1302,7 +1302,7 @@ async def test_corrupt_sso_cache_at_startup_falls_back_to_local(tmp_path: Path) 
         source="auto-aws-profile",
         profile="dev-sso",
     )
-    ctx.connection_resolver.list = lambda: [fake_conn]  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: [fake_conn]  # type: ignore[method-assign]
 
     app = AwsTuiApp(ctx)
     try:
@@ -1348,8 +1348,8 @@ async def test_boot_chain_with_mixed_failures_populates_both_panes(tmp_path: Pat
     # s3-compatible against 127.0.0.1:1 (UNREACHABLE).
     real_list = ctx.connection_resolver.list
 
-    def _list_with_aws_first() -> list[Connection]:
-        return [aws_conn, *real_list()]
+    def _list_with_aws_first(**kwargs: bool) -> list[Connection]:
+        return [aws_conn, *real_list(**kwargs)]
 
     ctx.connection_resolver.list = _list_with_aws_first  # type: ignore[assignment,method-assign]
     ctx.aws_session.probe_token = lambda _c: TokenProbeResult(  # type: ignore[assignment,method-assign]
@@ -1428,7 +1428,7 @@ async def test_boot_chain_local_fallback_populates_both_panes(tmp_path: Path) ->
         source="auto-aws-profile",
         profile="dev-sso",
     )
-    ctx.connection_resolver.list = lambda: [fake_conn]  # type: ignore[assignment,method-assign]
+    ctx.connection_resolver.list = lambda **_: [fake_conn]  # type: ignore[assignment,method-assign]
     ctx.aws_session.probe_token = lambda _c: TokenProbeResult(  # type: ignore[assignment,method-assign]
         state=TokenState.MISSING
     )
@@ -1501,7 +1501,7 @@ async def test_settings_to_s3_toggle_retries_then_falls_back_to_local(
         source="auto-aws-profile",
         profile="dev-sso",
     )
-    ctx.connection_resolver.list = lambda: [fake_conn]  # type: ignore[assignment,method-assign]
+    ctx.connection_resolver.list = lambda **_: [fake_conn]  # type: ignore[assignment,method-assign]
     probe_calls = 0
 
     def _probe_missing(_conn: object) -> TokenProbeResult:
@@ -1593,7 +1593,7 @@ async def test_boot_chain_narrates_failure_then_local_fallback(tmp_path: Path) -
         source="auto-aws-profile",
         profile="dev-sso",
     )
-    ctx.connection_resolver.list = lambda: [fake_conn]  # type: ignore[assignment,method-assign]
+    ctx.connection_resolver.list = lambda **_: [fake_conn]  # type: ignore[assignment,method-assign]
     ctx.aws_session.probe_token = lambda _c: TokenProbeResult(  # type: ignore[assignment,method-assign]
         state=TokenState.MISSING
     )
