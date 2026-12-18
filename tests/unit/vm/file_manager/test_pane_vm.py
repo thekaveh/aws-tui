@@ -1623,3 +1623,41 @@ async def test_cancelled_reload_waits_for_a_provider_that_ignores_cancellation()
         await task
     assert pane.state is not PaneState.LOADING
     pane.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unwind_steps", [0, 1, 3])
+async def test_superseded_reload_ends_normally_however_the_provider_unwinds(
+    unwind_steps: int,
+) -> None:
+    """Only a cancellation of the reload's own task may make it raise.
+
+    The resource cancels the listing call of a superseded reload. A provider
+    that awaits while it unwinds, as an SDK client does when it closes, made
+    that end look like a cancellation of the reload itself, so a finished
+    copy, move or delete reported "cancelled" and lost its real error.
+    """
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    real_list = fs.list
+    started = asyncio.Event()
+
+    async def slow_list(path: PathRef) -> list[FileEntry]:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            for _ in range(unwind_steps):
+                await asyncio.sleep(0)
+        return await real_list(path)
+
+    fs.list = slow_list  # type: ignore[method-assign]
+    first = asyncio.create_task(pane.refresh())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    fs.list = real_list  # type: ignore[method-assign]
+    await pane.refresh()
+    await first
+    assert first.cancelling() == 0
+    assert pane.state is PaneState.IDLE
+    assert pane.entries
+    pane.dispose()

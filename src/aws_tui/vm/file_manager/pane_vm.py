@@ -1374,14 +1374,22 @@ class PaneVM(IsolatedComponentVM):
         The resource stops waiting for a cancelled call, but a provider can ignore
         the cancellation. Callers that cancel a reload rely on its end. Return
         whether this task was cancelled while it waited.
+
+        ``shield`` also raises ``CancelledError`` when the listing call itself ends
+        cancelled, which is how the resource ends a superseded reload's call. Only
+        a new cancellation request on the current task counts, so a superseded
+        reload still ends normally.
         """
         task = request.task
+        current = asyncio.current_task()
+        requests_before = current.cancelling() if current is not None else 0
         cancelled = False
         while task is not None and not task.done():
             try:
                 await asyncio.shield(task)
             except asyncio.CancelledError:
-                cancelled = True
+                if current is not None and current.cancelling() > requests_before:
+                    cancelled = True
             except Exception:
                 break
         return cancelled
