@@ -11,6 +11,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Changed
 
+- Opening another folder while a listing is still loading now stops the older listing call instead of letting it run to the end (#620). A cancelled listing still waits until the provider call has ended.
 - `config.toml` refuses a key or table that aws-tui does not know, and the setup screen and Settings name it. Before, a misspelled `protected` was ignored and the connection stayed unprotected. A file with extra keys must be repaired once; keep notes as `#` comments.
 - A change made in the app keeps the comments and layout of `config.toml`. Before, every save rewrote the file without them.
 - Remove unused file-manager request commands and orphan signals. Navigation, copy, move and delete retain their existing behavior.

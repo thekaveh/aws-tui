@@ -1522,3 +1522,142 @@ async def test_pane_delete_failure_message_redacts_provider_text() -> None:
 
     assert "SECRETTAIL" not in str(caught.value)
     pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_superseded_reload_cancels_the_earlier_listing_call() -> None:
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    real_list = fs.list
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def slow_list(path: PathRef) -> list[FileEntry]:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return await real_list(path)
+
+    fs.list = slow_list  # type: ignore[method-assign]
+    first = asyncio.create_task(pane.refresh())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    fs.list = real_list  # type: ignore[method-assign]
+    await pane.refresh()
+    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    await first
+    assert pane.state is PaneState.IDLE
+    assert pane.entries
+    pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_listing_failure_maps_to_pane_state_and_clears_rows() -> None:
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    assert pane.entries
+
+    async def denied(path: PathRef) -> list[FileEntry]:
+        raise PermissionDeniedError("denied")
+
+    fs.list = denied  # type: ignore[method-assign]
+    await pane.refresh()
+    assert pane.state is PaneState.FORBIDDEN
+    assert pane.entries == ()
+    pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_provider_cancellation_settles_the_pane_out_of_loading() -> None:
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    real_list = fs.list
+
+    async def cancelled(path: PathRef) -> list[FileEntry]:
+        raise asyncio.CancelledError
+
+    fs.list = cancelled  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await pane.refresh()
+    assert pane.state is PaneState.IDLE
+    assert pane.entries
+
+    fs.list = real_list  # type: ignore[method-assign]
+    await pane.refresh()
+    assert pane.state is PaneState.IDLE
+    assert pane.entries
+    pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_reload_waits_for_a_provider_that_ignores_cancellation() -> None:
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    real_list = fs.list
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stubborn_list(path: PathRef) -> list[FileEntry]:
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            await release.wait()
+        return await real_list(path)
+
+    fs.list = stubborn_list  # type: ignore[method-assign]
+    task = asyncio.create_task(pane.refresh())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    task.cancel()
+    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not task.done()
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert pane.state is not PaneState.LOADING
+    pane.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unwind_steps", [0, 1, 3])
+async def test_superseded_reload_ends_normally_however_the_provider_unwinds(
+    unwind_steps: int,
+) -> None:
+    """Only a cancellation of the reload's own task may make it raise.
+
+    The resource cancels the listing call of a superseded reload. A provider
+    that awaits while it unwinds, as an SDK client does when it closes, made
+    that end look like a cancellation of the reload itself, so a finished
+    copy, move or delete reported "cancelled" and lost its real error.
+    """
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    real_list = fs.list
+    started = asyncio.Event()
+
+    async def slow_list(path: PathRef) -> list[FileEntry]:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            for _ in range(unwind_steps):
+                await asyncio.sleep(0)
+        return await real_list(path)
+
+    fs.list = slow_list  # type: ignore[method-assign]
+    first = asyncio.create_task(pane.refresh())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    fs.list = real_list  # type: ignore[method-assign]
+    await pane.refresh()
+    await first
+    assert first.cancelling() == 0
+    assert pane.state is PaneState.IDLE
+    assert pane.entries
+    pane.dispose()
