@@ -75,6 +75,7 @@ from aws_tui.domain.scoped_overview import (
     OverviewPage,
     WatchScope,
 )
+from aws_tui.domain.transfer_history import UnsafeMetadataDirectory
 from aws_tui.domain.workspace_store import WorkspaceStore
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection, ConnectionDiscovery, ConnectionNotFound
@@ -10023,6 +10024,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._shutdown_errors = tuple((step, type(exc).__name__) for step, exc in errors)
 
 
+def _unsafe_metadata_directory_message(exc: UnsafeMetadataDirectory) -> str:
+    """Startup advice when the cache folder is reached through a symbolic link."""
+    return redact_text(
+        "\naws-tui failed to start: its cache folder is reached through a symbolic link.\n"
+        f"  Folder: {exc.directory}\n"
+        f"  Link:   {exc.link}\n"
+        "aws-tui keeps transfer records only in a folder with no symbolic link in its path,\n"
+        "so that another program cannot redirect them. Replace the link with a real folder.\n"
+        'See "Transfer history and keybindings" in the configuration guide.\n'
+    )
+
+
 def main() -> None:
     """Run diagnostics before composition, or launch the Textual app.
 
@@ -10134,6 +10147,10 @@ def main() -> None:
     except Exception as exc:
         if context is not None:
             context.close_unstarted()
+        if isinstance(exc, UnsafeMetadataDirectory):
+            # Names only the user's own paths, so it is safe for an explicit launch too.
+            print(_unsafe_metadata_directory_message(exc), file=sys.stderr)
+            raise SystemExit(1) from None
         if launch is not None:
             print("aws-tui: explicit launch could not be constructed", file=sys.stderr)
             raise SystemExit(1) from None
