@@ -892,13 +892,17 @@ The declared dependency ranges are unchanged, including the DuckDB `<2` cap.
 
 | Consumer | Current locked versions |
 | --- | --- |
-| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.5`, `sqlglot==30.35.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.9.29` |
+| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.8`, `sqlglot==30.35.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.11.25` |
 | Optional local preview | `duckdb==1.5.5` |
-| Developer tooling | `pip==26.3`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.6`, `mypy==2.4.1`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
+| Developer tooling | `pip==26.3`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.7`, `mypy==2.4.1`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
 | Documentation glyph rendering | `fonttools==4.68.0` |
 
 `build-system.requires` constrained to `hatchling>=1.31.0,<2` remains unchanged.
 The local harness retains `adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92`.
+
+On 2026-12-17, platformdirs moved to 4.14.8, regex to 2026.11.25, ruff and its pre-commit hook to 0.17.7 and
+setup-uv to v10.4.2. filelock moved to 4.3.0 and markdown to 3.11.4; this table does not list them. Each update is a
+patch or calendar release used through public APIs. regex stays an exact pin, because log filters run user patterns.
 
 sqlglot moved to 30.35.0 on 2026-12-16. From 30.32 on, its tokenizer joins a keyword of several words across a
 comment, so `GROUP {# x #} BY` is one token and the text inside it is no longer a gap between tokens. The read-only
@@ -913,8 +917,8 @@ Ruff retains its Python 3.11 target and current rule set. Pip supplies local art
 and its bundled trust store; external `certifi==2026.10.19` remains unchanged.
 Hatchling supplies the locked build backend, dynamic version and package contents.
 
-The immutable tool refs are `astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d` (`v10.4.0`),
-`ruff-pre-commit@9026c9127e153371d7a78dfcb0c45ae2046a3d10` (`v0.17.6`),
+The immutable tool refs are `astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951` (`v10.4.2`),
+`ruff-pre-commit@38633d9dcfcefeec97cfd6ca7d3466f08dd696d4` (`v0.17.7`),
 `pre-commit-hooks@3e8a8703264a2f4a69428a0aa4dcb512790b2c8c` (`v6.0.0`),
 and `taplo-pre-commit@ade0f95ddcf661c697d4670d2cfcbe95d0048a0a` (`v0.9.3`).
 The Homebrew PR action is `peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1` (`v8.1.3`).
