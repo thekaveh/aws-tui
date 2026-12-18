@@ -314,4 +314,42 @@ async def test_pane_window_follows_filter(app_context_factory: AppContextBuilder
         pane.vm.move_cursor_to(3000)
         await wait_until(cursor_shown, what="cursor moved before the refresh")
         await pane.vm.refresh()
+        # A refresh puts the cursor back on the first row; the view follows it.
+        assert pane.vm.cursor_index == 0
         await wait_until(cursor_shown, what="refresh rebinds around the cursor")
+        assert pane.query_one("#pane-body").scroll_y == 0
+
+
+@pytest.mark.asyncio
+async def test_pane_rebinds_rows_when_entries_change_behind_an_unchanged_window(
+    app_context_factory: AppContextBuilder,
+) -> None:
+    """A reversed sort keeps the middle entry's index, so the window stays put.
+
+    Every row still has to show the entry now at its index.
+    """
+    async with _listing_app(app_context_factory, 501) as (_app, pilot, pane):
+        # The sort status line takes a row from the body; show it first so the
+        # reversal below leaves the viewport, and so the window, unchanged.
+        pane.vm.set_sort(PaneSortField.NAME)
+        pane.vm.move_cursor_to(250)
+        await wait_until(
+            lambda: 250 in pane.bound_window and _bound_correctly(pane),
+            what="window around the middle entry",
+        )
+        for _ in range(3):
+            await pilot.pause()
+        window = pane.bound_window
+        before = {row.index: row.entry_vm for row in _visible_rows(pane)}
+        pane.vm.set_sort(PaneSortField.NAME, descending=True)
+        await wait_until(
+            lambda: (
+                pane.vm.filtered_entries[0].display_name.startswith("file-00500")
+                and _bound_correctly(pane)
+            ),
+            what="rows rebound to the reversed entries",
+        )
+        assert pane.vm.cursor_index == 250
+        assert pane.bound_window == window
+        after = {row.index: row.entry_vm for row in _visible_rows(pane)}
+        assert any(after[index] is not before[index] for index in after if index in before)
