@@ -640,6 +640,11 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             cancel = self.query_one("#athena-cancel", Button)
             status = self.query_one("#athena-query-status", Static)
             detail = self.query_one("#athena-query-detail-text", Static)
+            # Every control is looked up here: a refresh queued before
+            # teardown can run after only some of them were removed.
+            authoring_button = self.query_one("#athena-authoring", Button)
+            options_button = self.query_one("#athena-query-options", Button)
+            button = self.query_one("#athena-drafts", Button)
         except Exception:
             return
         replacement_changed = (
@@ -683,11 +688,10 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         status.tooltip = Text(
             str(authoring.path) if authoring.path else "Unsaved local SQL document"
         )
-        self.query_one("#athena-authoring", Button).disabled = not self.authoring_available()
-        self.query_one("#athena-query-options", Button).disabled = not self.authoring_available()
+        authoring_button.disabled = not self.authoring_available()
+        options_button.disabled = not self.authoring_available()
         detail.update(self._detail_text())
         drafts = self._page_vm.drafts
-        button = self.query_one("#athena-drafts", Button)
         button.display = drafts is not None and drafts.enabled
         editor.border_title = (
             "query editor · " + DRAFT_LABELS.get(self._vm.draft_state, "No saved draft")

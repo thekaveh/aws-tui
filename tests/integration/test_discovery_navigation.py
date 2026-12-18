@@ -130,7 +130,7 @@ def _multi_profile_glue_context(tmp_path):
         _connection(),
         _connection("minio", "us-east-1", "s3-compatible"),
     ]
-    ctx.connection_resolver.list = lambda: sources
+    ctx.connection_resolver.list = lambda **_: sources
     calls = []
 
     def build_client(connection):
@@ -189,7 +189,7 @@ def test_source_reconstruction_exact_tuple_ids_and_single_snapshot(tmp_path, mon
     app = AwsTuiApp(ctx)
     sources = [_connection(), _connection(region="us-west-2"), _connection(kind="s3-compatible")]
     reads = []
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: reads.append(1) or sources)
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: reads.append(1) or sources)
     origin = _DiscoveryOrigin("s3", object(), None, FocusSlot.S3_LEFT, frozenset(), None)
     try:
         first = app._reconcile_discovery_sources(origin)
@@ -238,7 +238,7 @@ async def test_source_open_close_reorder_retains_registry_and_vm_children(tmp_pa
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     app = AwsTuiApp(ctx)
     sources = [_connection(), _connection("prod-west", "us-west-2")]
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: sources)
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
     try:
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -282,7 +282,7 @@ async def test_source_stale_row_refuses_mutated_target_and_reopen_removes_child(
 
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     sources = [_connection("exact", "us-west-2")]
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: sources)
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
     app = AwsTuiApp(ctx)
     calls = []
     try:
@@ -347,7 +347,7 @@ async def test_source_s3_same_name_region_selects_exact_kind_only_focused_pane(
     try:
         async with app.run_test() as pilot:
             await pilot.pause()
-            monkeypatch.setattr(ctx.connection_resolver, "list", lambda: sources)
+            monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
             dual = ctx.root_vm.content_host.current
             right = dual.right
             old = (
@@ -395,7 +395,7 @@ async def test_source_s3_provider_refusal_retains_both_panes_and_root(tmp_path, 
 
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     sources = [_connection("minio", "us-west-2", "s3-compatible")]
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: sources)
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
@@ -453,7 +453,7 @@ async def test_source_resolver_config_error_keeps_global_commands_and_toast(tmp_
         async with app.run_test() as pilot:
             await pilot.pause()
 
-            def fail():
+            def fail(**_):
                 raise ConfigError("local invalid config")
 
             monkeypatch.setattr(ctx.connection_resolver, "list", fail)
@@ -634,7 +634,7 @@ async def test_source_literal_display_and_exact_raw_selection(tmp_path, monkeypa
     region = 'region/·"\t'
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     sources = [_connection(name, region, "s3-compatible")]
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: sources)
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
     app = AwsTuiApp(ctx)
     seen = []
     try:
@@ -710,7 +710,7 @@ async def test_source_failure_payload_and_new_logs_are_value_free(tmp_path, monk
         endpoint_url=values[5],
     )
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: [source])
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: [source])
     app = AwsTuiApp(ctx)
     messages, logs = [], []
     subscription = ctx.hub.messages.subscribe(
@@ -778,7 +778,7 @@ async def test_source_same_exact_s3_choice_is_idempotent_and_preserves_path(tmp_
 
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     source = _connection("chosen", "us-west-2")
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: [source])
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: [source])
     app = AwsTuiApp(ctx)
     provider = InMemoryFS()
     await provider.mkdir(PathRef(("folder",)))
@@ -884,7 +884,9 @@ async def test_discovery_overlays_wrap_scroll_and_contain_keyboard(tmp_path, mon
             "app.cycle_theme": ["ctrl+g", "alt+g", "ctrl+shift+g", "alt+shift+g", "f12"],
         }
     )
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: [_connection(name, "us-west-2")])
+    monkeypatch.setattr(
+        ctx.connection_resolver, "list", lambda **_: [_connection(name, "us-west-2")]
+    )
     app = AwsTuiApp(ctx)
 
     def rendered(scene):
@@ -988,6 +990,114 @@ async def test_discovery_overlays_wrap_scroll_and_contain_keyboard(tmp_path, mon
             assert (pane.path, pane.cursor_index, pane.listing_revision) == before
             await pilot.press("escape")
             assert not isinstance(app.screen, CommandPalette)
+    finally:
+        ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+async def test_file_pane_cursor_moves_after_palette_use_read_no_secrets(tmp_path, monkeypatch):
+    """Discovery refreshes on every cursor move; it must not read secrets.
+
+    A keychain read is a synchronous call that can block the event loop, and
+    each refresh lists every connection more than once.
+    """
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
+    from aws_tui.infra.connection_resolver import ConnectionResolver
+    from aws_tui.infra.keychain import InMemoryKeychain
+
+    class CountingKeychain(InMemoryKeychain):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reads = 0
+
+        def get(self, service, key):
+            self.reads += 1
+            return super().get(service, key)
+
+    class RecordingResolver(ConnectionResolver):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            self.listings: list[bool] = []
+
+        def list(self, *, metadata_only=False):
+            self.listings.append(metadata_only)
+            return super().list(metadata_only=metadata_only)
+
+    store = ConfigStore(path=tmp_path / "sources" / "config.toml")
+    for index in range(3):
+        store.add_connection(
+            ConnectionEntry(
+                name=f"stored-{index}",
+                kind="s3-compatible",
+                credentials=f"keychain:synthetic-{index}",
+                endpoint_url="https://objects.example.test",
+                region="us-east-1",
+            )
+        )
+    keychain = CountingKeychain()
+    keychain.set("synthetic-1", "access_key_id", "synthetic-id")
+    keychain.set("synthetic-1", "secret_access_key", "synthetic-secret")
+    resolver = RecordingResolver(
+        config_store=store,
+        keychain=keychain,
+        aws_config_path=tmp_path / "missing-aws-config",
+        aws_credentials_path=tmp_path / "missing-aws-credentials",
+    )
+    ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            pane = app.query_one(DualPane).vm.left
+            await wait_until(lambda: len(pane.entries) > 2, what="demo file rows")
+            await pilot.press("tab")
+            await wait_until(
+                lambda: ctx.focus_coordinator.focused_slot is FocusSlot.S3_LEFT,
+                what="file pane focus",
+            )
+            await pilot.press("ctrl+k")
+            await pilot.pause()
+            await pilot.press("escape")
+            await wait_until(
+                lambda: (
+                    ctx.focus_coordinator.focused_slot is FocusSlot.S3_LEFT
+                    and not ctx.command_palette_vm.is_open
+                ),
+                what="file pane focus after the palette",
+            )
+            ctx.connection_resolver = resolver
+            start = pane.cursor_index
+            for _ in range(3):
+                await pilot.press("down")
+            await wait_until(lambda: pane.cursor_index == start + 3, what="cursor moves")
+            await pilot.pause()
+            assert resolver.listings, "discovery did not refresh on cursor moves"
+            assert all(resolver.listings), resolver.listings
+            assert keychain.reads == 0
+            await pilot.press("ctrl+k")
+            await pilot.press(*"Use stored-1")
+            await pilot.pause()
+            assert any(
+                row.label.startswith("Use stored-1 ")
+                for row in ctx.command_palette_vm.filtered_entries
+            )
+            assert keychain.reads == 0
+            # Choosing the source opens its provider with its secrets.
+            opened = []
+            monkeypatch.setattr(
+                app,
+                "_make_s3_provider_for_connection",
+                lambda c: (
+                    opened.append((c.name, c.access_key_id, c.secret_access_key)) or InMemoryFS()
+                ),
+            )
+            await pilot.press("enter")
+            await wait_until(
+                lambda: not ctx.command_palette_vm._pending_tasks, what="S3 source action drain"
+            )
+            assert opened == [("stored-1", "synthetic-id", "synthetic-secret")]
+            assert pane.current_connection_key == ("s3-compatible", "stored-1")
     finally:
         ctx.root_vm.dispose()
         ctx.log_sink.close()

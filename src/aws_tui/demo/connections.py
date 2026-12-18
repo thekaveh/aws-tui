@@ -60,7 +60,9 @@ class DemoConnectionResolver:
     so add/remove/update are not implemented.
     """
 
-    def list(self) -> tuple[Connection, ...]:
+    def list(self, *, metadata_only: bool = False) -> tuple[Connection, ...]:
+        """Synthetic sources carry no secrets, so both forms are the same."""
+        del metadata_only
         return demo_connections()
 
     def list_metadata(self) -> tuple[Connection, ...]:

@@ -69,7 +69,7 @@ def app_context(
         source="config",
         profile="e2e-default",
     )
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda: [connection])
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: [connection])
     s3_service = ctx.registry.get("s3")
     assert isinstance(s3_service, S3Service)
     monkeypatch.setattr(s3_service, "_s3_fs_factory", lambda _connection: InMemoryFS())
