@@ -239,12 +239,13 @@ class AthenaResultsView(DeferredWorkerMixin, Widget):
             self.is_running
             and self.is_attached
             and self.display
-            and self._controls_are_live()
+            and self.controls_are_live()
             and self._page_vm.active_view == "results"
             and is_on_active_screen(self)
         )
 
-    def _controls_are_live(self) -> bool:
+    def controls_are_live(self) -> bool:
+        """Whether the table, summary, footer and more-results controls are all live."""
         controls = tuple(
             self.query(
                 "#athena-results-table, #athena-results-summary, "

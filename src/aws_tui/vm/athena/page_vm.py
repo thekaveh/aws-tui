@@ -343,7 +343,7 @@ class AthenaPageVM(IsolatedComponentVM):
             return
         revision = self.tables.metadata_revision
         document = self.authoring.ownership_revision
-        guard_revision = self.query._draft_recovery_guard_revision
+        guard_revision = self.query.draft_recovery_guard_revision
 
         def still_selected() -> bool:
             return (
@@ -351,7 +351,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 and self.tables.context == self._context
                 and self.tables.metadata_revision == revision
                 and any(row.ref == ref for row in self.tables.items)
-                and self.query._draft_recovery_guard_revision == guard_revision
+                and self.query.draft_recovery_guard_revision == guard_revision
             )
 
         sql = select_starter_sql(ref)
@@ -378,7 +378,7 @@ class AthenaPageVM(IsolatedComponentVM):
         ):
             return
         self.query.set_draft_recovery_guard(False)
-        if self.query._draft_recovery_guard_revision != guard_revision + 1:
+        if self.query.draft_recovery_guard_revision != guard_revision + 1:
             return
         guard_revision += 1
         if (
@@ -427,7 +427,7 @@ class AthenaPageVM(IsolatedComponentVM):
         self._draft_restore_running = True
         prior_guard = self.query.draft_recovery_guard
         self.query.set_draft_recovery_guard(True)
-        before_guard = self.query._draft_recovery_guard_revision
+        before_guard = self.query.draft_recovery_guard_revision
         self._draft_recovery_error = None
         before_context = self.context
         before_page = self._snapshot_restore_token()
@@ -448,7 +448,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 and self.query.snapshot_generation == before_query
                 and session.editor_revision == before_editor
                 and self.query.editor_revision == before_sql_revision
-                and self.query._draft_recovery_guard_revision == before_guard
+                and self.query.draft_recovery_guard_revision == before_guard
                 and not self.query.is_executing
                 and not self.query.is_submitting
                 and not self.query.is_context_resolving
@@ -493,7 +493,7 @@ class AthenaPageVM(IsolatedComponentVM):
                     or session.editor_revision != before_editor + 1
                     or self.query.sql != selected.sql
                     or self.query.context != before_context
-                    or self.query._draft_recovery_guard_revision != before_guard
+                    or self.query.draft_recovery_guard_revision != before_guard
                 ):
                     return False
                 self.query.set_draft_recovery_guard(False)
@@ -507,7 +507,7 @@ class AthenaPageVM(IsolatedComponentVM):
                         and self.query.editor_revision == before_sql_revision + 1
                         and session.editor_revision == before_editor + 1
                         and self.authoring.ownership_revision == before_document + 1
-                        and self.query._draft_recovery_guard_revision == before_guard + 1
+                        and self.query.draft_recovery_guard_revision == before_guard + 1
                     )
 
                 if not installed_is_current():
@@ -520,7 +520,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 return True
         except asyncio.CancelledError:
             cancelled = True
-            if self.query._draft_recovery_guard_revision == before_guard:
+            if self.query.draft_recovery_guard_revision == before_guard:
                 self.query.set_draft_recovery_guard(prior_guard)
             raise
         except Exception:
@@ -530,7 +530,7 @@ class AthenaPageVM(IsolatedComponentVM):
         finally:
             self._draft_restore_running = False
             if declined:
-                if self.query._draft_recovery_guard_revision == before_guard:
+                if self.query.draft_recovery_guard_revision == before_guard:
                     self.query.set_draft_recovery_guard(prior_guard)
             elif not accepted and self._is_alive() and not cancelled:
                 self._draft_recovery_error = "Draft context is unavailable or changed. Select the exact original context and retry."
@@ -1337,7 +1337,7 @@ class AthenaPageVM(IsolatedComponentVM):
             return
         editor = self.query.editor_revision
         document = self.authoring.ownership_revision
-        guard = self.query._draft_recovery_guard_revision
+        guard = self.query.draft_recovery_guard_revision
         if not self.authoring.dirty and self.authoring.export_snapshot().origin == "Table query":
             editor += int(self.query.sql != "")
             document += 1
@@ -1351,7 +1351,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 or not choice_current()
                 or self.query.editor_revision != editor
                 or self.authoring.ownership_revision != document
-                or self.query._draft_recovery_guard_revision != guard
+                or self.query.draft_recovery_guard_revision != guard
             ):
                 return
 
@@ -1360,7 +1360,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 choice_current()
                 and self.query.editor_revision == editor
                 and self.authoring.ownership_revision == document
-                and self.query._draft_recovery_guard_revision == guard
+                and self.query.draft_recovery_guard_revision == guard
             )
 
         self._context_table_selection_revision = choice
@@ -1527,7 +1527,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 return
             before_guard = self._table_query_prime_guard_revision
             self.query.set_draft_recovery_guard(False)
-            if self.query._draft_recovery_guard_revision == before_guard + 1:
+            if self.query.draft_recovery_guard_revision == before_guard + 1:
                 self._table_query_prime_guard_revision = before_guard + 1
                 if self.owns_table_query_input(prime_token):
                     self._context_selection_required = False
@@ -1567,7 +1567,7 @@ class AthenaPageVM(IsolatedComponentVM):
             raise ValueError("table is unavailable in the active Athena source")
         starter_sql = select_starter_sql(table_ref, snapshot_id)
         before_document = self.authoring.ownership_revision
-        before_guard = self.query._draft_recovery_guard_revision
+        before_guard = self.query.draft_recovery_guard_revision
         if (
             not self.authoring._adopt(starter_sql, path=None, origin="Table query")
             or self.authoring.ownership_revision != before_document + 1
@@ -1599,7 +1599,7 @@ class AthenaPageVM(IsolatedComponentVM):
             and self.query.sql == self._table_query_prime_sql
             and self.query.editor_revision == self._table_query_prime_editor_revision
             and self.authoring.ownership_revision == self._table_query_prime_document_revision
-            and self.query._draft_recovery_guard_revision == self._table_query_prime_guard_revision
+            and self.query.draft_recovery_guard_revision == self._table_query_prime_guard_revision
         )
 
     def abandon_table_query_prime(self, *, prime_token: object | None = None) -> None:
@@ -1688,14 +1688,22 @@ class AthenaPageVM(IsolatedComponentVM):
         ):
             raise ValueError("table is unavailable in the active Athena source")
 
+    def _single_query_table(self) -> TableRef | None:
+        if not self._is_alive() or self._active_view != "query":
+            return None
+        refs = self._policy.table_refs(self.query.sql, self._context)
+        return refs[0] if len(refs) == 1 else None
+
+    def can_open_table_in_glue(self) -> bool:
+        """Whether :meth:`open_table_in_glue` would act: the query names one table."""
+        return self._single_query_table() is not None
+
     def open_table_in_glue(self) -> bool:
         """Request Glue navigation for one unambiguous visible SQL table."""
-        if not self._is_alive() or self._active_view != "query":
+        ref = self._single_query_table()
+        if ref is None:
             return False
-        refs = self._policy.table_refs(self.query.sql, self._context)
-        if len(refs) != 1:
-            return False
-        self._hub.send(OpenGlueTableRequest(refs[0]))
+        self._hub.send(OpenGlueTableRequest(ref))
         return True
 
     async def load_more_workgroups(self) -> None:
@@ -3008,6 +3016,11 @@ class AthenaPageVM(IsolatedComponentVM):
         return (
             not self._disposed and not self._shutdown_started and not self._input_admission_closed
         )
+
+    @property
+    def is_alive(self) -> bool:
+        """Whether the page still admits input: not disposed and not shutting down."""
+        return self._is_alive()
 
     async def _drain_page_tasks(self) -> None:
         current = asyncio.current_task()
