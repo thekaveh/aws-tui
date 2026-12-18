@@ -25,6 +25,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- Large folders no longer slow the file list down (#768). The pane now keeps row widgets only for the visible rows and a few rows around them, and reuses them as you scroll. Switching back to the terminal, changing the theme, switching panes and resizing no longer take longer as a folder grows. Refreshing a very large folder is still slow, because the app still creates one view model for each entry (#769). The scrollbar, zebra stripes, marks, tooltips and clicks work as before. **S3 object details** (`Ctrl+O`) also works after you scroll the selected file out of view.
 - Moving the cursor in a file list no longer reads S3-compatible secrets. After the command palette had been opened once, each key press read every keychain-stored secret several times, and each read can block the screen. The palette now lists connections by name, kind and region only, and reads secrets only when you choose a source.
 - A second copy or delete runs beside the one in progress. Before, it cancelled the running batch partway, including a folder upload or a version recovery. With nothing selected, it now also acts on the row under the cursor; the row of the running operation counted as the selection.
 - The Athena editor keeps the focus after a local draft is restored. Sometimes the **Drafts** button took it back, so typing did nothing.

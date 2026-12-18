@@ -782,6 +782,18 @@ def _bound_observers(subject: ObserverSafeSubject[str]) -> int:
     return len(subject._subject.observers)
 
 
+def _pool_settled(node: App[Any] | Screen[Any]) -> bool:
+    """One pane whose row pool is mounted and matches its bound window."""
+    panes = list(node.query(Pane))
+    rows = list(node.query(EntryRow))
+    return (
+        len(panes) == 1
+        and len(rows) > 2
+        and len(rows) == len(panes[0]._window)
+        and all(row.is_mounted for row in rows)
+    )
+
+
 def _single_pane_app(vm: PaneVM, hub: MessageHub[Message]) -> App[None]:
     """One-pane host app. A factory rather than a class defined in the caller's
     loop body so the closure binds the arguments, not the loop variables."""
@@ -872,14 +884,15 @@ async def test_the_view_layer_binds_per_view_model_and_never_to_the_hub() -> Non
     nothing, so it is not asserted alone. The positive control is the
     binding itself, counted on the per-VM subjects: the ``Pane`` holds
     exactly one observer on ``PaneVM.on_property_changed`` and each
-    ``EntryRow`` exactly one on its own ``EntryVM``'s. That total DOES
-    scale with the listing, which is the point — N subjects with one
-    observer each deliver one callback per change, where one stream with
-    N observers delivered N.
+    ``EntryRow`` exactly one on its own ``EntryVM``'s. N subjects with one
+    observer each deliver one callback per change, where one stream with N
+    observers delivered N. Since #768 the pane mounts rows only around the
+    viewport, so the bound entries are the pool's, not the whole listing.
     """
     hub_counts: dict[int, int] = {}
     pane_observers: dict[int, int] = {}
     entry_observers: dict[int, int] = {}
+    mounted: dict[int, int] = {}
     for row_count in (5, 200):
         hub: MessageHub[Message] = MessageHub()
         dispatcher = NULL_DISPATCHER
@@ -895,15 +908,14 @@ async def test_the_view_layer_binds_per_view_model_and_never_to_the_hub() -> Non
             app = _single_pane_app(vm, hub)
             async with app.run_test(size=(120, 30)):
 
-                def rows_mounted(app: App[None] = app, row_count: int = row_count) -> bool:
-                    return len(app.query(EntryRow)) == row_count and all(
-                        row.is_mounted for row in app.query(EntryRow)
-                    )
+                def pool_settled(app: App[None] = app) -> bool:
+                    return _pool_settled(app)
 
-                await wait_until(rows_mounted, what="entry rows mounted for observer count")
+                await wait_until(pool_settled, what="entry rows mounted for observer count")
                 # Named precondition: the invariance below is meaningless
                 # unless the rows are actually mounted at both sizes.
-                assert len(app.query(EntryRow)) == row_count
+                mounted[row_count] = len(app.query(EntryRow))
+                assert mounted[row_count] >= min(row_count, 5)
                 hub_counts[row_count] = len(hub._subject.observers)
                 pane_observers[row_count] = len(vm._property_changed_subject.observers)
                 entry_observers[row_count] = sum(
@@ -920,7 +932,9 @@ async def test_the_view_layer_binds_per_view_model_and_never_to_the_hub() -> Non
     assert pane_observers == {5: 1, 200: 1}, (
         f"the Pane is not bound to its own view model exactly once: {pane_observers}"
     )
-    assert entry_observers == {5: 5, 200: 200}, (
+    assert mounted[5] == 5, f"a short listing must mount every row: {mounted}"
+    assert mounted[200] < 200, f"the row pool is not bounded: {mounted}"
+    assert entry_observers == mounted, (
         f"one observer per row on its own EntryVM is the binding: {entry_observers}"
     )
 
@@ -1331,8 +1345,8 @@ async def test_cursor_move_repaints_only_the_two_affected_rows(
     This is the O(1)-per-keystroke claim stated as a count rather than as a
     duration (Constraint 24 forbids wall-clock assertions). ``EntryRow.refresh``
     is the repaint, and every one of them now arrives through the row's own
-    binding to ``EntryVM.on_property_changed``. Sixty rows are mounted so that
-    a full-body repaint would be unmistakable (60, not 2).
+    binding to ``EntryVM.on_property_changed``. The pool holds far more than
+    two rows, so a full-body repaint would be unmistakable.
 
     The composite publishes ``is_current`` for the two affected children,
     and each ``EntryVM`` forwards that change to its bound row. The
@@ -1361,7 +1375,7 @@ async def test_cursor_move_repaints_only_the_two_affected_rows(
 
     def _defer_timer_update(self: Screen[Any]) -> None:
         nonlocal timer_budget
-        if len(self.query(EntryRow)) == 60 and timer_budget is not None:
+        if _pool_settled(self) and timer_budget is not None:
             if timer_budget == 0:
                 return
             timer_budget -= 1
@@ -1373,7 +1387,7 @@ async def test_cursor_move_repaints_only_the_two_affected_rows(
     def _defer_followup_layout(self: Screen[Any], *args: Any, **kwargs: Any) -> Any:
         nonlocal layout_deferred
         rows = list(self.query(EntryRow))
-        if not layout_released and len(rows) == 60 and all(row.size.width > 0 for row in rows):
+        if not layout_released and _pool_settled(self) and all(row.size.width > 0 for row in rows):
             # Keep the real scrollbar reflow pending across the mount-message
             # barrier, reproducing the Windows scheduling order without sleeps.
             layout_deferred = True
@@ -1385,16 +1399,10 @@ async def test_cursor_move_repaints_only_the_two_affected_rows(
     try:
         app = _single_pane_app(vm, hub)
         async with app.run_test(size=(120, 30)) as pilot:
-            await wait_until(
-                lambda: (
-                    len(app.query(EntryRow)) == 60
-                    and all(row.is_mounted for row in app.query(EntryRow))
-                ),
-                what="sixty entry rows mounted",
-            )
+            await wait_until(lambda: _pool_settled(app), what="entry row pool mounted")
             # Named precondition: counting repaints across two rows is only
             # meaningful against a body far larger than two rows.
-            assert len(app.query(EntryRow)) == 60
+            assert len(app.query(EntryRow)) > 20
             # The initial mount paints everything; only the steady state is
             # under test, so start counting from here.
             if defer_initial_tick:
@@ -1432,7 +1440,7 @@ async def test_cursor_move_repaints_only_the_two_affected_rows(
                         for row in app.query(EntryRow)
                     )
                 ),
-                what="all sixty rows laid out at the final scrollbar-adjusted width",
+                what="all pool rows laid out at the final scrollbar-adjusted width",
             )
             repainted.clear()
 

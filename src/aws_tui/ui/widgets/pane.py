@@ -24,7 +24,7 @@ right for.
 
 from __future__ import annotations
 
-from contextlib import suppress
+from collections.abc import Callable
 
 from reactivex.abc import DisposableBase
 from rich.cells import cell_len, set_cell_size
@@ -38,6 +38,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.widgets._row_window import row_window
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
@@ -76,6 +77,10 @@ _MAX_NAME_WIDTH = 64
 # two-pane split on a ~120-col terminal.
 _DEFAULT_NAME_WIDTH = 24
 
+# Rows bound above and below the viewport, so a short scroll shows rows that
+# are already bound.
+_OVERSCAN_ROWS = 8
+
 
 def _name_width_for(pane_width: int) -> int:
     """Compute the NAME column width that, together with the two fixed
@@ -94,12 +99,18 @@ def _column_header_for(name_width: int) -> str:
 
 
 class EntryRow(Widget):
-    """One entry row in a pane — bound to a single :class:`EntryVM`.
+    """One entry row in a pane — bound to one :class:`EntryVM` at a time.
 
     The row subscribes to :attr:`EntryVM.on_property_changed`, the entry's
     own per-instance Observable, and repaints *this* row in place instead of
     triggering a body re-mount on the parent pane. Nothing pushes state into
-    it: the owning :class:`Pane` mounts it and scrolls it, and that is all.
+    it: the owning :class:`Pane` binds it to an entry and scrolls it, and
+    that is all.
+
+    The pane keeps a fixed pool of rows and rebinds them as the view scrolls
+    (see :func:`row_window`). :meth:`bind` drops the old entry's subscription
+    before it takes the new one, so a change on an entry that scrolled away
+    never repaints the row that showed it.
 
     Deliberately NOT a hub subscriber. A listing mounts one row per entry and
     ``MessageHub`` has no sender-keyed routing, so filtering it per row made
@@ -123,18 +134,60 @@ class EntryRow(Widget):
         self,
         entry_vm: EntryVM,
         *,
+        index: int | None = None,
         id: str | None = None,
         classes: str | None = None,
     ) -> None:
-        merged = " ".join(c for c in (classes, "entry-row") if c)
+        stripe = "-alt" if index is not None and index % 2 else None
+        merged = " ".join(c for c in (classes, "entry-row", stripe) if c)
         super().__init__(id=id, classes=merged)
         self._entry_vm = entry_vm
+        self._index = index
         self._tooltip_text: str | None = None
         self._sub: DisposableBase | None = None
 
     @property
     def entry_vm(self) -> EntryVM:
         return self._entry_vm
+
+    @property
+    def index(self) -> int | None:
+        """The bound entry's position in the pane's filtered listing."""
+        return self._index
+
+    def bind(self, entry_vm: EntryVM, index: int) -> None:
+        """Show ``entry_vm`` at listing position ``index``.
+
+        ``-alt`` is the zebra stripe, and it follows the global index, so a
+        stripe stays on its entry while the pool scrolls under it. It is an
+        explicit class rather than ``:odd``/``:even``: those pseudo-classes
+        would follow the pool position, and they were catastrophically slow on
+        long listings (3,000 rows measured at 0.956 s -> 18.303 s).
+        """
+        if entry_vm is self._entry_vm and index == self._index:
+            return
+        self.unbind()
+        self._entry_vm = entry_vm
+        self._index = index
+        self.set_class(bool(index % 2), "-alt")
+        if self.is_attached:
+            self._subscribe()
+            self._sync_tooltip_from_vm()
+            self.refresh()
+
+    def unbind(self) -> None:
+        """Release the subscription to the bound entry."""
+        if self._sub is not None:
+            self._sub.dispose()
+            self._sub = None
+
+    def _subscribe(self) -> None:
+        self._apply_state_classes()
+        # Bind to this entry's own observable. Only the old and new cursor
+        # rows receive child is_current changes.
+        self._sub = self._entry_vm.on_property_changed.subscribe(
+            on_next=self._on_vm_property_changed
+        )
 
     def _sync_tooltip(self, full_name: str | None, hint: str | None) -> None:
         """Attach the untruncated name, with the advice the pane VM supplies.
@@ -163,13 +216,11 @@ class EntryRow(Widget):
         self._tooltip_text = text
         self.tooltip = Text(text) if text is not None else None
 
-    def render(self) -> Text:
+    def _sync_tooltip_from_vm(self) -> tuple[str, int]:
+        """Refresh the tooltip from the bound entry; return its shown name and width."""
         vm = self._entry_vm
         host = self._find_pane()
         name_width = host.name_column_width if host is not None else _DEFAULT_NAME_WIDTH
-        # No inline style on the cursor bar: the row's CSS class
-        # (``-selected``) drives the color so theme swaps take effect
-        # everywhere — including the bar — without re-rendering Python.
         shown = _truncate(vm.display_name, name_width)
         # Only offer a tooltip when the column actually hid something; a
         # tooltip repeating a fully visible name is noise on every row.
@@ -177,6 +228,14 @@ class EntryRow(Widget):
             vm.display_name if shown != vm.display_name else None,
             host.vm.entry_tooltip_hint if host is not None else None,
         )
+        return shown, name_width
+
+    def render(self) -> Text:
+        vm = self._entry_vm
+        # No inline style on the cursor bar: the row's CSS class
+        # (``-selected``) drives the color so theme swaps take effect
+        # everywhere — including the bar — without re-rendering Python.
+        shown, name_width = self._sync_tooltip_from_vm()
         name_str = set_cell_size(shown, name_width)
         size_str = f"{vm.size_display:>{_SIZE_COL_WIDTH}}"
         modified_str = f"{vm.modified_display:<{_MODIFIED_COL_WIDTH}}"
@@ -186,17 +245,11 @@ class EntryRow(Widget):
         return text
 
     def on_mount(self) -> None:
-        self._apply_state_classes()
-        # Bind to this entry's own observable. Only the old and new cursor
-        # rows receive child is_current changes.
-        self._sub = self._entry_vm.on_property_changed.subscribe(
-            on_next=self._on_vm_property_changed
-        )
+        self.unbind()
+        self._subscribe()
 
     def on_unmount(self) -> None:
-        if self._sub is not None:
-            self._sub.dispose()
-            self._sub = None
+        self.unbind()
 
     def _on_vm_property_changed(self, prop: str) -> None:
         """Repaint this row from its own view model.
@@ -206,8 +259,8 @@ class EntryRow(Widget):
         content when a class changes — so a class flip alone would leave the
         cursor bar and the ``*`` painted on the wrong row.
 
-        Never touches ``-alt``: the zebra stripe is assigned once, by
-        :meth:`Pane._render_body`, from the row's position in the listing.
+        Never touches ``-alt``: the zebra stripe follows the entry's position
+        in the listing and is assigned only by :meth:`bind`.
         """
         if prop in ("is_current", "is_marked"):
             self._apply_state_classes()
@@ -259,9 +312,9 @@ class EntryRow(Widget):
     def _apply_state_classes(self) -> None:
         """Sync CSS classes with the entry's cursor and mark state.
 
-        The initial paint runs it from :meth:`on_mount`; every later change
-        arrives through the binding in :meth:`_on_vm_property_changed`. It
-        must never touch ``-alt``.
+        :meth:`on_mount` and :meth:`bind` run it for a new entry; every later
+        change arrives through the binding in :meth:`_on_vm_property_changed`.
+        It must never touch ``-alt``.
         """
         if self._entry_vm.is_current:
             self.add_class("-selected")
@@ -283,6 +336,39 @@ class EntryRow(Widget):
                 return node
             node = getattr(node, "parent", None)
         return None
+
+
+class _RowSpacer(Widget):
+    """Blank rows that stand in for the entries outside the bound window.
+
+    With one spacer above the pool and one below, the body is as tall as the
+    whole listing, so the scrollbar and the scroll offsets stay those of the
+    full listing.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.styles.height = 0
+
+    def set_rows(self, rows: int) -> None:
+        if self.styles.height is None or self.styles.height.value != rows:
+            self.styles.height = rows
+
+
+class _PaneBody(VerticalScroll):
+    """The scrolling body of a pane; it reports scrolls and resizes to the pane."""
+
+    def __init__(self, on_view_change: Callable[[], None], *, id: str | None = None) -> None:
+        super().__init__(id=id)
+        self._on_view_change = on_view_change
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        if round(old_value) != round(new_value):
+            self._on_view_change()
+
+    def on_resize(self, _event: Resize) -> None:
+        self._on_view_change()
 
 
 # Property names on PaneVM that warrant a full body re-mount (entry-list
@@ -352,10 +438,19 @@ class Pane(Widget):
         # so wider terminals get wider NAME columns automatically.
         self._name_column_width: int = _DEFAULT_NAME_WIDTH
         self._path_tooltip_text: str | None = None
-        # Mounted rows in filtered order. A handle list for targeting only —
-        # scrolling and column reflow — never a mirror of view-model state:
+        # The row pool, in display order. Row ``i`` shows filtered entry
+        # ``self._window[i]``. A handle list for targeting only -- scrolling,
+        # rebinding and column reflow -- never a mirror of view-model state:
         # each row owns its own appearance through its own binding.
         self._rows: list[EntryRow] = []
+        self._window: range = range(0)
+        self._window_total: int = 0
+        # False while a placeholder replaces the rows.
+        self._rows_shown: bool = False
+        # Notice and placeholder Statics, which sit above the rows.
+        self._body_statics: list[Static] = []
+        self._top_spacer = _RowSpacer()
+        self._bottom_spacer = _RowSpacer()
         self._body_refresh_pending: bool = False
 
     @property
@@ -373,8 +468,8 @@ class Pane(Widget):
         # showing it twice was redundant.
         yield Static(_column_header_for(self._name_column_width), classes="column-header")
         # VerticalScroll instead of Vertical so long listings scroll on
-        # mousewheel / trackpad without extra wiring, and so the cursor
-        # can be scrolled into view via scroll_to_widget().
+        # mousewheel / trackpad without extra wiring. The body holds the
+        # row pool between two spacers that stand in for the unbound rows.
         with Horizontal(classes="pane-filter-bar"):
             yield Static(vm.filter_status_text, classes="pane-filter-status", markup=False)
             clear = ModalButton("Clear", button_id="clear-filter", classes="pane-clear-filter")
@@ -387,7 +482,9 @@ class Pane(Widget):
             clear.styles.border = ("none", "transparent")
             yield clear
         yield Static(vm.sort_status_text, classes="pane-sort-status", markup=False)
-        yield VerticalScroll(id="pane-body")
+        with _PaneBody(self._sync_window, id="pane-body"):
+            yield self._top_spacer
+            yield self._bottom_spacer
         yield Static(vm.summary, classes="pane-footer")
 
     def on_mount(self) -> None:
@@ -614,17 +711,32 @@ class Pane(Widget):
         forwarded by their own ``EntryVM`` instances.
 
         Scrolling is not something a row can do for itself — it is a property
-        of the container — which is why it stays the Pane's job. The
-        ``suppress`` covers the window in which ``#pane-body`` or the target
-        row is not yet laid out.
+        of the container — which is why it stays the Pane's job. The row may
+        be outside the bound window, so the target comes from the row's
+        offset, not from a widget. Like ``scroll_to_widget``, it scrolls only
+        when the row leaves the viewport, and only as far as needed. The
+        window then follows the scroll.
         """
+        body = self._body()
         index = self._vm.cursor_index
-        if not (0 <= index < len(self._rows)):
+        if (
+            body is None
+            or not self._rows_shown
+            or not (0 <= index < len(self._vm.filtered_entries))
+        ):
             return
-        with suppress(Exception):
-            self.query_one("#pane-body", VerticalScroll).scroll_to_widget(
-                self._rows[index], animate=False
-            )
+        viewport = body.scrollable_content_region.height
+        if viewport <= 0:
+            return
+        row_y = self._rows_origin() + index
+        top = round(body.scroll_y)
+        if row_y < top:
+            target = row_y
+        elif row_y >= top + viewport:
+            target = row_y - viewport + 1
+        else:
+            return
+        body.scroll_to(y=target, animate=False, immediate=True)
 
     def _refresh_chrome(self) -> None:
         """Update header / footer Statics in place — no remount."""
@@ -656,19 +768,41 @@ class Pane(Widget):
         self._refresh_chrome()
         self._render_body()
 
-    def _render_body(self) -> None:
+    @property
+    def bound_window(self) -> range:
+        """Listing indexes the row pool shows: the viewport plus the overscan."""
+        return self._window
+
+    def row_for(self, entry_vm: EntryVM) -> EntryRow | None:
+        """The row that shows ``entry_vm``, or ``None`` while it is outside the window."""
+        return next((row for row in self._rows if row.entry_vm is entry_vm), None)
+
+    def _body(self) -> _PaneBody | None:
         try:
-            body = self.query_one("#pane-body", VerticalScroll)
-        except Exception:
+            return self.query_one("#pane-body", _PaneBody)
+        except NoMatches:
+            return None
+
+    def _rows_origin(self) -> int:
+        """Body offset of the first listing row: the height of the Statics above it."""
+        return self._top_spacer.virtual_region.y if self._top_spacer.is_attached else 0
+
+    def _render_body(self) -> None:
+        body = self._body()
+        if body is None:
             return
-        body.remove_children()
-        self._rows = []
+        for static in self._body_statics:
+            static.remove()
+        self._body_statics = []
 
         vm = self._vm.viewmodel
+        statics: list[Static] = []
         if vm.listing_notice is not None:
             # Not a row: the zebra stripe and the cursor index count only rows.
             # ``markup=False``: prefixes come from the provider and may contain brackets.
-            body.mount(Static(vm.listing_notice, classes="pane-placeholder -warning", markup=False))
+            statics.append(
+                Static(vm.listing_notice, classes="pane-placeholder -warning", markup=False)
+            )
         if vm.placeholder_text is not None:
             placeholder_class = "pane-placeholder"
             if vm.placeholder_severity:
@@ -681,25 +815,69 @@ class Pane(Widget):
             # Same guard JobRunDetailPane / JobRunLogsPane already
             # apply for the same PaneState machine; the
             # file-manager pane was missed in the R24 sweep.
-            body.mount(Static(vm.placeholder_text, classes=placeholder_class, markup=False))
-            return
+            statics.append(Static(vm.placeholder_text, classes=placeholder_class, markup=False))
+        if statics:
+            body.mount(*statics, before=self._top_spacer)
+        self._body_statics = statics
 
-        # ``-alt`` is the zebra stripe, assigned here and nowhere else.
-        # An explicit class rather than ``:odd``/``:even``: the pseudo-class
-        # selectors are catastrophically slow on long listings (3,000 rows
-        # measured at 0.956 s -> 18.303 s).
-        rows = [
-            EntryRow(entry_vm, classes="-alt" if index % 2 else None)
-            for index, entry_vm in enumerate(self._vm.filtered_entries)
-        ]
-        if rows:
+        self._rows_shown = vm.placeholder_text is None
+        # Rebind every row: a refresh can replace the entries behind an
+        # unchanged window.
+        self._window = range(0)
+        self._sync_window()
+        self.call_after_refresh(self._apply_cursor)
+
+    def _viewport_rows(self, body: _PaneBody) -> int:
+        """Rows the body shows; the screen height until the body is laid out."""
+        rows = body.scrollable_content_region.height
+        return rows if rows > 0 else self.app.size.height
+
+    def _sync_window(self) -> None:
+        """Bind the row pool to the rows around the viewport.
+
+        Runs on a listing change, a scroll and a resize. The pool grows or
+        shrinks only when the window size changes: a resize, or a listing
+        shorter than the window. Otherwise the same rows are rebound, which is
+        what keeps every restyle and layout independent of the listing size.
+        """
+        body = self._body()
+        if body is None or not self.is_attached:
+            return
+        # The live listing, not a copy taken at render time: a scroll that
+        # lands before a coalesced re-render must not bind a replaced entry.
+        entries = self._vm.filtered_entries if self._rows_shown else ()
+        total = len(entries)
+        window = row_window(
+            total,
+            self._viewport_rows(body),
+            round(body.scroll_y) - self._rows_origin(),
+            _OVERSCAN_ROWS,
+        )
+        if (window, total) == (self._window, self._window_total) and len(self._rows) == len(window):
+            return
+        size = len(window)
+        extra = self._rows[size:]
+        del self._rows[size:]
+        for row in extra:
+            row.unbind()
+            row.remove()
+        for slot, row in enumerate(self._rows):
+            index = window.start + slot
+            row.bind(entries[index], index)
+        if len(self._rows) < size:
             # ONE batched mount, not one call per row: ``Widget.mount``
             # schedules a ``update_styles`` callback over the parent's children
-            # on every call, so the per-row loop was O(N^2) in scheduled
-            # callbacks (3,000 rows measured at 3.022 s -> 1.100 s).
-            body.mount(*rows)
-        self._rows = rows
-        self._apply_cursor()
+            # on every call, so a per-row loop is O(N^2) in scheduled callbacks.
+            new_rows = [
+                EntryRow(entries[index], index=index)
+                for index in range(window.start + len(self._rows), window.stop)
+            ]
+            body.mount(*new_rows, before=self._bottom_spacer)
+            self._rows.extend(new_rows)
+        self._top_spacer.set_rows(window.start)
+        self._bottom_spacer.set_rows(total - window.stop)
+        self._window = window
+        self._window_total = total
 
 
 __all__ = ["EntryRow", "Pane"]
