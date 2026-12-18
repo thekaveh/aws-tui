@@ -256,11 +256,29 @@ def record_from_json(value: object) -> TransferHistoryRecord:
     return TransferHistoryRecord(**data)
 
 
+class UnsafeMetadataDirectory(ValueError):
+    """The metadata directory is reached through a symbolic link.
+
+    Records are kept only in a directory with no link in its path, so another
+    program cannot redirect them. The message names both paths, because the
+    user has to replace the link or choose another directory.
+    """
+
+    def __init__(self, directory: Path, link: Path) -> None:
+        self.directory = directory
+        self.link = link
+        super().__init__(
+            f"metadata directory must not traverse symlinks: {directory} is reached "
+            f"through the symbolic link {link}"
+        )
+
+
 def ensure_private_directory(path: Path) -> None:
     # Check existing ancestors as well as the directory itself. Never resolve
     # through a symlink and then treat its target as owned metadata.
-    if any(parent.is_symlink() for parent in (path, *path.parents)):
-        raise ValueError("metadata directory must not traverse symlinks")
+    link = next((parent for parent in (path, *path.parents) if parent.is_symlink()), None)
+    if link is not None:
+        raise UnsafeMetadataDirectory(path, link)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name == "posix":
         path.chmod(0o700)
