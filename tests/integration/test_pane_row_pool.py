@@ -85,8 +85,14 @@ async def _listing_app(
     async with app.run_test(size=_SIZE) as pilot:
         await drain_workers(app)
         await wait_until(
-            lambda: (pane := _listing_pane(app, count)) is not None and _settled(pane),
-            what=f"pane with {count} entries and a settled row pool",
+            lambda: (
+                (pane := _listing_pane(app, count)) is not None
+                and _settled(pane)
+                # Rows are placed on screen after the pool settles.
+                and len(_visible_rows(pane)) > 10
+                and _bound_correctly(pane)
+            ),
+            what=f"pane with {count} entries and a settled, laid-out row pool",
         )
         pane = _listing_pane(app, count)
         assert pane is not None
