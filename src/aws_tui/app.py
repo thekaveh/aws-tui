@@ -412,7 +412,7 @@ class _DiscoveryOrigin:
     focus: Widget | None
     slot: FocusSlot
     focused_ids: frozenset[str]
-    object_details: tuple[PaneVM, object, object, object, int, EntryRow] | None
+    object_details: tuple[PaneVM, object, object, object, int, EntryRow | None] | None
     result_generation: int | None = None
     object_versions: _VersionBrowserOrigin | None = None
     folder_upload: _FolderUploadOrigin | None = None
@@ -3825,7 +3825,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                             + (redact_text(str(error)) or "read unavailable"),
                         )
 
-    def _object_details_origin(self) -> tuple[PaneVM, object, object, object, int, EntryRow] | None:
+    def _object_details_origin(
+        self,
+    ) -> tuple[PaneVM, object, object, object, int, EntryRow | None] | None:
         """Resolve physical ownership before consulting the pane cursor.
 
         File rows use cursor focus and deliberately leave Textual focus unset.
@@ -3868,17 +3870,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             or not isinstance(pane.provider, S3ObjectDetailsProvider)
         ):
             return None
-        rendered_row = next(
-            (
-                row
-                for row in self.screen.query(EntryRow)
-                if row.entry_vm is entry
-                and any(isinstance(owner, Pane) and owner.vm is pane for owner in row.ancestors)
-            ),
-            None,
+        rendered_pane = next(
+            (widget for widget in self.screen.query(Pane) if widget.vm is pane), None
         )
-        if rendered_row is None or not rendered_row.is_attached:
+        if rendered_pane is None or not rendered_pane.is_attached:
             return None
+        # The pane binds rows only around the viewport, so the selected row
+        # is absent while the view is scrolled away from it. Its identity,
+        # when present, still has to survive the dialog.
+        rendered_row = rendered_pane.row_for(entry)
         return (
             pane,
             entry,
@@ -3895,7 +3895,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._open_object_details(self._object_details_origin())
 
     def _open_object_details(
-        self, origin: tuple[PaneVM, object, object, object, int, EntryRow] | None
+        self, origin: tuple[PaneVM, object, object, object, int, EntryRow | None] | None
     ) -> None:
         if len(self.screen_stack) > 1 or self._app_ctx.focus_coordinator.is_modal:
             return
@@ -4612,7 +4612,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 and pane.provider is provider
                 and pane.current_connection_key == source
                 and pane.listing_revision == revision
-                and row.is_attached
+                # No row while the view is scrolled away from the selection.
+                and (row is None or row.is_attached)
             ):
                 # Pop may temporarily autofocus the navigation rail before
                 # the coordinator's deferred restoration. Restore the captured

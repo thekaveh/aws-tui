@@ -997,3 +997,76 @@ async def test_skipped_descendant_restoration_cannot_steal_focus_after_another_m
         assert app.focused is None
         assert app._object_details_focus_restoration is None
         assert pane.vm.selected_entry.name == "a.txt"
+
+
+@pytest.mark.parametrize("route", ["key", "palette"])
+async def test_ctrl_o_inspects_the_cursor_file_after_the_view_scrolled_away(
+    app_context_factory, route
+):
+    """The pane binds rows only around the viewport (#768).
+
+    Scrolling with the wheel leaves the cursor where it was, so the selected
+    file can have no row. Ctrl+O and the palette command still inspect it.
+    """
+    from unittest.mock import patch
+
+    from textual.widgets import Input
+
+    from aws_tui.ui.widgets.s3_object_details import S3ObjectDetailsModal
+    from aws_tui.vm.file_manager.s3_object_details_vm import S3ObjectDetailsState
+
+    fs = DetailsInMemoryFS()
+    with patch("aws_tui.demo.in_memory_fs._DEMO_LATENCY_SEC", 0):
+        await fs.mkdir(PathRef(("bucket",)))
+        for index in range(300):
+            await fs.write_stream(PathRef(("bucket", f"object-{index:03d}.txt")), stream())
+    ctx = app_context_factory(fs=fs)
+    ctx.config_store.path.write_text(
+        '[defaults]\nconnection = "test"\n\n[connections.test]\nkind = "s3-compatible"\nendpoint_url = "http://localhost:9000"\ncredentials = "static"\naccess_key_id = "k"\nsecret_access_key = "s"\nregion = "us-east-1"\n'
+    )
+    app = AwsTuiApp(ctx)
+    fs.queue_details(S3ObjectDetails(bucket="bucket", key="object-005.txt"))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await drain_workers(app)
+        pane = app.query_one("#pane-left", Pane)
+        await pane.vm.navigate_to(PathRef(("bucket",)))
+        await wait_until(
+            lambda: any(row.name == "object-299.txt" for row in pane.vm.filtered_entries),
+            what="object rows",
+        )
+        index = next(
+            i for i, row in enumerate(pane.vm.filtered_entries) if row.name == "object-005.txt"
+        )
+        pane.vm.move_cursor_to(index)
+        app.set_focus(None)
+        entry = pane.vm.selected_entry
+        await wait_until(
+            lambda: (row := pane.row_for(entry)) is not None and row.has_class("-selected"),
+            what="cursor row painted",
+        )
+        await pilot.pause()
+        body = pane.query_one("#pane-body")
+        body.scroll_to(y=200, animate=False, immediate=True)
+        await wait_until(
+            lambda: round(body.scroll_y) == 200 and pane.row_for(entry) is None,
+            what="cursor row scrolled out of the bound window",
+        )
+        if route == "key":
+            screen = await opened(app, pilot)
+        else:
+            await pilot.press("ctrl+k")
+            await pilot.pause()
+            app.screen.query_one(Input).value = "S3 object details"
+            await pilot.pause()
+            await pilot.press("enter")
+            await wait_until(
+                lambda: isinstance(app.screen, S3ObjectDetailsModal), what="details mounted"
+            )
+            screen = app.screen
+            await wait_until(
+                lambda: screen.vm.state is S3ObjectDetailsState.READY, what="details ready"
+            )
+        assert fs.details_paths == [PathRef(("bucket", "object-005.txt"))]
+        await pilot.press("escape")
+        await wait_until(lambda: app.screen is not screen, what="details close")
+        assert pane.vm.selected_entry is entry

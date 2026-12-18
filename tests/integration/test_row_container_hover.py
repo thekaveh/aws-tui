@@ -59,7 +59,11 @@ async def test_hover_never_targets_a_row_container(
         await wait_until(
             lambda: (
                 all(len(pane.query(EntryRow)) >= 2 for pane in app.query(Pane))
-                and any(len(pane.query(EntryRow)) >= _ENTRY_COUNT for pane in app.query(Pane))
+                and any(
+                    len(pane.vm.filtered_entries) >= _ENTRY_COUNT
+                    and len(pane.query(EntryRow)) >= 30
+                    for pane in app.query(Pane)
+                )
             ),
             what="rows in both panes, with the seeded listing in one",
         )
