@@ -93,12 +93,16 @@ async def test_wheel_and_pointer_cancel_fifth_transfer_only(app_context_factory,
         await pilot.pause()
         overlay = app.query_one(TransfersOverlay)
         viewport = overlay.query_one("#transfers-overlay-inner")
+        # Wheel events hit-test the screen, so the rows must be laid out first.
+        await wait_until(
+            lambda: len(overlay.query(TransferRowWidget)) == 5 and viewport.max_scroll_y > 0,
+            what="five transfer rows laid out in a scrollable list",
+        )
         # Pilot 8.2 has no public wheel helper. Its version-matched mouse
         # injector delivers physical scroll events through screen hit testing.
         point = (viewport.content_region.x + 2, viewport.content_region.y + 1)
         await pilot._post_mouse_events([events.MouseScrollDown], offset=point, times=12)
-        await pilot.pause()
-        assert viewport.scroll_y > 0
+        await wait_until(lambda: viewport.scroll_y > 0, what="the wheel to scroll the list")
         row = next(
             row for row in overlay.query(TransferRowWidget) if row.transfer_vm is transfers[4]
         )

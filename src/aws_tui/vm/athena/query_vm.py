@@ -216,6 +216,11 @@ class AthenaQueryVM(IsolatedComponentVM):
     def draft_recovery_guard(self) -> bool:
         return self._draft_recovery_guard
 
+    @property
+    def draft_recovery_guard_revision(self) -> int:
+        """Changes on every guard change, so a caller can tell a later one apart."""
+        return self._draft_recovery_guard_revision
+
     def set_draft_recovery_guard(self, blocked: bool) -> None:
         self._draft_recovery_guard = blocked
         self._draft_recovery_guard_revision += 1

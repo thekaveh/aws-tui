@@ -780,6 +780,8 @@ async def test_open_table_in_glue_requires_one_visible_unambiguous_table() -> No
     )
     try:
         page.query.set_sql("SELECT * FROM events AS first JOIN events AS second USING (id)")
+        # The command list asks the same predicate the action uses.
+        assert page.can_open_table_in_glue()
         assert page.open_table_in_glue()
         assert messages == [
             OpenGlueTableRequest(
@@ -794,11 +796,21 @@ async def test_open_table_in_glue_requires_one_visible_unambiguous_table() -> No
         ]
 
         page.query.set_sql("SELECT * FROM events JOIN users USING (id)")
+        assert not page.can_open_table_in_glue()
         assert not page.open_table_in_glue()
         page.query.set_sql('SELECT * FROM "foreign"."default"."events"')
+        assert not page.can_open_table_in_glue()
         assert not page.open_table_in_glue()
         page.query.set_sql("SELECT * FROM events")
         await page.select_view("history")
+        assert not page.can_open_table_in_glue()
+        assert not page.open_table_in_glue()
+        await page.select_view("query")
+        assert page.can_open_table_in_glue()
+        assert page.is_alive
+        page.dispose()
+        assert not page.is_alive
+        assert not page.can_open_table_in_glue()
         assert not page.open_table_in_glue()
         assert len(messages) == 1
     finally:

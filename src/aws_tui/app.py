@@ -100,7 +100,7 @@ from aws_tui.ui.bindings import BindingResolver
 from aws_tui.ui.paste_guard import guarded_driver_class
 from aws_tui.ui.query_cache import release_detached_query_results
 from aws_tui.ui.terminal_protocol import prefer_sigwinch_resize
-from aws_tui.ui.widgets._worker import DeferredWorkerMixin
+from aws_tui.ui.widgets._worker import DeferredWorkerMixin, run_deferred_worker
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
 from aws_tui.ui.widgets.athena.results_view import AthenaResultsView
@@ -4241,8 +4241,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 bool(controls)
                 and controls[0].is_running
                 and controls[0].is_attached
-                and controls[0]._controls_are_live()
-                and athena.vm._is_alive()
+                and controls[0].controls_are_live()
+                and athena.vm.is_alive
             )
             for action in _ATHENA_RESULT_ACTIONS:
                 if (
@@ -4263,21 +4263,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     and results.selection is None
                 ):
                     reasons[action] = "selection_required"
-            if (
-                athena.vm.active_view != "query"
-                or not athena.vm._is_alive()
-                or len(athena.vm._policy.table_refs(athena.vm.query.sql, athena.vm.context)) != 1
-            ):
+            if not athena.vm.can_open_table_in_glue():
                 reasons["athena.open_in_glue"] = "selection_required"
             detail = athena.vm.history.detail if athena.vm.active_view == "history" else None
             result_location = (
                 athena.vm.active_view == "results"
-                and athena.vm._is_alive()
+                and athena.vm.is_alive
                 and results.execution_id is not None
             )
             history_location = (
                 detail is not None
-                and athena.vm._is_alive()
+                and athena.vm.is_alive
                 and detail.summary.state is QueryState.SUCCEEDED
                 and detail.summary.ref.execution_id == athena.vm.history.selected_execution_id
                 and execution_identity_belongs_to(detail, athena.vm.context)
@@ -6921,7 +6917,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 return
             await read()
 
-        page._run_lifecycle_worker(read_owned, group=group)
+        run_deferred_worker(page, read_owned, group=group)
 
     async def action_select_glue_view(self, view: str) -> None:
         self.record_action(f"glue.{view}")
@@ -8099,7 +8095,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 page.authoring.ownership_revision,
                 page.context_choice_revision,
                 page.context,
-                page.query._draft_recovery_guard_revision,
+                page.query.draft_recovery_guard_revision,
             )
 
         outgoing_identity = editor_identity(outgoing) if outgoing is not None else None
@@ -8119,7 +8115,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             current_vm: object = ctx.root_vm.content_host.current
             if (
                 current_vm is not outgoing
-                or not outgoing._is_alive()
+                or not outgoing.is_alive
                 or editor_identity(outgoing) != outgoing_identity
             ):
                 return False
@@ -8364,7 +8360,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 current.authoring.ownership_revision,
                 current.context_choice_revision,
                 current.query.context,
-                current.query._draft_recovery_guard_revision,
+                current.query.draft_recovery_guard_revision,
             )
             if isinstance(current, AthenaPageVM)
             else None
@@ -8387,9 +8383,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     current.authoring.ownership_revision,
                     current.context_choice_revision,
                     current.query.context,
-                    current.query._draft_recovery_guard_revision,
+                    current.query.draft_recovery_guard_revision,
                 )
-                if not current._is_alive() or identity != editor_identity:
+                if not current.is_alive or identity != editor_identity:
                     return False
                 page = next((p for p in self.query(AthenaPage) if p.vm is current), None)
                 if page is not None and page.is_attached:
