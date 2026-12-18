@@ -87,6 +87,8 @@ def test_metadata_listing_never_materializes_secrets_or_changes_resolution_mode(
         (row.access_key_id, row.secret_access_key, row.session_token) == (None, None, None)
         for row in rows
     )
+    # Command discovery lists on every cursor move through this form.
+    assert resolver.list(metadata_only=True) == rows
     selected = resolver.resolve_selected("inline")
     assert selected.access_key_id == ("synthetic-id" if read_credentials else None)
     assert selected.secret_access_key == ("synthetic-secret" if read_credentials else None)

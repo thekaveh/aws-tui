@@ -1294,7 +1294,7 @@ async def test_switch_source_omitted_when_fresh_s3_candidates_have_only_local(
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        monkeypatch.setattr(ctx.connection_resolver, "list", lambda: ())
+        monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: ())
         await pilot.press("colon")
         await pilot.pause()
         assert isinstance(app.screen, CommandPalette)

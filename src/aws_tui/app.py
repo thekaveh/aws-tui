@@ -506,6 +506,8 @@ def _build_quick_look_content(
 
 def _build_swap_candidates(
     ctx: AppContext,
+    *,
+    metadata_only: bool = False,
 ) -> tuple[list[tuple[str, str | Connection]], list[str]]:
     """Build the (label, payload) ring for ``action_swap_source``,
     filtering out connections in ``ctx.unreachable_connections``.
@@ -513,12 +515,13 @@ def _build_swap_candidates(
     Returns ``(candidates, skipped_names)`` where ``skipped_names`` is
     the list of TOML section names / profile names that were filtered
     out (used by ``_raise_skip_toast`` to inform the user).
+    ``metadata_only`` payloads carry no secrets and cannot open a provider.
     """
     from aws_tui.services.s3.service import _format_pane_title
 
     candidates: list[tuple[str, str | Connection]] = [("local", "local")]
     skipped: list[str] = []
-    for conn in _live_connections(ctx):
+    for conn in _live_connections(ctx, metadata_only=metadata_only):
         if (conn.kind, conn.name) in ctx.unreachable_connections:
             skipped.append(conn.name)
             continue
@@ -529,17 +532,22 @@ def _build_swap_candidates(
 def _service_source_candidates(ctx: AppContext, service_id: str) -> tuple[Connection, ...]:
     """Return AWS connections supported by one single-context service."""
     service = ctx.registry.get(service_id)
+    # AWS connections hold no secrets, so the listing reads none.
     return tuple(
         connection
-        for connection in _live_connections(ctx)
+        for connection in _live_connections(ctx, metadata_only=True)
         if connection.kind == "aws" and service.supports(connection)
     )
 
 
-def _live_connections(ctx: AppContext) -> tuple[Connection, ...]:
-    """Read the mutable connection catalog without crashing a live action."""
+def _live_connections(ctx: AppContext, *, metadata_only: bool = False) -> tuple[Connection, ...]:
+    """Read the mutable connection catalog without crashing a live action.
+
+    Discovery refreshes on every cursor move, so it must pass
+    ``metadata_only``: a secret read can be a synchronous keychain call.
+    """
     try:
-        return tuple(ctx.connection_resolver.list())
+        return tuple(ctx.connection_resolver.list(metadata_only=metadata_only))
     except Exception as exc:
         ctx.log_sink.error(
             "app.live_connection_discovery.failed",
@@ -4216,7 +4224,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not self._folder_upload_origin_current(origin.folder_upload):
                 reasons["pane.upload_folder"] = "selection_required"
                 reasons["pane.sync_folder"] = "selection_required"
-            if len(_build_swap_candidates(self._app_ctx)[0]) <= 1:
+            if len(_build_swap_candidates(self._app_ctx, metadata_only=True)[0]) <= 1:
                 reasons["app.swap_source"] = "source_missing"
         athena = self._athena_page()
         if athena is not None:
@@ -4340,7 +4348,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             reasons.update(dict.fromkeys(self._discovery_source_targets, "focus_required"))
         return reasons
 
-    def _discovery_source_candidates(self, service_id: str | None) -> tuple[Connection, ...]:
+    def _discovery_source_candidates(
+        self, service_id: str | None, *, metadata_only: bool = True
+    ) -> tuple[Connection, ...]:
+        """List the sources discovery offers; only a switch needs their secrets."""
         ctx = self._app_ctx
         if (
             service_id not in {"s3", "athena", "glue", "emr-serverless"}
@@ -4350,7 +4361,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         service = ctx.registry.get(service_id)
         return tuple(
             connection
-            for connection in _live_connections(ctx)
+            for connection in _live_connections(ctx, metadata_only=metadata_only)
             if service.supports(connection)
             and (
                 (connection.kind, connection.name) not in ctx.unreachable_connections
@@ -7229,7 +7240,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """
         ctx = self._app_ctx
         candidates = (
-            self._discovery_source_candidates(service_id)
+            # The S3 pane opens its provider with the chosen source's secrets.
+            self._discovery_source_candidates(service_id, metadata_only=False)
             if service_id == "s3"
             else _service_source_candidates(ctx, service_id)
         )

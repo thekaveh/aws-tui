@@ -1019,7 +1019,7 @@ async def test_initial_service_mount_awaits_content_host_operations(
         registry=SimpleNamespace(
             get=lambda _service_id: SimpleNamespace(supports=lambda _connection: True)
         ),
-        connection_resolver=SimpleNamespace(list=lambda: ()),
+        connection_resolver=SimpleNamespace(list=lambda **_: ()),
         unreachable_connections=set(),
         log_sink=FakeLogSink(),
     )

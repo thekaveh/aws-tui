@@ -138,7 +138,7 @@ async def test_emr_nav_row_hidden_on_s3_compatible_connection(tmp_path: Path) ->
     config_dir = _prep(tmp_path, _S3COMPAT_TOML)
     ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
     minio = ctx.connection_resolver.resolve("minio")
-    ctx.connection_resolver.list = lambda: [minio]  # type: ignore[assignment,method-assign]
+    ctx.connection_resolver.list = lambda **_: [minio]  # type: ignore[assignment,method-assign]
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
@@ -807,7 +807,7 @@ async def test_emr_shift_s_rebuilds_under_current_profile_when_only_one_exists(
     config_dir = _prep(tmp_path, _AWS_TOML)
     ctx, fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
     dev = ctx.connection_resolver.resolve("dev")
-    ctx.connection_resolver.list = lambda: [dev]  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: [dev]  # type: ignore[method-assign]
     fake.add_application(app_id="00other", name="ad-hoc")
     fake.add_job_run(application_id="00other", job_run_id="r-other")
     fake.add_job_run_detail(application_id="00other", job_run_id="r-other")
@@ -846,7 +846,7 @@ async def test_emr_shift_s_switches_profile_and_shift_a_cycles_application(
     ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
     dev = ctx.connection_resolver.resolve("dev")
     prod = ctx.connection_resolver.resolve("prod")
-    ctx.connection_resolver.list = lambda: [dev, prod]  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: [dev, prod]  # type: ignore[method-assign]
 
     def build_client(connection: Connection) -> _InMemoryEmr:
         fake = _InMemoryEmr()

@@ -133,7 +133,7 @@ def test_next_service_source_wraps_by_connection_name_and_region() -> None:
 def test_live_connection_discovery_failure_is_nonfatal_and_reported(tmp_path: Path) -> None:
     ctx = build_app_context(demo=True, cache_dir=tmp_path / "cache")
 
-    def fail_discovery() -> list[Connection]:
+    def fail_discovery(**_: object) -> list[Connection]:
         raise ConfigError("config.toml is not valid TOML")
 
     ctx.connection_resolver.list = fail_discovery  # type: ignore[method-assign]
@@ -160,7 +160,7 @@ def _multi_profile_emr_context(
 ) -> tuple[AppContext, list[str]]:
     ctx = build_app_context(demo=True, cache_dir=tmp_path / "cache")
     dev, prod = _aws_connections()
-    ctx.connection_resolver.list = lambda: [prod, dev]  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: [prod, dev]  # type: ignore[method-assign]
     calls: list[str] = []
 
     def build_client(connection: Connection) -> _InMemoryEmr:
@@ -180,7 +180,7 @@ def _multi_profile_glue_context(
 ) -> tuple[AppContext, list[str]]:
     ctx = build_app_context(demo=True, cache_dir=tmp_path / "cache")
     dev, prod = _aws_connections()
-    ctx.connection_resolver.list = lambda: [prod, dev]  # type: ignore[method-assign]
+    ctx.connection_resolver.list = lambda **_: [prod, dev]  # type: ignore[method-assign]
     calls: list[str] = []
 
     def build_client(connection: Connection) -> GlueClientProtocol:
@@ -572,7 +572,7 @@ async def test_glue_source_picker_restores_active_source_when_target_disappears(
             assert picker.value == "0"
 
             _dev, prod = _aws_connections()
-            ctx.connection_resolver.list = lambda: [prod]  # type: ignore[method-assign]
+            ctx.connection_resolver.list = lambda **_: [prod]  # type: ignore[method-assign]
             assert _service_source_candidates(ctx, "glue") == (prod,)
             switch_to = app._switch_single_context_source_to
             handled = asyncio.Event()

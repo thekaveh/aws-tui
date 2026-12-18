@@ -200,9 +200,15 @@ class ConnectionResolver:
     # Public API
     # ------------------------------------------------------------------
 
-    def list(self) -> builtins.list[Connection]:
-        """Return the union of explicit and auto-discovered connections."""
-        return self._merge_connections(self._explicit_connections(self._config_store.load()))
+    def list(self, *, metadata_only: bool = False) -> builtins.list[Connection]:
+        """Return the union of explicit and auto-discovered connections.
+
+        ``metadata_only`` returns the same sources without reading any secret,
+        for callers that need only names, kinds and regions.
+        """
+        return self._merge_connections(
+            self._explicit_connections(self._config_store.load(), metadata_only=metadata_only)
+        )
 
     def list_metadata(self) -> builtins.list[Connection]:
         """List source identities without dereferencing their credentials."""
