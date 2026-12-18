@@ -361,6 +361,12 @@ async def test_a_second_operation_runs_beside_the_first_and_acts_on_its_own_row(
         dual = ctx.root_vm.content_host.current
         assert isinstance(dual, DualPaneVM)
         source, destination = dual.focused_pane, dual.other_pane
+        # Rows in either pane do not mean the source has listed; under load it
+        # had not, and the first lookup below failed.
+        await wait_until(
+            lambda: {"alpha.txt", "beta.txt"} <= {e.name for e in source.filtered_entries},
+            what="the source pane to list both files",
+        )
 
         def select(name: str) -> None:
             names = [entry.name for entry in source.filtered_entries]
