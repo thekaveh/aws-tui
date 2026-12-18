@@ -179,7 +179,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
             self._query.context,
             self._context_revision(),
             self._query.sql,
-            self._query._draft_recovery_guard_revision,
+            self._query.draft_recovery_guard_revision,
         )
 
     def _owns(self, owner: _EditorOwner, *, text: bool = True) -> bool:
@@ -188,7 +188,7 @@ class AthenaAuthoringVM(IsolatedComponentVM):
             and owner.document == self._document_id
             and owner.context == self._query.context
             and owner.context_revision == self._context_revision()
-            and owner.recovery_guard_revision == self._query._draft_recovery_guard_revision
+            and owner.recovery_guard_revision == self._query.draft_recovery_guard_revision
             and (
                 not text
                 or (owner.revision == self._query.editor_revision and owner.sql == self._query.sql)
