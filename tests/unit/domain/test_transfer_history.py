@@ -431,3 +431,41 @@ def test_reader_rechecks_descriptor_when_regular_file_is_replaced_by_fifo(
     monkeypatch.setattr(os, "open", replace_before_open)
     with pytest.raises(ValueError, match="nonregular"):
         read_metadata(target)
+
+
+def test_metadata_directory_behind_a_symlink_names_the_folder_and_the_link(
+    tmp_path: Path,
+) -> None:
+    from aws_tui.domain.transfer_history import UnsafeMetadataDirectory, ensure_private_directory
+
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "cache"
+    link.symlink_to(real, target_is_directory=True)
+    folder = link / "aws-tui" / "transfers"
+
+    with pytest.raises(UnsafeMetadataDirectory) as exc_info:
+        ensure_private_directory(folder)
+
+    assert isinstance(exc_info.value, ValueError)
+    assert exc_info.value.directory == folder
+    assert exc_info.value.link == link
+    assert str(folder) in str(exc_info.value)
+    assert not (real / "aws-tui").exists()
+
+
+def test_app_context_under_a_symlinked_cache_folder_fails_with_the_named_error(
+    tmp_path: Path,
+) -> None:
+    from aws_tui.composition import build_app_context
+    from aws_tui.domain.transfer_history import UnsafeMetadataDirectory
+
+    real = (tmp_path / "real").resolve()
+    real.mkdir()
+    link = real.parent / "cache-link"
+    link.symlink_to(real, target_is_directory=True)
+
+    with pytest.raises(UnsafeMetadataDirectory) as exc_info:
+        build_app_context(config_dir=real / "config", cache_dir=link / "aws-tui", demo=True)
+
+    assert exc_info.value.link == link

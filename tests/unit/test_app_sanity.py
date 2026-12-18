@@ -1198,3 +1198,41 @@ def test_main_prints_retained_draft_warning_once_after_terminal_returns(monkeypa
     app_module.main()
     assert events == ["terminal returned"]
     assert capsys.readouterr().err.count(context.athena_drafts_shutdown_warning) == 1
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "explicit-launch"])
+def test_cli_explains_a_cache_folder_reached_through_a_symlink(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    explicit: bool,
+) -> None:
+    """The refusal names the folder and the link, and says what to do.
+
+    An explicit launch hides other construction errors, which can carry
+    source details; this one names only the user's own paths.
+    """
+    from aws_tui import app as app_module
+    from aws_tui.domain.transfer_history import UnsafeMetadataDirectory
+
+    link = tmp_path / "cache-link"
+    folder = link / "aws-tui" / "transfers"
+
+    def fail_build_context(**_kwargs: object) -> object:
+        raise UnsafeMetadataDirectory(folder, link)
+
+    argv = ["aws-tui", "--profile", "dev"] if explicit else ["aws-tui"]
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(app_module, "build_app_context", fail_build_context)
+    monkeypatch.setattr("aws_tui.launch.resolve_launch", lambda _request: object())
+
+    with pytest.raises(SystemExit) as exc_info:
+        app_module.main()
+
+    assert exc_info.value.code == 1
+    stderr = capsys.readouterr().err
+    assert "cache folder is reached through a symbolic link" in stderr
+    assert f"Folder: {folder}" in stderr
+    assert f"Link:   {link}" in stderr
+    assert "Replace the link with a real folder" in stderr
+    assert "explicit launch could not be constructed" not in stderr

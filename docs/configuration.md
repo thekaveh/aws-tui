@@ -68,7 +68,13 @@ locale-aware formatting.
 ## 4. Transfer history and keybindings
 
 Transfer summaries and current-schema interrupted journals live under the
-application cache directory. Retention defaults to the newest 100 summaries;
+application cache directory. The cache directory and its parent directories
+must not be symbolic links: aws-tui keeps transfer records only where another
+program cannot redirect them. If one of them is a link, aws-tui does not start
+and names the directory and the link. Replace the link with a real directory.
+On Linux, `$XDG_CACHE_HOME` can also choose the cache directory, but only when
+no `~/.cache/aws-tui` exists ([Platforms](platforms.md#4-linux)).
+Retention defaults to the newest 100 summaries;
 there is no configuration setting for transfer resume or automatic retry.
 **Clear history** removes validated owned metadata only and preserves active
 operations and source/destination files. See [Cookbook](cookbook.md#4-inspect-transfer-history-and-recovery-after-a-restart).
