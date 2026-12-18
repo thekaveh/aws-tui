@@ -126,7 +126,8 @@ RetryConflictModal .modal-footer > ModalButton.-danger { min-width: 13; }
 
 /* Local Athena SQL drafts use the shared modal and Settings palette. */
 AthenaDraftsModal { background: $bg 60%; }
-AthenaDraftsModal > .modal-frame {
+AthenaDraftsModal > .modal-frame,
+AthenaDraftsModal > Vertical {
     background: $bg-elev; color: $text; border: round $rule-dim;
 }
 AthenaDraftsModal .modal-title { color: $accent; }
@@ -151,3 +152,142 @@ AthenaDraftsPanel #athena-drafts-setting-status { color: $warning; }
 ScopedOverviewModal .modal-footer > ModalButton {
     width: 1fr; min-width: 0; margin: 0; padding: 0 1;
 }
+
+
+/* Dialogs whose widget CSS names Textual's own palette ($surface for the
+   frame, $secondary for some borders). Those variables do not follow the
+   aws-tui theme, so every theme, the light ones too, showed these dialogs in
+   Textual's dark grey. The widget CSS stays as the fallback for a user theme
+   that replaces a built-in one. tests/unit/ui/test_dialog_theme_colours.py
+   holds every $surface and $secondary rule to an override here. */
+
+ScopedOverviewModal > Vertical,
+WorkspaceLibraryModal > Vertical {
+    background: $bg-elev; color: $text; border: round $accent;
+}
+
+_FileOperationModal > Vertical,
+GlueComparisonModal > Vertical,
+ListingModal > Vertical,
+RecursiveUploadModal > Vertical,
+S3ObjectDetailsModal > Vertical,
+S3VersionsModal > Vertical,
+VersionDestinationModal > Vertical {
+    background: $bg-elev; color: $text; border: solid $accent;
+}
+
+_FileOperationModal DataTable,
+_FileOperationModal OptionList,
+_FileOperationModal TextArea,
+_FileOperationModal Input,
+GlueComparisonModal DataTable,
+GlueComparisonModal OptionList,
+GlueComparisonModal TextArea,
+GlueComparisonModal Input,
+ListingModal DataTable,
+ListingModal OptionList,
+ListingModal TextArea,
+ListingModal Input,
+RecursiveUploadModal DataTable,
+RecursiveUploadModal OptionList,
+RecursiveUploadModal TextArea,
+RecursiveUploadModal Input,
+S3ObjectDetailsModal DataTable,
+S3ObjectDetailsModal OptionList,
+S3ObjectDetailsModal TextArea,
+S3ObjectDetailsModal Input,
+S3VersionsModal DataTable,
+S3VersionsModal OptionList,
+S3VersionsModal TextArea,
+S3VersionsModal Input,
+ScopedOverviewModal DataTable,
+ScopedOverviewModal OptionList,
+ScopedOverviewModal TextArea,
+ScopedOverviewModal Input,
+VersionDestinationModal DataTable,
+VersionDestinationModal OptionList,
+VersionDestinationModal TextArea,
+VersionDestinationModal Input,
+WorkspaceLibraryModal DataTable,
+WorkspaceLibraryModal OptionList,
+WorkspaceLibraryModal TextArea,
+WorkspaceLibraryModal Input {
+    background: $bg; color: $text;
+    scrollbar-background: $bg-elev;
+    scrollbar-background-hover: $bg-elev;
+    scrollbar-background-active: $bg-elev;
+    scrollbar-color: $rule-dim;
+    scrollbar-color-hover: $text-muted;
+    scrollbar-color-active: $accent;
+    scrollbar-corner-color: $bg;
+}
+
+_FileOperationModal DataTable > .datatable--even-row,
+GlueComparisonModal DataTable > .datatable--even-row,
+ListingModal DataTable > .datatable--even-row,
+RecursiveUploadModal DataTable > .datatable--even-row,
+S3ObjectDetailsModal DataTable > .datatable--even-row,
+S3VersionsModal DataTable > .datatable--even-row,
+ScopedOverviewModal DataTable > .datatable--even-row,
+VersionDestinationModal DataTable > .datatable--even-row,
+WorkspaceLibraryModal DataTable > .datatable--even-row {
+    background: $bg-alt;
+}
+_FileOperationModal DataTable > .datatable--odd-row,
+GlueComparisonModal DataTable > .datatable--odd-row,
+ListingModal DataTable > .datatable--odd-row,
+RecursiveUploadModal DataTable > .datatable--odd-row,
+S3ObjectDetailsModal DataTable > .datatable--odd-row,
+S3VersionsModal DataTable > .datatable--odd-row,
+ScopedOverviewModal DataTable > .datatable--odd-row,
+VersionDestinationModal DataTable > .datatable--odd-row,
+WorkspaceLibraryModal DataTable > .datatable--odd-row {
+    background: $bg;
+}
+
+_FileOperationModal DataTable > .datatable--cursor,
+GlueComparisonModal DataTable > .datatable--cursor,
+ListingModal DataTable > .datatable--cursor,
+RecursiveUploadModal DataTable > .datatable--cursor,
+S3ObjectDetailsModal DataTable > .datatable--cursor,
+S3VersionsModal DataTable > .datatable--cursor,
+ScopedOverviewModal DataTable > .datatable--cursor,
+VersionDestinationModal DataTable > .datatable--cursor,
+WorkspaceLibraryModal DataTable > .datatable--cursor,
+_FileOperationModal OptionList > .option-list--option-highlighted,
+GlueComparisonModal OptionList > .option-list--option-highlighted,
+ListingModal OptionList > .option-list--option-highlighted,
+RecursiveUploadModal OptionList > .option-list--option-highlighted,
+S3ObjectDetailsModal OptionList > .option-list--option-highlighted,
+S3VersionsModal OptionList > .option-list--option-highlighted,
+ScopedOverviewModal OptionList > .option-list--option-highlighted,
+VersionDestinationModal OptionList > .option-list--option-highlighted,
+WorkspaceLibraryModal OptionList > .option-list--option-highlighted {
+    background: $bg-sel; color: $accent;
+}
+
+_FileOperationModal DataTable > .datatable--header,
+GlueComparisonModal DataTable > .datatable--header,
+ListingModal DataTable > .datatable--header,
+RecursiveUploadModal DataTable > .datatable--header,
+S3ObjectDetailsModal DataTable > .datatable--header,
+S3VersionsModal DataTable > .datatable--header,
+ScopedOverviewModal DataTable > .datatable--header,
+VersionDestinationModal DataTable > .datatable--header,
+WorkspaceLibraryModal DataTable > .datatable--header {
+    background: $bg-elev; color: $accent; text-style: bold;
+}
+
+GlueComparisonModal Input,
+GlueComparisonModal #comparison-body,
+RecursiveUploadModal TextArea,
+S3ObjectDetailsModal TextArea,
+S3VersionsModal TextArea,
+SyncModal .sync-filters Input { border: solid $rule-dim; }
+
+GlueComparisonModal Input:focus,
+RecursiveUploadModal TextArea:focus,
+S3ObjectDetailsModal TextArea:focus,
+S3VersionsModal TextArea:focus,
+SyncModal .sync-filters Input:focus,
+GlueComparisonModal #comparison-body:focus-within { border: solid $accent; }
