@@ -179,3 +179,21 @@ async def test_terminal_driver_dispatches_default_and_remapped_format(tmp_path, 
         assert vm.query.sql == format_sql(sql).sql
         assert editor.text == vm.query.sql
         assert not client.start_calls
+
+
+async def test_queued_editor_refresh_tolerates_controls_removed_during_teardown(tmp_path):
+    """A refresh queued before teardown may run after some controls are gone.
+
+    Shutdown removes the view's children one by one, so a queued
+    ``_refresh`` can find the editor but not the SQL menu button.
+    """
+    from textual.widgets import Button
+
+    from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
+
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, _vm, _client, pilot):
+        view = app.query_one(AthenaQueryView)
+        await app.query_one("#athena-authoring", Button).remove()
+        await pilot.pause()
+        view._refresh()
+        view._refresh_document_metadata()
