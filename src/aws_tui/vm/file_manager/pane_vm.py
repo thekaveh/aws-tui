@@ -25,8 +25,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 
 from vmx import (
+    NULL_MESSAGE_HUB,
+    AsyncResourceError,
+    AsyncResourceReady,
+    AsyncResourceStatus,
+    AsyncResourceVM,
     ComponentVMOf,
     CompositeVM,
     ConstructionStatus,
@@ -300,6 +306,26 @@ def _filter_matches(name: str, query: str) -> bool:
     return query.casefold() in name.casefold()
 
 
+@dataclass(slots=True)
+class _ListingRequest:
+    generation: int
+    provider: FileSystemProvider
+    path: PathRef
+    strict_missing: bool
+    task: asyncio.Task[Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ListingOutcome:
+    """One listing call's result. A failure is a value, so the resource never
+    reports an older call's error as the current result."""
+
+    generation: int
+    entries: tuple[FileEntry, ...] = ()
+    notice: str | None = None
+    error: Exception | None = None
+
+
 class PaneVM(IsolatedComponentVM):
     """Component for one file-manager pane."""
 
@@ -358,6 +384,16 @@ class PaneVM(IsolatedComponentVM):
         self._error_text: str | None = None
         self._listing_notice: str | None = None
         self._reload_generation: int = 0
+        self._listing_request: _ListingRequest | None = None
+        # A newer load or reload cancels the older listing call. The resource
+        # sends nothing to the shared hub.
+        self._listing: AsyncResourceVM[_ListingOutcome] = AsyncResourceVM(
+            name=f"{id_prefix}.listing",
+            loader=self._load_listing,
+            hub=NULL_MESSAGE_HUB,
+            dispatcher=dispatcher,
+        )
+        self._own(self._listing)
         self._is_multiselect_mode: bool = False
         # One item for each entry of each running operation, with the listing it was shown in.
         # A refresh replaces the rows, so a row cannot hold this itself.
@@ -1303,98 +1339,134 @@ class PaneVM(IsolatedComponentVM):
         self._listing_notice = None
         self._clear_marks()
         self._set_state(PaneState.LOADING)
+        request = _ListingRequest(generation, provider, path, strict_missing)
+        self._listing_request = request
         try:
-            if strict_missing and isinstance(provider, DirectoryNavigationVerifier):
-                await provider.verify_directory(path)
-            raw, notice = await _list_for_display(provider, path)
-        except asyncio.CancelledError:
-            # A listing cancelled in flight has no reply left to end its LOADING state.
-            if (
-                self._reload_is_current(generation, provider, path)
-                and self._state is PaneState.LOADING
-            ):
-                if self._entries_path != path:
-                    # These rows belong to the directory navigated away from.
-                    self._replace_entries([])
-                self._set_state(PaneState.IDLE if self.entries else PaneState.EMPTY)
-            raise
-        except NotFoundError as exc:
-            if not self._reload_is_current(generation, provider, path):
-                return
-            # Root listing: an unknown path at root means empty (e.g. an
-            # empty bucket); deeper paths surface as ERROR. The root
-            # branch intentionally leaves ``_error_text`` UNCHANGED
-            # (versus the three sibling handlers below, which set it
-            # from ``str(exc)``) so the placeholder reads as the plain
-            # "empty" copy rather than carrying the underlying error
-            # string. See :class:`PaneState` docstring for the contract.
-            if self._path.is_root and not strict_missing:
-                self._replace_entries([])
-                self._set_state(PaneState.EMPTY)
+            if self._listing.state.status is AsyncResourceStatus.IDLE:
+                await self._listing.load()
             else:
-                self._error_text = _visible_error_text(exc)
-                self._replace_entries([])
-                self._set_state(PaneState.ERROR)
-            return
-        except AuthRequiredError as exc:
-            if not self._reload_is_current(generation, provider, path):
-                return
-            self._error_text = _visible_error_text(exc)
-            self._replace_entries([])
-            self._set_state(PaneState.AUTH_REQUIRED)
-            return
-        except PermissionDeniedError as exc:
-            if not self._reload_is_current(generation, provider, path):
-                return
-            self._error_text = _visible_error_text(exc)
-            self._replace_entries([])
-            self._set_state(PaneState.FORBIDDEN)
-            return
-        except ProviderUnreachableError as exc:
-            if not self._reload_is_current(generation, provider, path):
-                return
-            self._error_text = _visible_error_text(exc)
-            self._replace_entries([])
-            self._set_state(PaneState.UNREACHABLE)
-            return
-        except ProviderError as exc:
-            if not self._reload_is_current(generation, provider, path):
-                return
-            self._error_text = _visible_error_text(exc)
-            self._replace_entries([])
-            self._set_state(PaneState.ERROR)
-            return
-        except Exception as exc:  # defensive
-            if not self._reload_is_current(generation, provider, path):
-                return
-            # Non-ProviderError escape — a programmer bug, an
-            # OSError from the socket layer, or any other exception
-            # not modelled by the provider taxonomy. Without this
-            # net the worker exception is swallowed by Textual's
-            # ``run_worker`` machinery and the pane is permanently
-            # stuck on LOADING with no user path to recovery.
-            self._error_text = redact_text(f"unexpected error: {exc}")
-            report_unexpected_service_error(
-                self._hub,
-                service="s3" if self._connection_key is not None else "localfs",
-                operation="list",
-                error=exc,
-                source=self._connection_key[1] if self._connection_key is not None else "local",
-            )
-            self._replace_entries([])
-            self._set_state(PaneState.ERROR)
-            return
-
+                await self._listing.reload()
+        except asyncio.CancelledError:
+            await self._drain_listing(request)
+            self._settle_cancelled_listing(generation, provider, path)
+            raise
+        if await self._drain_listing(request):
+            self._settle_cancelled_listing(generation, provider, path)
+            raise asyncio.CancelledError
         if not self._reload_is_current(generation, provider, path):
             return
+        state = self._listing.state
+        if isinstance(state, AsyncResourceError) and not isinstance(state.error, Exception):
+            raise state.error
+        if not isinstance(state, AsyncResourceReady) or state.value.generation != generation:
+            # The listing call ended with CancelledError by itself, so no outcome exists.
+            self._settle_cancelled_listing(generation, provider, path)
+            raise asyncio.CancelledError
+        if state.value.error is not None:
+            self._apply_failure(state.value.error, strict_missing)
+        else:
+            self._apply_listing(state.value.entries, state.value.notice, path)
+
+    @staticmethod
+    async def _drain_listing(request: _ListingRequest) -> bool:
+        """Wait until the provider call of ``request`` has ended.
+
+        The resource stops waiting for a cancelled call, but a provider can ignore
+        the cancellation. Callers that cancel a reload rely on its end. Return
+        whether this task was cancelled while it waited.
+        """
+        task = request.task
+        cancelled = False
+        while task is not None and not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                break
+        return cancelled
+
+    def _settle_cancelled_listing(
+        self,
+        generation: int,
+        provider: FileSystemProvider,
+        path: PathRef,
+    ) -> None:
+        # A listing cancelled in flight has no reply left to end its LOADING state.
+        if self._reload_is_current(generation, provider, path) and self._state is PaneState.LOADING:
+            if self._entries_path != path:
+                # These rows belong to the directory navigated away from.
+                self._replace_entries([])
+            self._set_state(PaneState.IDLE if self.entries else PaneState.EMPTY)
+
+    async def _load_listing(self) -> _ListingOutcome:
+        request = self._listing_request
+        if request is None:
+            raise RuntimeError("listing started without a request")
+        request.task = asyncio.current_task()
+        try:
+            if request.strict_missing and isinstance(request.provider, DirectoryNavigationVerifier):
+                await request.provider.verify_directory(request.path)
+            raw, notice = await _list_for_display(request.provider, request.path)
+        except Exception as error:
+            return _ListingOutcome(request.generation, error=error)
+        return _ListingOutcome(request.generation, entries=tuple(raw), notice=notice)
+
+    def _apply_listing(
+        self, entries: tuple[FileEntry, ...], notice: str | None, path: PathRef
+    ) -> None:
         self._error_text = None
         self._listing_notice = notice
-        materialized = self._materialize_entries(raw, self._path)
+        materialized = self._materialize_entries(entries, self._path)
         self._replace_entries(materialized)
         self._entries_path = path
         # IDLE if at least one real entry; EMPTY only if neither real entries
         # nor a ".." row is present (i.e. truly root + empty bucket).
         self._set_state(PaneState.IDLE if materialized else PaneState.EMPTY)
+
+    def _apply_failure(self, error: Exception, strict_missing: bool) -> None:
+        if isinstance(error, NotFoundError):
+            # Root listing: an unknown path at root means empty (e.g. an
+            # empty bucket); deeper paths surface as ERROR. The root
+            # branch intentionally leaves ``_error_text`` UNCHANGED
+            # (versus the sibling branches below, which set it from
+            # ``str(error)``) so the placeholder reads as the plain
+            # "empty" copy rather than carrying the underlying error
+            # string. See :class:`PaneState` docstring for the contract.
+            if self._path.is_root and not strict_missing:
+                self._replace_entries([])
+                self._set_state(PaneState.EMPTY)
+                return
+            state = PaneState.ERROR
+        elif isinstance(error, AuthRequiredError):
+            state = PaneState.AUTH_REQUIRED
+        elif isinstance(error, PermissionDeniedError):
+            state = PaneState.FORBIDDEN
+        elif isinstance(error, ProviderUnreachableError):
+            state = PaneState.UNREACHABLE
+        elif isinstance(error, ProviderError):
+            state = PaneState.ERROR
+        else:
+            # Non-ProviderError escape — a programmer bug, an
+            # OSError from the socket layer, or any other exception
+            # not modelled by the provider taxonomy. Without this
+            # net the failure would be swallowed by Textual's
+            # ``run_worker`` machinery and the pane permanently
+            # stuck on LOADING with no user path to recovery.
+            self._error_text = redact_text(f"unexpected error: {error}")
+            report_unexpected_service_error(
+                self._hub,
+                service="s3" if self._connection_key is not None else "localfs",
+                operation="list",
+                error=error,
+                source=self._connection_key[1] if self._connection_key is not None else "local",
+            )
+            self._replace_entries([])
+            self._set_state(PaneState.ERROR)
+            return
+        self._error_text = _visible_error_text(error)
+        self._replace_entries([])
+        self._set_state(state)
 
     def _materialize_entries(self, raw: Iterable[FileEntry], path: PathRef) -> list[EntryVM]:
         """Build pane children from one already-completed provider listing."""
