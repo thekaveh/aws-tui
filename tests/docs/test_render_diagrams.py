@@ -7,16 +7,22 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from scripts.docs.manifest import parse_manifest
+from scripts.docs.manifest import load_manifest, parse_manifest
 from scripts.docs.render_diagrams import (
     _same_committed_png,
     check_committed_assets,
     copy_assets,
     extract_svg,
+    outline_text,
     render_all,
     render_svg,
     svg_to_png,
 )
+
+_SVG_NS = "http://www.w3.org/2000/svg"
+_FONT_DIR = Path("assets") / "fonts" / "fira-code"
+_REGULAR_FONT = _FONT_DIR / "FiraCode-Regular.ttf"
+_BOLD_FONT = _FONT_DIR / "FiraCode-Bold.ttf"
 
 
 def _png_bytes(image: Image.Image) -> bytes:
@@ -376,3 +382,170 @@ def test_provider_routes_are_visible_and_explain_optional_peek(diagram: str) -> 
     explanation = " ".join(description.itertext())
     for contract in ("CloudWatch", "follow", "direct S3", "extensions", "Athena"):
         assert contract in explanation
+
+
+def _outline(body: str) -> ET.Element:
+    svg = f"<svg xmlns='{_SVG_NS}' viewBox='0 0 400 100'>{body}</svg>"
+    return ET.fromstring(outline_text(svg, regular_font=_REGULAR_FONT, bold_font=_BOLD_FONT))
+
+
+def _outline_paths(body: str) -> list[str]:
+    return [path.attrib["d"] for path in _outline(body).iter(f"{{{_SVG_NS}}}path")]
+
+
+def test_outline_text_replaces_text_with_glyph_paths_that_keep_inherited_paint() -> None:
+    root = _outline(
+        "<g fill='#f8fafc' font-size='12'><text x='10' y='20' opacity='0.5'>Hi</text></g>"
+    )
+
+    assert not list(root.iter(f"{{{_SVG_NS}}}text"))
+    group = root.find(f"{{{_SVG_NS}}}g")
+    assert group is not None
+    [path] = list(group)
+    assert path.tag == f"{{{_SVG_NS}}}path"
+    assert path.attrib["d"].startswith("M")
+    assert path.attrib["opacity"] == "0.5"
+    assert not {"x", "y", "font-size", "font-family"} & path.attrib.keys()
+
+
+def test_outline_text_places_glyphs_by_text_anchor() -> None:
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(_REGULAR_FONT)
+    cmap = font.getBestCmap()
+    advance_total = sum(font["hmtx"].metrics[cmap[ord(character)]][0] for character in "Hello")
+    width = advance_total * (10 / font["head"].unitsPerEm)
+
+    start = _outline_paths("<text x='0' y='50' font-size='10'>Hello</text>")
+    middle = _outline_paths(
+        f"<text x='{width / 2!r}' y='50' font-size='10' text-anchor='middle'>Hello</text>"
+    )
+    end = _outline_paths(
+        f"<text x='{width!r}' y='50' font-size='10' text-anchor='end'>Hello</text>"
+    )
+
+    assert start == middle == end
+    assert start != _outline_paths("<text x='1' y='50' font-size='10'>Hello</text>")
+
+
+def test_outline_text_inherits_text_properties_from_groups() -> None:
+    inherited = _outline_paths(
+        "<g font-size='20' font-weight='700' text-anchor='middle'><text x='50' y='40'>Ab</text></g>"
+    )
+    direct = _outline_paths(
+        "<text x='50' y='40' font-size='20' font-weight='700' text-anchor='middle'>Ab</text>"
+    )
+
+    assert inherited == direct
+    from_root = outline_text(
+        f"<svg xmlns='{_SVG_NS}' font-size='20' font-weight='700' text-anchor='middle'>"
+        "<text x='50' y='40'>Ab</text></svg>",
+        regular_font=_REGULAR_FONT,
+        bold_font=_BOLD_FONT,
+    )
+    assert [
+        path.attrib["d"] for path in ET.fromstring(from_root).iter(f"{{{_SVG_NS}}}path")
+    ] == direct
+
+
+def test_outline_text_picks_the_font_face_the_browser_would() -> None:
+    def outline(weight: str) -> list[str]:
+        return _outline_paths(f"<text x='0' y='50' font-weight='{weight}'>Ag</text>")
+
+    assert outline("600") == outline("700") == outline("bold")
+    assert outline("400") == outline("500") == outline("normal")
+    assert outline("700") != outline("400")
+
+
+def test_outline_text_collapses_whitespace_and_keeps_paint_order() -> None:
+    assert _outline_paths("<text x='0' y='50'>  a \n   b  </text>") == _outline_paths(
+        "<text x='0' y='50'>a b</text>"
+    )
+
+    root = _outline(
+        "<g><text x='0' y='9'>  </text><text x='0' y='50'>X</text><rect id='after'/></g>"
+    )
+    group = root.find(f"{{{_SVG_NS}}}g")
+    assert group is not None
+    assert [child.tag.rsplit("}", 1)[-1] for child in group] == ["path", "rect"]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("<g letter-spacing='2'><text x='0' y='9'>a</text></g>", "letter-spacing"),
+        ("<text x='0' y='9' dx='2'>a</text>", "dx"),
+        ("<text x='0' y='9' class='label'>a</text>", "class"),
+        ("<text x='0' y='9' style='font-size: 9px'>a</text>", "style"),
+        (f"<text x='0' y='9'>a<tspan xmlns='{_SVG_NS}'>b</tspan></text>", "child elements"),
+        ("<text x='0' y='9' font-family='Helvetica'>a</text>", "font family 'Helvetica'"),
+        ("<text x='0' y='9'>\u6f22</text>", "U+6F22"),
+        ("<text x='0 8' y='9'>ab</text>", "single number"),
+        ("<text x='0' y='9' text-anchor='inherit'>a</text>", "text-anchor"),
+    ],
+)
+def test_outline_text_refuses_text_it_cannot_reproduce(body: str, message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _outline(body)
+
+
+def test_every_diagram_outlines_all_of_its_text() -> None:
+    root = Path.cwd()
+    manifest = load_manifest(root / "docs" / "manifest.yaml", root)
+    assert manifest.diagrams
+    for diagram in manifest.diagrams:
+        svg = render_svg(root / diagram.master, font_path=root / _REGULAR_FONT)
+        texts = [
+            text
+            for text in ET.fromstring(svg).iter(f"{{{_SVG_NS}}}text")
+            if "".join(text.itertext()).strip()
+        ]
+        outlined = ET.fromstring(
+            outline_text(svg, regular_font=root / _REGULAR_FONT, bold_font=root / _BOLD_FONT)
+        )
+
+        assert texts, diagram.id
+        assert not list(outlined.iter(f"{{{_SVG_NS}}}text")), diagram.id
+        path_gain = len(list(outlined.iter(f"{{{_SVG_NS}}}path"))) - len(
+            list(ET.fromstring(svg).iter(f"{{{_SVG_NS}}}path"))
+        )
+        assert path_gain == len(texts), diagram.id
+
+
+def test_rendered_png_never_asks_the_system_for_a_font(tmp_path, monkeypatch) -> None:
+    """CairoSVG ignores @font-face, so any text it draws uses a machine-specific font."""
+    _require_cairosvg()
+    import cairosvg.surface
+
+    def refuse_system_font_text(*_args, **_kwargs):
+        raise AssertionError("CairoSVG drew text with a system font")
+
+    monkeypatch.setitem(cairosvg.surface.TAGS, "text", refuse_system_font_text)
+    master = (
+        f"<svg xmlns='{_SVG_NS}' viewBox='0 0 40 20'><rect width='40' height='20' fill='black'/>"
+        "<text x='2' y='15' font-size='14' fill='white'>Hi</text></svg>"
+    )
+    with pytest.raises(AssertionError, match="system font"):
+        svg_to_png(master, tmp_path / "control.png", width=40)
+
+    font_dir = tmp_path / _FONT_DIR
+    font_dir.mkdir(parents=True)
+    for font in (_REGULAR_FONT, _BOLD_FONT):
+        (font_dir / font.name).write_bytes((Path.cwd() / font).read_bytes())
+    (tmp_path / "docs" / "diagrams").mkdir(parents=True)
+    (tmp_path / "docs" / "diagrams" / "d.html").write_text(master, encoding="utf-8")
+    manifest = parse_manifest(
+        textwrap.dedent(
+            """
+            surfaces: [site]
+            numbering: per-doc
+            sections: [{id: overview, title: O, source: docs/diagrams/d.html, diagrams: [system]}]
+            diagrams: [{id: system, master: docs/diagrams/d.html}]
+            """
+        )
+    )
+    png_dir = tmp_path / "docs" / "diagrams" / "img"
+    render_all(manifest, tmp_path, tmp_path / "generated", png_dir)
+
+    with Image.open(png_dir / "system.png") as image:
+        assert image.convert("L").getextrema()[1] > 128, "the outlined text was not drawn"
