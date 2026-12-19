@@ -103,6 +103,8 @@ def test_three_surface_build_keeps_svg_assets_byte_identical(tmp_path, monkeypat
         del width
         Path(out_path).write_bytes(b"\x89PNG\r\n\x1a\nTEST")
 
+    # The fixture fonts are placeholders, so skip the raster-only text outlining too.
+    monkeypatch.setattr(render_diagrams, "outline_text", lambda svg, **_: svg)
     monkeypatch.setattr(render_diagrams, "svg_to_png", write_test_png)
     render_all(m, root, site_dir / "assets" / "img", canonical_dir)
     render_site(m, root, site_dir)

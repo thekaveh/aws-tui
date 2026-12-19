@@ -10,8 +10,15 @@ import tempfile
 from html.entities import html5
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING
+from xml.etree import ElementTree as ET
 
 from scripts.docs.manifest import Manifest, load_manifest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fontTools.ttLib import TTFont
 
 _SVG_RE = re.compile(r"<svg[\s\S]*?</svg>", re.IGNORECASE)
 # Named entities that are NOT valid in standalone XML (exclude the 5 XML
@@ -25,6 +32,41 @@ _XML_ENTITY_ESCAPES = {
     "'": "&apos;",
 }
 _FONT_FAMILY = "Fira Code Embedded"
+_SVG_NS = "http://www.w3.org/2000/svg"
+_TEXT_TAG = f"{{{_SVG_NS}}}text"
+# Inherited text properties the outliner reproduces, with their SVG initial values.
+# The font family comes from the `svg { font-family: ... }` rule in render_svg().
+_TEXT_DEFAULTS = {
+    "font-family": _FONT_FAMILY,
+    "font-size": "16",
+    "font-weight": "400",
+    "text-anchor": "start",
+}
+# Text attributes the outliner does not reproduce. A diagram that needs one must
+# teach outline_text() about it; otherwise the PNG would silently differ from the SVG.
+_UNSUPPORTED_TEXT_ATTRIBUTES = frozenset(
+    {
+        "alignment-baseline",
+        "baseline-shift",
+        "class",
+        "direction",
+        "dominant-baseline",
+        "dx",
+        "dy",
+        "font",
+        "font-stretch",
+        "font-style",
+        "font-variant",
+        "lengthAdjust",
+        "letter-spacing",
+        "rotate",
+        "style",
+        "textLength",
+        "word-spacing",
+        "writing-mode",
+        "{http://www.w3.org/XML/1998/namespace}space",
+    }
+)
 
 
 def _same_png_pixels(
@@ -128,6 +170,126 @@ def write_svg(out_path: str | Path, svg: str) -> None:
     _atomic_write_bytes(out_path, svg.encode("utf-8"))
 
 
+def outline_text(svg: str, *, regular_font: str | Path, bold_font: str | Path) -> str:
+    """Replace every text element with Fira Code glyph outlines.
+
+    CairoSVG ignores the embedded ``@font-face`` fonts and asks the system for the
+    family by name, so raster text otherwise uses whatever font the machine
+    substitutes (Helvetica on macOS, another font on Linux). Outlines draw the
+    same on every machine, so the committed PNGs match a render anywhere.
+    """
+    from fontTools.ttLib import TTFont
+
+    loaded: dict[bool, TTFont] = {}
+
+    def font_for(bold: bool) -> TTFont:
+        if bold not in loaded:
+            loaded[bold] = TTFont(bold_font if bold else regular_font)
+        return loaded[bold]
+
+    ET.register_namespace("", _SVG_NS)
+    root = ET.fromstring(svg)
+    _outline_children(
+        root,
+        _text_properties(_TEXT_DEFAULTS, root),
+        frozenset(_UNSUPPORTED_TEXT_ATTRIBUTES & root.attrib.keys()),
+        font_for,
+    )
+    return ET.tostring(root, encoding="unicode")
+
+
+def _text_properties(inherited: dict[str, str], element: ET.Element) -> dict[str, str]:
+    own = {name: element.attrib[name] for name in _TEXT_DEFAULTS if name in element.attrib}
+    return {**inherited, **own}
+
+
+def _outline_children(
+    parent: ET.Element,
+    inherited: dict[str, str],
+    unsupported: frozenset[str],
+    font_for: Callable[[bool], TTFont],
+) -> None:
+    for child in list(parent):
+        properties = _text_properties(inherited, child)
+        child_unsupported = unsupported | (_UNSUPPORTED_TEXT_ATTRIBUTES & child.attrib.keys())
+        if child.tag != _TEXT_TAG:
+            _outline_children(child, properties, child_unsupported, font_for)
+            continue
+        if child_unsupported:
+            raise ValueError(
+                "diagram text uses attributes the PNG outliner does not support: "
+                + ", ".join(sorted(child_unsupported))
+            )
+        if len(child):
+            raise ValueError("diagram text with child elements is not supported by the outliner")
+        outline = _text_outline(child, properties, font_for)
+        position = list(parent).index(child)
+        parent.remove(child)
+        if outline is not None:
+            parent.insert(position, outline)
+
+
+def _text_outline(
+    text: ET.Element,
+    properties: dict[str, str],
+    font_for: Callable[[bool], TTFont],
+) -> ET.Element | None:
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+
+    content = " ".join((text.text or "").split())
+    if not content:
+        return None
+    family = properties["font-family"].split(",")[0].strip().strip("\"'")
+    if family != _FONT_FAMILY:
+        raise ValueError(
+            f"diagram text uses font family {family!r}; only {_FONT_FAMILY!r} is outlined"
+        )
+    font = font_for(_is_bold(properties["font-weight"]))
+    cmap = font.getBestCmap()
+    unsupported = next((character for character in content if ord(character) not in cmap), None)
+    if unsupported is not None:
+        raise ValueError(f"diagram font does not support glyph U+{ord(unsupported):04X}")
+    glyph_set = font.getGlyphSet()
+    advances = font["hmtx"].metrics
+    scale = _svg_number(properties["font-size"], "font-size") / font["head"].unitsPerEm
+    glyph_names = [cmap[ord(character)] for character in content]
+    width = sum(advances[name][0] for name in glyph_names) * scale
+    anchor_offsets = {"start": 0.0, "middle": width / 2, "end": width}
+    anchor = properties["text-anchor"]
+    if anchor not in anchor_offsets:
+        raise ValueError(f"diagram text uses unsupported text-anchor {anchor!r}")
+    cursor = _svg_number(text.attrib.get("x", "0"), "x") - anchor_offsets[anchor]
+    baseline = _svg_number(text.attrib.get("y", "0"), "y")
+
+    pen = SVGPathPen(glyph_set)
+    for name in glyph_names:
+        glyph_set[name].draw(TransformPen(pen, (scale, 0.0, 0.0, -scale, cursor, baseline)))
+        cursor += advances[name][0] * scale
+    kept = {
+        name: value
+        for name, value in text.attrib.items()
+        if name not in {"x", "y"} and name not in _TEXT_DEFAULTS
+    }
+    return ET.Element(f"{{{_SVG_NS}}}path", {**kept, "d": pen.getCommands()})
+
+
+def _is_bold(weight: str) -> bool:
+    """Match the two @font-face weights the way CSS font matching does."""
+    if weight in {"bold", "bolder"}:
+        return True
+    if weight in {"normal", "lighter"}:
+        return False
+    return _svg_number(weight, "font-weight") >= 600
+
+
+def _svg_number(value: str, name: str) -> float:
+    try:
+        return float(value.strip().removesuffix("px"))
+    except ValueError:
+        raise ValueError(f"diagram text {name} {value!r} is not a single number") from None
+
+
 def svg_to_png(svg: str, out_path: str | Path, *, width: int = 3200) -> None:
     import cairosvg  # lazy — only needed when rasterizing
 
@@ -156,7 +318,12 @@ def render_all(
         svg = render_svg(repo_root / d.master, font_path=font_path)
         write_svg(site_img_dir / f"{d.id}.svg", svg)
         write_svg(png_dir / f"{d.id}.svg", svg)
-        svg_to_png(svg, png_dir / f"{d.id}.png")
+        outlined = outline_text(
+            svg,
+            regular_font=font_path,
+            bold_font=font_path.with_name("FiraCode-Bold.ttf"),
+        )
+        svg_to_png(outlined, png_dir / f"{d.id}.png")
 
 
 def check_committed_assets(manifest: Manifest, repo_root: str | Path) -> list[str]:

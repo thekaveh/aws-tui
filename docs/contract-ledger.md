@@ -904,6 +904,9 @@ On 2026-12-17, platformdirs moved to 4.14.8, regex to 2026.11.25, ruff and its p
 setup-uv to v10.4.2. filelock moved to 4.3.0 and markdown to 3.11.4; this table does not list them. Each update is a
 patch or calendar release used through public APIs. regex stays an exact pin, because log filters run user patterns.
 
+From 2026-12-19, fontTools also supplies the glyph outlines for diagram text in the committed PNGs. CairoSVG ignores
+the fonts embedded in an SVG, so text that it draws uses a font of the computer that runs it.
+
 sqlglot moved to 30.35.0 on 2026-12-16. From 30.32 on, its tokenizer joins a keyword of several words across a
 comment, so `GROUP {# x #} BY` is one token and the text inside it is no longer a gap between tokens. The read-only
 Athena check reads that text itself and refuses what an engine would not skip. The declared range still admits both
