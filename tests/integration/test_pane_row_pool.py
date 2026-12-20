@@ -8,6 +8,7 @@ if every row were mounted.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -21,7 +22,7 @@ from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import PathRef
 from aws_tui.ui.widgets.pane import _OVERSCAN_ROWS, EntryRow, Pane
 from aws_tui.vm.file_manager.pane_vm import PaneSortField
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import WAIT_UNTIL_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 _SIZE = (160, 50)
@@ -96,14 +97,24 @@ async def _listing_app(
         )
         pane = _listing_pane(app, count)
         assert pane is not None
+        # The first render queued a cursor reveal for after the next refresh. If it
+        # ran after a test scrolls, it scrolled back to the cursor at the top.
+        # Callbacks run in the order they were queued, so once this one has run,
+        # that reveal has too.
+        revealed = asyncio.get_running_loop().create_future()
+        pane.call_after_refresh(lambda: revealed.done() or revealed.set_result(None))
+        await asyncio.wait_for(revealed, timeout=WAIT_UNTIL_TIMEOUT_SECONDS)
         yield app, pilot, pane
 
 
 async def _scroll_to(pilot: Pilot[Any], pane: Pane, y: int) -> None:
     body = pane.query_one("#pane-body")
     body.scroll_to(y=y, animate=False, immediate=True)
+    # The scroll offset changes at once, but the pool moves its window on a later
+    # callback. Until then the rows on screen still match the old window, so
+    # ``_bound_correctly`` alone held before any row was rebound.
     await wait_until(
-        lambda: round(body.scroll_y) == y and _bound_correctly(pane),
+        lambda: round(body.scroll_y) == y and y in pane.bound_window and _bound_correctly(pane),
         what=f"view scrolled to {y} with rows rebound",
     )
     await pilot.pause()
