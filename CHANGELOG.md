@@ -26,6 +26,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- After a dialog closes over the file panes, the navigation menu no longer takes the focus for a moment. A key pressed in that moment acted on the menu: for example, the command palette then listed no file-pane commands, and `/` did not open the filter.
 - The diagram pictures in the guides and the wiki now use Fira Code, the font of the website diagrams. Before, their text used a font of the computer that drew them, so the documentation check on Linux failed against pictures drawn on macOS and the website could not be published.
 - When the cache folder is reached through a symbolic link, aws-tui still refuses to start, but now names the folder and the link and says to replace the link with a real folder. Before, it printed only `ValueError: metadata directory must not traverse symlinks`, and nothing about the cause when started with `--connection`, `--profile`, `--region`, `--service` or `--location`.
 - These dialogs now use the colours of the selected theme: file operations, the scoped overview, listing controls, recursive upload and sync, S3 versions and their destination, S3 object details, the workspace library and the Glue comparison. Before, they showed the same dark grey in every theme, and with a light theme their titles and labels were hard to read.

@@ -40,6 +40,7 @@ from textual.containers import Container, Horizontal
 from textual.css.errors import StylesheetError
 from textual.css.tokenizer import TokenError
 from textual.driver import Driver
+from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, DataTable, Input, OptionList, Static, TextArea
 
@@ -718,6 +719,30 @@ async def _await_with_notice(
         handle.cancel()
 
 
+class _BaseScreen(Screen[None]):
+    """The screen that every dialog opens over.
+
+    Textual focuses a screen's first focusable widget when the screen resumes with nothing
+    focused. On this screen, nothing focused is a normal state, because file panes do not take
+    Textual focus. So a dialog that closed over the file panes gave the navigation menu focus
+    until the app's own restore ran one refresh later. A key pressed in that interval acted on
+    the menu: for example, the command palette then listed no file-pane commands. While the app
+    has a restore pending, this screen leaves the focus to that restore.
+    """
+
+    def __init__(self, restore_pending: Callable[[], bool]) -> None:
+        super().__init__(id="_default")
+        self._restore_pending = restore_pending
+
+    def _update_auto_focus(self) -> None:
+        # Textual's auto-focus pass, which runs after compose and on every resume. It is
+        # private in Textual 8: tests/integration/test_dialog_focus_restore.py fails if this
+        # override stops taking effect.
+        if self._restore_pending():
+            return
+        super()._update_auto_focus()
+
+
 class AwsTuiApp(DeferredWorkerMixin, App[None]):
     """The aws-tui Textual application.
 
@@ -990,6 +1015,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._refreshing_discovery = False
         self._object_details_focus_restoration: Callable[[], None] | None = None
         self._versions_focus_restoration: Callable[[], None] | None = None
+        # Restores scheduled by ``_sync_modal_focus`` that have not run yet.
+        self._pending_focus_restores = 0
         self._version_browsers: set[S3VersionsModal] = set()
         self._upload_reviews: set[RecursiveUploadModal] = set()
         self._workspace_libraries: set[WorkspaceLibraryVM] = set()
@@ -1314,14 +1341,24 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if len(self.screen_stack) > 1:
             self._object_details_focus_restoration = None
             self._versions_focus_restoration = None
+            # A restore still pending now acts on this dialog and returns early; the
+            # next close schedules its own. Also, a lost restore cannot stay pending.
+            self._pending_focus_restores = 0
             coordinator.modal_open()
         else:
             was_modal = coordinator.is_modal
             coordinator.modal_close()
             if was_modal:
+                # Counted before the base screen handles its resume, so ``_BaseScreen``
+                # skips Textual's auto-focus and the restore below decides the focus.
+                self._pending_focus_restores += 1
                 self.call_after_refresh(self._restore_focus_after_modal, coordinator.focused_slot)
 
+    def get_default_screen(self) -> Screen[None]:
+        return _BaseScreen(lambda: self._pending_focus_restores > 0)
+
     def _restore_focus_after_modal(self, slot: FocusSlot) -> None:
+        self._pending_focus_restores = max(0, self._pending_focus_restores - 1)
         details_restore = getattr(self, "_object_details_focus_restoration", None)
         self._object_details_focus_restoration = None
         versions_restore = self._versions_focus_restoration
