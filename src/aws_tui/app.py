@@ -40,6 +40,7 @@ from textual.containers import Container, Horizontal
 from textual.css.errors import StylesheetError
 from textual.css.tokenizer import TokenError
 from textual.driver import Driver
+from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, DataTable, Input, OptionList, Static, TextArea
 
@@ -413,7 +414,7 @@ class _DiscoveryOrigin:
     focus: Widget | None
     slot: FocusSlot
     focused_ids: frozenset[str]
-    object_details: tuple[PaneVM, object, object, object, int, EntryRow | None] | None
+    object_details: tuple[PaneVM, object, object, object, int] | None
     result_generation: int | None = None
     object_versions: _VersionBrowserOrigin | None = None
     folder_upload: _FolderUploadOrigin | None = None
@@ -507,8 +508,6 @@ def _build_quick_look_content(
 
 def _build_swap_candidates(
     ctx: AppContext,
-    *,
-    metadata_only: bool = False,
 ) -> tuple[list[tuple[str, str | Connection]], list[str]]:
     """Build the (label, payload) ring for ``action_swap_source``,
     filtering out connections in ``ctx.unreachable_connections``.
@@ -516,13 +515,13 @@ def _build_swap_candidates(
     Returns ``(candidates, skipped_names)`` where ``skipped_names`` is
     the list of TOML section names / profile names that were filtered
     out (used by ``_raise_skip_toast`` to inform the user).
-    ``metadata_only`` payloads carry no secrets and cannot open a provider.
+    Payloads carry no secrets: pass the chosen one to ``_with_source_secrets``.
     """
     from aws_tui.services.s3.service import _format_pane_title
 
     candidates: list[tuple[str, str | Connection]] = [("local", "local")]
     skipped: list[str] = []
-    for conn in _live_connections(ctx, metadata_only=metadata_only):
+    for conn in _live_connections(ctx):
         if (conn.kind, conn.name) in ctx.unreachable_connections:
             skipped.append(conn.name)
             continue
@@ -533,22 +532,21 @@ def _build_swap_candidates(
 def _service_source_candidates(ctx: AppContext, service_id: str) -> tuple[Connection, ...]:
     """Return AWS connections supported by one single-context service."""
     service = ctx.registry.get(service_id)
-    # AWS connections hold no secrets, so the listing reads none.
     return tuple(
         connection
-        for connection in _live_connections(ctx, metadata_only=True)
+        for connection in _live_connections(ctx)
         if connection.kind == "aws" and service.supports(connection)
     )
 
 
-def _live_connections(ctx: AppContext, *, metadata_only: bool = False) -> tuple[Connection, ...]:
-    """Read the mutable connection catalog without crashing a live action.
+def _live_connections(ctx: AppContext) -> tuple[Connection, ...]:
+    """Read the mutable connection catalog without secrets or crashing a live action.
 
-    Discovery refreshes on every cursor move, so it must pass
-    ``metadata_only``: a secret read can be a synchronous keychain call.
+    Discovery refreshes on every cursor move, and a secret read can be a synchronous keychain
+    call, so no listing reads secrets. ``_with_source_secrets`` reads them for one source.
     """
     try:
-        return tuple(ctx.connection_resolver.list(metadata_only=metadata_only))
+        return tuple(ctx.connection_resolver.list(metadata_only=True))
     except Exception as exc:
         ctx.log_sink.error(
             "app.live_connection_discovery.failed",
@@ -562,6 +560,39 @@ def _live_connections(ctx: AppContext, *, metadata_only: bool = False) -> tuple[
             toast_id="connection-discovery-failed",
         )
         return ()
+
+
+def _with_source_secrets(ctx: AppContext, listed: Connection) -> Connection | None:
+    """Return ``listed`` with its secrets, reading the credentials of this source only.
+
+    Source rings and pickers list connections without secrets, because each keychain read is
+    a synchronous call that can block the screen. Only the source that the user switches to
+    needs its keys. Returns None, after a toast, when the source cannot be read again or no
+    longer routes where its listing did.
+    """
+    if listed.kind != "s3-compatible":
+        # Only S3-compatible sources keep secrets; any other listing is already complete.
+        return listed
+    try:
+        resolved = ctx.connection_resolver.resolve_selected(listed.name)
+    except Exception as exc:
+        ctx.log_sink.warning("app.source_secrets.failed", error_type=type(exc).__name__)
+        notifications.advise(
+            ctx.root_vm.chrome.toast_stack,
+            subject="Source",
+            message="could not read the selected source — keeping current source",
+            toast_id="source-secrets-failed",
+        )
+        return None
+    if connection_binding_identity(resolved) != connection_binding_identity(listed):
+        notifications.advise(
+            ctx.root_vm.chrome.toast_stack,
+            subject="Source",
+            message="the selected source changed — keeping current source",
+            toast_id="source-secrets-failed",
+        )
+        return None
+    return resolved
 
 
 def _service_source_contexts(
@@ -716,6 +747,30 @@ async def _await_with_notice(
         await run()
     finally:
         handle.cancel()
+
+
+class _BaseScreen(Screen[None]):
+    """The screen that every dialog opens over.
+
+    Textual focuses a screen's first focusable widget when the screen resumes with nothing
+    focused. On this screen, nothing focused is a normal state, because file panes do not take
+    Textual focus. So a dialog that closed over the file panes gave the navigation menu focus
+    until the app's own restore ran one refresh later. A key pressed in that interval acted on
+    the menu: for example, the command palette then listed no file-pane commands. While the app
+    has a restore pending, this screen leaves the focus to that restore.
+    """
+
+    def __init__(self, restore_pending: Callable[[], bool]) -> None:
+        super().__init__(id="_default")
+        self._restore_pending = restore_pending
+
+    def _update_auto_focus(self) -> None:
+        # Textual's auto-focus pass, which runs after compose and on every resume. It is
+        # private in Textual 8: tests/integration/test_dialog_focus_restore.py fails if this
+        # override stops taking effect.
+        if self._restore_pending():
+            return
+        super()._update_auto_focus()
 
 
 class AwsTuiApp(DeferredWorkerMixin, App[None]):
@@ -990,6 +1045,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._refreshing_discovery = False
         self._object_details_focus_restoration: Callable[[], None] | None = None
         self._versions_focus_restoration: Callable[[], None] | None = None
+        # Restores scheduled by ``_sync_modal_focus`` that have not run yet.
+        self._pending_focus_restores = 0
         self._version_browsers: set[S3VersionsModal] = set()
         self._upload_reviews: set[RecursiveUploadModal] = set()
         self._workspace_libraries: set[WorkspaceLibraryVM] = set()
@@ -1314,14 +1371,24 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if len(self.screen_stack) > 1:
             self._object_details_focus_restoration = None
             self._versions_focus_restoration = None
+            # A restore still pending now acts on this dialog and returns early; the
+            # next close schedules its own. Also, a lost restore cannot stay pending.
+            self._pending_focus_restores = 0
             coordinator.modal_open()
         else:
             was_modal = coordinator.is_modal
             coordinator.modal_close()
             if was_modal:
+                # Counted before the base screen handles its resume, so ``_BaseScreen``
+                # skips Textual's auto-focus and the restore below decides the focus.
+                self._pending_focus_restores += 1
                 self.call_after_refresh(self._restore_focus_after_modal, coordinator.focused_slot)
 
+    def get_default_screen(self) -> Screen[None]:
+        return _BaseScreen(lambda: self._pending_focus_restores > 0)
+
     def _restore_focus_after_modal(self, slot: FocusSlot) -> None:
+        self._pending_focus_restores = max(0, self._pending_focus_restores - 1)
         details_restore = getattr(self, "_object_details_focus_restoration", None)
         self._object_details_focus_restoration = None
         versions_restore = self._versions_focus_restoration
@@ -3828,7 +3895,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     def _object_details_origin(
         self,
-    ) -> tuple[PaneVM, object, object, object, int, EntryRow | None] | None:
+    ) -> tuple[PaneVM, object, object, object, int] | None:
         """Resolve physical ownership before consulting the pane cursor.
 
         File rows use cursor focus and deliberately leave Textual focus unset.
@@ -3876,17 +3943,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         )
         if rendered_pane is None or not rendered_pane.is_attached:
             return None
-        # The pane binds rows only around the viewport, so the selected row
-        # is absent while the view is scrolled away from it. Its identity,
-        # when present, still has to survive the dialog.
-        rendered_row = rendered_pane.row_for(entry)
+        # No row widget in the identity: the pane binds pooled rows only around
+        # the viewport (#768), so scrolling or a resize can show the same entry
+        # in another row, or in none. The entry and the listing revision
+        # already identify what the request is about.
         return (
             pane,
             entry,
             pane.provider,
             pane.current_connection_key,
             pane.listing_revision,
-            rendered_row,
         )
 
     def action_object_details(self) -> None:
@@ -3896,7 +3962,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._open_object_details(self._object_details_origin())
 
     def _open_object_details(
-        self, origin: tuple[PaneVM, object, object, object, int, EntryRow | None] | None
+        self, origin: tuple[PaneVM, object, object, object, int] | None
     ) -> None:
         if len(self.screen_stack) > 1 or self._app_ctx.focus_coordinator.is_modal:
             return
@@ -4225,7 +4291,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not self._folder_upload_origin_current(origin.folder_upload):
                 reasons["pane.upload_folder"] = "selection_required"
                 reasons["pane.sync_folder"] = "selection_required"
-            if len(_build_swap_candidates(self._app_ctx, metadata_only=True)[0]) <= 1:
+            if len(_build_swap_candidates(self._app_ctx)[0]) <= 1:
                 reasons["app.swap_source"] = "source_missing"
         athena = self._athena_page()
         if athena is not None:
@@ -4345,9 +4411,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             reasons.update(dict.fromkeys(self._discovery_source_targets, "focus_required"))
         return reasons
 
-    def _discovery_source_candidates(
-        self, service_id: str | None, *, metadata_only: bool = True
-    ) -> tuple[Connection, ...]:
+    def _discovery_source_candidates(self, service_id: str | None) -> tuple[Connection, ...]:
         """List the sources discovery offers; only a switch needs their secrets."""
         ctx = self._app_ctx
         if (
@@ -4358,7 +4422,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         service = ctx.registry.get(service_id)
         return tuple(
             connection
-            for connection in _live_connections(ctx, metadata_only=metadata_only)
+            for connection in _live_connections(ctx)
             if service.supports(connection)
             and (
                 (connection.kind, connection.name) not in ctx.unreachable_connections
@@ -4602,19 +4666,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         origin = self._palette_object_details_origin
         dual = self._dual_pane()
         if origin is not None and dual is not None:
-            pane, entry, provider, source, revision, row = origin
+            pane, entry, provider, source, revision = origin
             if (
                 pane in (dual.left, dual.right)
                 and pane.selected_entry is entry
                 and pane.provider is provider
                 and pane.current_connection_key == source
                 and pane.listing_revision == revision
-                # No row while the view is scrolled away from the selection.
-                and (row is None or row.is_attached)
             ):
-                # Pop may temporarily autofocus the navigation rail before
-                # the coordinator's deferred restoration. Restore the captured
-                # slot only after validating its exact live row/source.
+                # Restore the captured slot only after validating its exact
+                # live entry and source.
                 self._app_ctx.focus_coordinator.set_focused_slot(self._palette_object_details_slot)
                 self.set_focus(self._palette_object_details_focus)
         self._open_object_details(origin)
@@ -6744,6 +6805,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if focused is None:
             return
         _LOCAL_LABEL = "local"
+        # The ring needs names only; secrets are read below for the next source alone.
         candidates, skipped = _build_swap_candidates(ctx)
         # Bug 4 fix: deduplicate skip toasts — only raise when the skipped
         # set changes (avoid stacking N identical toasts on repeated Shift+S).
@@ -6784,7 +6846,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             new_protocol = ""
         else:
             assert not isinstance(payload, str)  # narrows payload to Connection
-            conn = payload
+            resolved = _with_source_secrets(ctx, payload)
+            if resolved is None:
+                return
+            conn = payload = resolved
             try:
                 new_provider = self._make_s3_provider_for_connection(conn)
             except AuthRequiredError:
@@ -7238,8 +7303,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """
         ctx = self._app_ctx
         candidates = (
-            # The S3 pane opens its provider with the chosen source's secrets.
-            self._discovery_source_candidates(service_id, metadata_only=False)
+            self._discovery_source_candidates(service_id)
             if service_id == "s3"
             else _service_source_candidates(ctx, service_id)
         )
@@ -7266,8 +7330,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             pane = dual.focused_pane
             if pane.transfer_connection == connection_history_identity(target, pane.provider):
                 return True
+            # The pane opens its provider with the chosen source's secrets, and only its own.
+            resolved = _with_source_secrets(ctx, target)
+            if resolved is None:
+                return False
             try:
-                await self._rebind_pane_to_connection(pane, target)
+                await self._rebind_pane_to_connection(pane, resolved)
             except Exception as exc:
                 ctx.log_sink.warning(
                     "discovery.source.failed",

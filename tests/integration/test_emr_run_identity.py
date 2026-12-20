@@ -16,9 +16,13 @@ from aws_tui.domain.emr_serverless import JobRunState
 from aws_tui.domain.filesystem import ProviderError
 from aws_tui.services.emr_serverless.service import EmrServerlessService
 from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
-from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane, _JobRunRow
+from aws_tui.ui.widgets.emr_serverless.job_runs_pane import (
+    _FULL_ROW_MIN_WIDTH,
+    JobRunsPane,
+    _JobRunRow,
+)
 from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, resize_and_settle, wait_until
 
 _NAMES = (
     "Alpha-nightly-[orders]-pipeline-with-a-long-name",
@@ -58,6 +62,9 @@ async def identity_page(tmp_path, request):
             await pilot.pause()
             page = app.query_one(EmrServerlessPage)
             await focus_and_settle(page.query_one(JobRunsPane))
+            # Under load the rows can still have the layout of a pass before the pane
+            # set its compact class: the date shown and the name 0 cells wide.
+            await wait_until(lambda: _laid_out(page), what="the runs pane layout")
             yield app, pilot, page
     finally:
         ctx.root_vm.dispose()
@@ -70,6 +77,25 @@ def _rendered(widget):
     return "".join(
         strip.text.strip()
         for strip in widget.render_lines(Region(0, 0, widget.region.width, widget.region.height))
+    )
+
+
+def _laid_out(page) -> bool:
+    """Whether the runs pane's compact class and date cells match its current width.
+
+    The pane sets ``-compact`` from its own resize, and the date cells follow on the next
+    layout pass: shown at their full 16 cells, or hidden with no width.
+    """
+    pane = page.query_one(JobRunsPane)
+    if pane.content_size.width <= 0:
+        return False
+    compact = pane.content_size.width < _FULL_ROW_MIN_WIDTH
+    if pane.has_class("-compact") != compact:
+        return False
+    dates = [row.query_one(".runs-cell-datetime") for row in page.query(_JobRunRow)]
+    return all(
+        date.display is not compact and (date.content_region.width == 16) is date.display
+        for date in dates
     )
 
 
@@ -88,6 +114,35 @@ def _assert_readable_rows(page):
             assert name.region.right <= date.region.x
             assert date.region.right <= row.region.right
             assert date.content_region.width == 16
+
+
+@pytest.fixture
+def no_resize_reaches_the_runs_pane(monkeypatch):
+    """Drop every Resize event posted to the runs pane.
+
+    Textual sends Resize only to widgets that a layout pass finds new or resized. When its
+    layout map was rebuilt between the pane's mount and the first pass (a region read after
+    a scroll-path reflow does that), the pane got its size but no Resize at all. Under load
+    that happened in the full suite, and the rows stayed wide with names 0 cells wide.
+    """
+    from textual import events
+
+    original = JobRunsPane.post_message
+
+    def post_message(self, message):
+        if isinstance(message, events.Resize):
+            return False
+        return original(self, message)
+
+    monkeypatch.setattr(JobRunsPane, "post_message", post_message)
+
+
+async def test_rows_are_laid_out_for_the_pane_width_without_a_resize_event(
+    no_resize_reaches_the_runs_pane, identity_page
+):
+    _app, _pilot, page = identity_page
+    assert _laid_out(page)
+    _assert_readable_rows(page)
 
 
 async def test_names_and_id_fallback_remain_readable_in_actual_rows(identity_page):
@@ -136,8 +191,14 @@ async def test_resize_preserves_selection_and_recovers_wide_datetime(identity_pa
     await pilot.pause()
     rows = tuple(page.query(_JobRunRow))
     for width, height in [(80, 24), (120, 40), (180, 40), (80, 24)]:
-        await pilot.resize_terminal(width, height)
-        await pilot.pause()
+        await resize_and_settle(
+            pilot,
+            width,
+            height,
+            edge=page,
+            settled=lambda: _laid_out(page),
+            what="the runs pane layout",
+        )
         _assert_readable_rows(page)
         assert tuple(page.query(_JobRunRow)) == rows
         assert page.vm.job_runs.selected_id == _IDS[1]
