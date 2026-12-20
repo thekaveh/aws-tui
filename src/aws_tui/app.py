@@ -508,8 +508,6 @@ def _build_quick_look_content(
 
 def _build_swap_candidates(
     ctx: AppContext,
-    *,
-    metadata_only: bool = False,
 ) -> tuple[list[tuple[str, str | Connection]], list[str]]:
     """Build the (label, payload) ring for ``action_swap_source``,
     filtering out connections in ``ctx.unreachable_connections``.
@@ -517,13 +515,13 @@ def _build_swap_candidates(
     Returns ``(candidates, skipped_names)`` where ``skipped_names`` is
     the list of TOML section names / profile names that were filtered
     out (used by ``_raise_skip_toast`` to inform the user).
-    ``metadata_only`` payloads carry no secrets and cannot open a provider.
+    Payloads carry no secrets: pass the chosen one to ``_with_source_secrets``.
     """
     from aws_tui.services.s3.service import _format_pane_title
 
     candidates: list[tuple[str, str | Connection]] = [("local", "local")]
     skipped: list[str] = []
-    for conn in _live_connections(ctx, metadata_only=metadata_only):
+    for conn in _live_connections(ctx):
         if (conn.kind, conn.name) in ctx.unreachable_connections:
             skipped.append(conn.name)
             continue
@@ -534,22 +532,21 @@ def _build_swap_candidates(
 def _service_source_candidates(ctx: AppContext, service_id: str) -> tuple[Connection, ...]:
     """Return AWS connections supported by one single-context service."""
     service = ctx.registry.get(service_id)
-    # AWS connections hold no secrets, so the listing reads none.
     return tuple(
         connection
-        for connection in _live_connections(ctx, metadata_only=True)
+        for connection in _live_connections(ctx)
         if connection.kind == "aws" and service.supports(connection)
     )
 
 
-def _live_connections(ctx: AppContext, *, metadata_only: bool = False) -> tuple[Connection, ...]:
-    """Read the mutable connection catalog without crashing a live action.
+def _live_connections(ctx: AppContext) -> tuple[Connection, ...]:
+    """Read the mutable connection catalog without secrets or crashing a live action.
 
-    Discovery refreshes on every cursor move, so it must pass
-    ``metadata_only``: a secret read can be a synchronous keychain call.
+    Discovery refreshes on every cursor move, and a secret read can be a synchronous keychain
+    call, so no listing reads secrets. ``_with_source_secrets`` reads them for one source.
     """
     try:
-        return tuple(ctx.connection_resolver.list(metadata_only=metadata_only))
+        return tuple(ctx.connection_resolver.list(metadata_only=True))
     except Exception as exc:
         ctx.log_sink.error(
             "app.live_connection_discovery.failed",
@@ -563,6 +560,39 @@ def _live_connections(ctx: AppContext, *, metadata_only: bool = False) -> tuple[
             toast_id="connection-discovery-failed",
         )
         return ()
+
+
+def _with_source_secrets(ctx: AppContext, listed: Connection) -> Connection | None:
+    """Return ``listed`` with its secrets, reading the credentials of this source only.
+
+    Source rings and pickers list connections without secrets, because each keychain read is
+    a synchronous call that can block the screen. Only the source that the user switches to
+    needs its keys. Returns None, after a toast, when the source cannot be read again or no
+    longer routes where its listing did.
+    """
+    if listed.kind != "s3-compatible":
+        # Only S3-compatible sources keep secrets; any other listing is already complete.
+        return listed
+    try:
+        resolved = ctx.connection_resolver.resolve_selected(listed.name)
+    except Exception as exc:
+        ctx.log_sink.warning("app.source_secrets.failed", error_type=type(exc).__name__)
+        notifications.advise(
+            ctx.root_vm.chrome.toast_stack,
+            subject="Source",
+            message="could not read the selected source — keeping current source",
+            toast_id="source-secrets-failed",
+        )
+        return None
+    if connection_binding_identity(resolved) != connection_binding_identity(listed):
+        notifications.advise(
+            ctx.root_vm.chrome.toast_stack,
+            subject="Source",
+            message="the selected source changed — keeping current source",
+            toast_id="source-secrets-failed",
+        )
+        return None
+    return resolved
 
 
 def _service_source_contexts(
@@ -4261,7 +4291,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not self._folder_upload_origin_current(origin.folder_upload):
                 reasons["pane.upload_folder"] = "selection_required"
                 reasons["pane.sync_folder"] = "selection_required"
-            if len(_build_swap_candidates(self._app_ctx, metadata_only=True)[0]) <= 1:
+            if len(_build_swap_candidates(self._app_ctx)[0]) <= 1:
                 reasons["app.swap_source"] = "source_missing"
         athena = self._athena_page()
         if athena is not None:
@@ -4381,9 +4411,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             reasons.update(dict.fromkeys(self._discovery_source_targets, "focus_required"))
         return reasons
 
-    def _discovery_source_candidates(
-        self, service_id: str | None, *, metadata_only: bool = True
-    ) -> tuple[Connection, ...]:
+    def _discovery_source_candidates(self, service_id: str | None) -> tuple[Connection, ...]:
         """List the sources discovery offers; only a switch needs their secrets."""
         ctx = self._app_ctx
         if (
@@ -4394,7 +4422,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         service = ctx.registry.get(service_id)
         return tuple(
             connection
-            for connection in _live_connections(ctx, metadata_only=metadata_only)
+            for connection in _live_connections(ctx)
             if service.supports(connection)
             and (
                 (connection.kind, connection.name) not in ctx.unreachable_connections
@@ -6777,6 +6805,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if focused is None:
             return
         _LOCAL_LABEL = "local"
+        # The ring needs names only; secrets are read below for the next source alone.
         candidates, skipped = _build_swap_candidates(ctx)
         # Bug 4 fix: deduplicate skip toasts — only raise when the skipped
         # set changes (avoid stacking N identical toasts on repeated Shift+S).
@@ -6817,7 +6846,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             new_protocol = ""
         else:
             assert not isinstance(payload, str)  # narrows payload to Connection
-            conn = payload
+            resolved = _with_source_secrets(ctx, payload)
+            if resolved is None:
+                return
+            conn = payload = resolved
             try:
                 new_provider = self._make_s3_provider_for_connection(conn)
             except AuthRequiredError:
@@ -7271,8 +7303,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """
         ctx = self._app_ctx
         candidates = (
-            # The S3 pane opens its provider with the chosen source's secrets.
-            self._discovery_source_candidates(service_id, metadata_only=False)
+            self._discovery_source_candidates(service_id)
             if service_id == "s3"
             else _service_source_candidates(ctx, service_id)
         )
@@ -7299,8 +7330,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             pane = dual.focused_pane
             if pane.transfer_connection == connection_history_identity(target, pane.provider):
                 return True
+            # The pane opens its provider with the chosen source's secrets, and only its own.
+            resolved = _with_source_secrets(ctx, target)
+            if resolved is None:
+                return False
             try:
-                await self._rebind_pane_to_connection(pane, target)
+                await self._rebind_pane_to_connection(pane, resolved)
             except Exception as exc:
                 ctx.log_sink.warning(
                     "discovery.source.failed",
