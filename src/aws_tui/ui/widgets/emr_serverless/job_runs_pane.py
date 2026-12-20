@@ -308,10 +308,22 @@ class JobRunsPane(Widget, can_focus=True):
         await self._refresh_rows()
 
     def on_resize(self) -> None:
+        self._sync_compact()
+        self.call_after_refresh(self._reveal_selection)
+
+    def watch_virtual_size(self) -> None:
+        # Textual can send this pane no Resize for a new size: a layout map rebuilt
+        # between the mount and the next layout pass already holds the pane, so that
+        # pass finds nothing new or resized. The size still changes, and with it the
+        # virtual size, so decide here as well, once the layout pass has finished.
+        self.call_later(self._sync_compact)
+
+    def _sync_compact(self) -> None:
         # Reserve identity before spending 16 cells on a timestamp. The
         # selected run's full time remains available in keyboard detail.
-        self.set_class(self.content_size.width < _FULL_ROW_MIN_WIDTH, "-compact")
-        self.call_after_refresh(self._reveal_selection)
+        width = self.content_size.width
+        if width:
+            self.set_class(width < _FULL_ROW_MIN_WIDTH, "-compact")
 
     def on_unmount(self) -> None:
         if self._sub is not None:
