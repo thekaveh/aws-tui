@@ -384,3 +384,66 @@ async def test_live_apply_failure_rolls_back_and_next_switch_succeeds(
             assert app.query_one(BrandBanner).palette == _THEME_PALETTES["voidline"]
     finally:
         subscription.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theme", ["carbon", "github-light"])
+async def test_widget_css_palette_names_take_the_theme_values(
+    app_context_factory: AppContextBuilder, theme: str
+) -> None:
+    """Widget CSS that names ``$accent`` or ``$error`` shows the theme's colour.
+
+    Widget ``DEFAULT_CSS`` is parsed with Textual's palette. A theme that defines
+    a variable of the same name still changes it there, because Textual's parser
+    copies its variable table shallowly and a definition extends the shared token
+    list. The overlay maps ``$error`` to the theme's ``$danger``. Many dialog
+    titles, errors and focus states depend on this, and no snapshot shows them,
+    so this test fails if a Textual upgrade gives widget CSS Textual's own orange
+    and red again.
+    """
+    import re
+    from types import SimpleNamespace
+
+    from textual.containers import Vertical
+    from textual.screen import ModalScreen
+    from textual.widgets import Static
+
+    from aws_tui.ui.widgets.file_operation_modals import FileNameModal
+    from aws_tui.ui.widgets.first_run import ConnectionChoice
+
+    css = ThemeStore().load_builtin(theme)
+
+    def defined(name: str) -> Color:
+        found = re.search(rf"^\${name}:\s*(#[0-9a-fA-F]{{6}});", css, flags=re.MULTILINE)
+        assert found is not None, name
+        return Color.parse(found.group(1))
+
+    class Choices(ModalScreen[None]):
+        def compose(self):  # type: ignore[no-untyped-def]
+            with Vertical():
+                yield ConnectionChoice(connection=SimpleNamespace(name="dev", source="config"))
+
+    ctx = app_context_factory()
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert app.switch_theme(theme)
+        palette = app.get_css_variables()
+        assert defined("accent") != Color.parse(palette["accent"])
+        assert defined("danger") != Color.parse(palette["error"])
+
+        modal = FileNameModal(title="New folder", location="local · /synthetic", initial="")
+        await app.push_screen(modal)
+        error = modal.query_one("#file-name-error", Static)
+        await wait_until(lambda: error.is_mounted, what="the error line to mount")
+        assert error.styles.color == defined("danger")
+
+        modal.dismiss()
+        await wait_until(lambda: len(app.screen_stack) == 1, what="the name prompt to close")
+        choices = Choices()
+        await app.push_screen(choices)
+        choice = choices.query_one(ConnectionChoice)
+        choice.focus()
+        await wait_until(lambda: choice.has_focus, what="the connection choice to take focus")
+        await pilot.pause()
+        assert choice.styles.color == defined("accent")
