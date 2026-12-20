@@ -197,6 +197,33 @@ async def focus_and_settle(
         await asyncio.sleep(0.01)
 
 
+async def resize_and_settle(
+    pilot: Any,
+    width: int,
+    height: int,
+    *,
+    edge: Widget,
+    settled: Callable[[], bool],
+    what: str,
+) -> None:
+    """Resize the terminal, then wait until the layout for the new size is in place.
+
+    Textual lays the screen out on its refresh timer, not on each loop turn, and a widget
+    that reacts to its own resize (a compact class, a scroll to the selection) needs one more
+    layout pass after that. One ``pilot.pause()`` covered all of this only on an idle machine.
+
+    ``edge`` is a widget whose right edge keeps the same distance from the terminal's right
+    edge at every size. The wait first requires that it has moved with the terminal, so that
+    ``settled`` is not satisfied by the layout of the previous size.
+    """
+    margin = pilot.app.size.width - edge.region.right
+    await pilot.resize_terminal(width, height)
+    await wait_until(
+        lambda: edge.region.right == width - margin and settled(),
+        what=f"{what} at {width}x{height}",
+    )
+
+
 async def seed_athena_sql(pilot: object, query_vm: object, editor: TextArea, sql: str) -> None:
     """Put ``sql`` in the editor without racing the MVVM binding.
 

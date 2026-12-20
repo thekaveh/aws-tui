@@ -16,9 +16,13 @@ from aws_tui.domain.emr_serverless import JobRunState
 from aws_tui.domain.filesystem import ProviderError
 from aws_tui.services.emr_serverless.service import EmrServerlessService
 from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
-from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane, _JobRunRow
+from aws_tui.ui.widgets.emr_serverless.job_runs_pane import (
+    _FULL_ROW_MIN_WIDTH,
+    JobRunsPane,
+    _JobRunRow,
+)
 from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, resize_and_settle, wait_until
 
 _NAMES = (
     "Alpha-nightly-[orders]-pipeline-with-a-long-name",
@@ -135,9 +139,24 @@ async def test_resize_preserves_selection_and_recovers_wide_datetime(identity_pa
     await drain_workers(app)
     await pilot.pause()
     rows = tuple(page.query(_JobRunRow))
+    pane = page.query_one(JobRunsPane)
+
+    def laid_out() -> bool:
+        # The pane sets ``-compact`` from its own resize, and the date cells follow on the
+        # next layout pass: shown at their full 16 cells, or hidden with no width.
+        compact = pane.content_size.width < _FULL_ROW_MIN_WIDTH
+        if pane.has_class("-compact") != compact:
+            return False
+        dates = [row.query_one(".runs-cell-datetime") for row in rows]
+        return all(
+            date.display is not compact and (date.content_region.width == 16) is date.display
+            for date in dates
+        )
+
     for width, height in [(80, 24), (120, 40), (180, 40), (80, 24)]:
-        await pilot.resize_terminal(width, height)
-        await pilot.pause()
+        await resize_and_settle(
+            pilot, width, height, edge=page, settled=laid_out, what="the runs pane layout"
+        )
         _assert_readable_rows(page)
         assert tuple(page.query(_JobRunRow)) == rows
         assert page.vm.job_runs.selected_id == _IDS[1]

@@ -13,7 +13,7 @@ from aws_tui.demo.in_memory_emr import InMemoryEmr
 from aws_tui.services.emr_serverless.service import EmrServerlessService
 from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane, _JobRunRow
 from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, resize_and_settle, wait_until
 
 
 @pytest.fixture(params=[(80, 24), (120, 40)], ids=["80x24", "120x40"])
@@ -119,7 +119,17 @@ async def test_resize_keeps_selected_run_visible_without_remount(mounted_runs):
     pane = page.query_one(JobRunsPane)
     rows = tuple(pane.query(_JobRunRow))
     width, height = (80, 24) if app.size.width == 120 else (120, 40)
-    await pilot.resize_terminal(width, height)
-    await pilot.pause()
+
+    def selection_visible() -> bool:
+        # The pane scrolls the selection back into view after its own resize.
+        try:
+            _assert_visible_selection(page, "audit-run-028")
+        except AssertionError:
+            return False
+        return True
+
+    await resize_and_settle(
+        pilot, width, height, edge=page, settled=selection_visible, what="the selected run"
+    )
     _assert_visible_selection(page, "audit-run-028")
     assert tuple(pane.query(_JobRunRow)) == rows
