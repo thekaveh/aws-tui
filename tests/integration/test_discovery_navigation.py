@@ -13,7 +13,7 @@ from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.ui.widgets.settings_view import SettingsView
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import wait_until
+from tests.helpers import drain_workers, wait_until
 
 
 async def _choose(pilot, app, ctx, label, entry_id=None):
@@ -182,6 +182,16 @@ def _connection(name="dev", region="us-east-1", kind="aws", **kwargs):
     return Connection(name=name, kind=kind, region=region, source="config", **kwargs)
 
 
+def _offer_sources(monkeypatch, ctx, sources):
+    """Stub the source listing, and the read of one source's secrets before a switch to it."""
+    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
+    monkeypatch.setattr(
+        ctx.connection_resolver,
+        "resolve_selected",
+        lambda name: next(s for s in sources if s.name == name and s.kind == "s3-compatible"),
+    )
+
+
 def test_source_reconstruction_exact_tuple_ids_and_single_snapshot(tmp_path, monkeypatch):
     from aws_tui.app import _DiscoveryOrigin
 
@@ -347,7 +357,7 @@ async def test_source_s3_same_name_region_selects_exact_kind_only_focused_pane(
     try:
         async with app.run_test() as pilot:
             await pilot.pause()
-            monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
+            _offer_sources(monkeypatch, ctx, sources)
             dual = ctx.root_vm.content_host.current
             right = dual.right
             old = (
@@ -395,7 +405,7 @@ async def test_source_s3_provider_refusal_retains_both_panes_and_root(tmp_path, 
 
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     sources = [_connection("minio", "us-west-2", "s3-compatible")]
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
+    _offer_sources(monkeypatch, ctx, sources)
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
@@ -634,7 +644,7 @@ async def test_source_literal_display_and_exact_raw_selection(tmp_path, monkeypa
     region = 'region/·"\t'
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
     sources = [_connection(name, region, "s3-compatible")]
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: sources)
+    _offer_sources(monkeypatch, ctx, sources)
     app = AwsTuiApp(ctx)
     seen = []
     try:
@@ -710,7 +720,7 @@ async def test_source_failure_payload_and_new_logs_are_value_free(tmp_path, monk
         endpoint_url=values[5],
     )
     ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
-    monkeypatch.setattr(ctx.connection_resolver, "list", lambda **_: [source])
+    _offer_sources(monkeypatch, ctx, [source])
     app = AwsTuiApp(ctx)
     messages, logs = [], []
     subscription = ctx.hub.messages.subscribe(
@@ -1083,7 +1093,7 @@ async def test_file_pane_cursor_moves_after_palette_use_read_no_secrets(tmp_path
                 for row in ctx.command_palette_vm.filtered_entries
             )
             assert keychain.reads == 0
-            # Choosing the source opens its provider with its secrets.
+            # Choosing the source opens its provider with its secrets, and reads no others.
             opened = []
             monkeypatch.setattr(
                 app,
@@ -1098,6 +1108,156 @@ async def test_file_pane_cursor_moves_after_palette_use_read_no_secrets(tmp_path
             )
             assert opened == [("stored-1", "synthetic-id", "synthetic-secret")]
             assert pane.current_connection_key == ("s3-compatible", "stored-1")
+            # Access key, secret key and session token of stored-1 only.
+            assert keychain.reads == 3
+    finally:
+        ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+async def test_swap_source_reads_the_secrets_of_the_next_source_only(tmp_path, monkeypatch):
+    """Shift+S read every stored secret on each press; it needs only the next source's."""
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
+    from aws_tui.infra.connection_resolver import ConnectionResolver
+    from aws_tui.infra.keychain import InMemoryKeychain
+
+    class CountingKeychain(InMemoryKeychain):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reads: list[str] = []
+
+        def get(self, service, key):
+            self.reads.append(service)
+            return super().get(service, key)
+
+    store = ConfigStore(path=tmp_path / "sources" / "config.toml")
+    keychain = CountingKeychain()
+    for index in range(3):
+        store.add_connection(
+            ConnectionEntry(
+                name=f"stored-{index}",
+                kind="s3-compatible",
+                credentials=f"keychain:synthetic-{index}",
+                endpoint_url="https://objects.example.test",
+                region="us-east-1",
+            )
+        )
+        keychain.set(f"synthetic-{index}", "access_key_id", f"id-{index}")
+        keychain.set(f"synthetic-{index}", "secret_access_key", f"secret-{index}")
+    resolver = ConnectionResolver(
+        config_store=store,
+        keychain=keychain,
+        aws_config_path=tmp_path / "missing-aws-config",
+        aws_credentials_path=tmp_path / "missing-aws-credentials",
+    )
+    ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    opened = []
+    monkeypatch.setattr(
+        app,
+        "_make_s3_provider_for_connection",
+        lambda c: opened.append((c.name, c.access_key_id, c.secret_access_key)) or InMemoryFS(),
+    )
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            pane = app.query_one(DualPane).vm.left
+            await wait_until(lambda: len(pane.entries) > 2, what="demo file rows")
+            await pilot.press("tab")
+            await wait_until(
+                lambda: ctx.focus_coordinator.focused_slot is FocusSlot.S3_LEFT,
+                what="file pane focus",
+            )
+            ctx.connection_resolver = resolver
+            # The ring is local, stored-0, stored-1, stored-2; the demo source is not in it.
+            for expected in (None, "stored-0", "stored-1", "stored-2", None):
+                del keychain.reads[:]
+                del opened[:]
+                await pilot.press("S")
+                await drain_workers(app)
+                key = None if expected is None else ("s3-compatible", expected)
+                await wait_until(
+                    lambda key=key: pane.current_connection_key == key,
+                    what=f"the pane to use {expected or 'local'}",
+                )
+                if expected is None:
+                    assert keychain.reads == []
+                    assert opened == []
+                else:
+                    index = expected[-1]
+                    assert keychain.reads == [f"synthetic-{index}"] * 3
+                    assert opened == [(expected, f"id-{index}", f"secret-{index}")]
+    finally:
+        ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+@pytest.mark.parametrize("failure", ["unreadable", "changed"])
+async def test_swap_source_keeps_the_current_source_when_its_secrets_fail(
+    tmp_path, monkeypatch, failure
+):
+    """The ring lists sources without secrets, so they are read only on the switch."""
+    from dataclasses import replace
+
+    from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
+    from aws_tui.infra.connection_resolver import ConnectionResolver
+    from aws_tui.infra.keychain import InMemoryKeychain
+
+    class LockedKeychain(InMemoryKeychain):
+        def get(self, service, key):
+            raise RuntimeError("keychain locked")
+
+    class Resolver(ConnectionResolver):
+        def resolve_selected(self, name):
+            connection = super().resolve_selected(name)
+            # Another endpoint than the listing showed: the entry was edited in between.
+            return replace(connection, endpoint_url="https://elsewhere.example.test")
+
+    store = ConfigStore(path=tmp_path / "sources" / "config.toml")
+    store.add_connection(
+        ConnectionEntry(
+            name="stored",
+            kind="s3-compatible",
+            credentials="keychain:synthetic",
+            endpoint_url="https://objects.example.test",
+            region="us-east-1",
+        )
+    )
+    resolver = (ConnectionResolver if failure == "unreadable" else Resolver)(
+        config_store=store,
+        keychain=LockedKeychain() if failure == "unreadable" else InMemoryKeychain(),
+        aws_config_path=tmp_path / "missing-aws-config",
+        aws_credentials_path=tmp_path / "missing-aws-credentials",
+    )
+    ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    opened = []
+    monkeypatch.setattr(app, "_make_s3_provider_for_connection", opened.append)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            pane = app.query_one(DualPane).vm.left
+            await wait_until(lambda: len(pane.entries) > 2, what="demo file rows")
+            await pilot.press("tab")
+            await wait_until(
+                lambda: ctx.focus_coordinator.focused_slot is FocusSlot.S3_LEFT,
+                what="file pane focus",
+            )
+            ctx.connection_resolver = resolver
+            await pilot.press("S")
+            await drain_workers(app)
+            await wait_until(lambda: pane.current_connection_key is None, what="local source")
+            label = pane.identity_label
+            await pilot.press("S")
+            await drain_workers(app)
+            await pilot.pause()
+            assert opened == []
+            assert (pane.current_connection_key, pane.identity_label) == (None, label)
+            toasts = {
+                toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+            }
+            assert "keeping current source" in toasts["source-secrets-failed"]
     finally:
         ctx.root_vm.dispose()
         ctx.log_sink.close()
