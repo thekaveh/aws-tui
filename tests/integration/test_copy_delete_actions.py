@@ -22,7 +22,8 @@ from aws_tui.ui.widgets.confirm_modal import ConfirmModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.pane import EntryRow, Pane
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
-from tests.helpers import drain_workers, wait_until
+from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import WAIT_UNTIL_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -81,22 +82,41 @@ async def _wait_until_names(
     contains: str | None = None,
     omits: str | None = None,
 ) -> list[str]:
-    for _ in range(60):
+    """Poll the provider until the condition holds or the shared deadline passes.
+
+    Returns the last listing either way: the caller asserts on it, so a timeout fails there.
+    """
+    deadline = asyncio.get_running_loop().time() + WAIT_UNTIL_TIMEOUT_SECONDS
+    while True:
         entries = await pane_provider.list(PathRef(()))  # type: ignore[attr-defined]
         names = [entry.name for entry in entries]
         if (contains is None or contains in names) and (omits is None or omits not in names):
             return names
+        if asyncio.get_running_loop().time() >= deadline:
+            return names
         await asyncio.sleep(0.05)
-    return names
 
 
-async def _wait_until_entry_rows(app: AwsTuiApp) -> list[EntryRow]:
-    for _ in range(100):
-        rows = list(app.query(EntryRow))
-        if rows:
-            return rows
-        await asyncio.sleep(0.01)
-    return rows
+async def _wait_until_focused_pane_shows(app: AwsTuiApp, *names: str) -> list[EntryRow]:
+    """Wait until the focused pane is ready and shows ``names`` as rows, and return its rows.
+
+    Copy and delete act on the focused pane. The two panes load independently, so a row on
+    screen can belong to the other pane while the focused one is still loading.
+    """
+
+    def shown_rows() -> list[EntryRow]:
+        dual = app.app_ctx.root_vm.content_host.current
+        if not isinstance(dual, DualPaneVM):
+            return []
+        pane = dual.focused_pane
+        if pane.state not in {PaneState.IDLE, PaneState.EMPTY}:
+            return []
+        widget = next((w for w in app.query(Pane) if w.vm is pane), None)
+        rows = [] if widget is None else list(widget.query(EntryRow))
+        return rows if set(names) <= {row.entry_vm.name for row in rows} else []
+
+    await wait_until(lambda: bool(shown_rows()), what=f"the focused pane to show {names}")
+    return shown_rows()
 
 
 @pytest.mark.asyncio
@@ -116,7 +136,7 @@ async def test_copy_action_with_confirm_does_not_crash(
         # Make sure the panes mounted with entries.
         panes = list(app.query(Pane))
         assert len(panes) == 2
-        rows = await _wait_until_entry_rows(app)
+        rows = await _wait_until_focused_pane_shows(app, "alpha.txt")
         assert len(rows) > 0
 
         # Press 'c' — this opens ConfirmModal.
@@ -357,16 +377,10 @@ async def test_a_second_operation_runs_beside_the_first_and_acts_on_its_own_row(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await _wait_until_entry_rows(app)
+        await _wait_until_focused_pane_shows(app, "alpha.txt", "beta.txt")
         dual = ctx.root_vm.content_host.current
         assert isinstance(dual, DualPaneVM)
         source, destination = dual.focused_pane, dual.other_pane
-        # Rows in either pane do not mean the source has listed; under load it
-        # had not, and the first lookup below failed.
-        await wait_until(
-            lambda: {"alpha.txt", "beta.txt"} <= {e.name for e in source.filtered_entries},
-            what="the source pane to list both files",
-        )
 
         def select(name: str) -> None:
             names = [entry.name for entry in source.filtered_entries]
@@ -453,7 +467,7 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
         await pilot.pause()
         await pilot.pause()
 
-        rows = await _wait_until_entry_rows(app)
+        rows = await _wait_until_focused_pane_shows(app, "alpha.txt")
         target = next(row for row in rows if row.entry_vm.name == "alpha.txt")
         assert "-marked" not in target.classes, "precondition: nothing is marked yet"
 

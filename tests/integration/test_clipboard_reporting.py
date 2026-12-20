@@ -29,10 +29,10 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import PathRef
 from aws_tui.infra.clipboard import ClipboardResult, InMemoryClipboard
-from aws_tui.ui.widgets.pane import EntryRow
 from aws_tui.vm.chrome.toast_vm import ToastLevel
 from tests.helpers import drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
+from tests.integration.test_copy_delete_actions import _wait_until_focused_pane_shows
 
 
 async def _stream(data: bytes) -> AsyncIterator[bytes]:
@@ -56,15 +56,6 @@ def _use_injected_s3_connection(ctx: object) -> None:
         'secret_access_key = "s"\n'
         'region = "us-east-1"\n'
     )
-
-
-async def _wait_until_entry_rows(app: AwsTuiApp) -> list[EntryRow]:
-    for _ in range(100):
-        rows = list(app.query(EntryRow))
-        if rows:
-            return rows
-        await asyncio.sleep(0.01)
-    return rows
 
 
 async def _copy_current_path(app: AwsTuiApp) -> None:
@@ -164,11 +155,7 @@ async def test_copy_path_reports_each_outcome_distinctly(
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         await drain_workers(app)
-        await wait_until(
-            lambda: bool(app.query(EntryRow)),
-            what="file entry rows to mount for clipboard reporting",
-        )
-        assert await _wait_until_entry_rows(app)
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
 
         await _copy_current_path(app)
         await pilot.pause()
@@ -202,11 +189,7 @@ async def test_osc52_only_delivery_is_never_reported_as_copied(
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         await drain_workers(app)
-        await wait_until(
-            lambda: bool(app.query(EntryRow)),
-            what="file entry rows to mount for OSC 52 reporting",
-        )
-        assert await _wait_until_entry_rows(app)
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
 
         await _copy_current_path(app)
         await pilot.pause()
@@ -242,11 +225,7 @@ async def test_native_write_failure_is_logged_without_the_payload(
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         await drain_workers(app)
-        await wait_until(
-            lambda: bool(app.query(EntryRow)),
-            what="file entry rows to mount for native failure logging",
-        )
-        assert await _wait_until_entry_rows(app)
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
 
         await _copy_current_path(app)
         await pilot.pause()
@@ -297,11 +276,7 @@ async def test_a_refused_terminal_write_is_logged_without_the_payload(
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         await drain_workers(app)
-        await wait_until(
-            lambda: bool(app.query(EntryRow)),
-            what="file entry rows to mount for terminal failure logging",
-        )
-        assert await _wait_until_entry_rows(app)
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
 
         await _copy_current_path(app)
         await pilot.pause()
@@ -402,11 +377,7 @@ async def test_copy_keystroke_does_not_wait_on_the_helper(
         try:
             await pilot.pause()
             await drain_workers(app)
-            await wait_until(
-                lambda: bool(app.query(EntryRow)),
-                what="file entry rows to mount before the wedged clipboard test",
-            )
-            assert await _wait_until_entry_rows(app)
+            await _wait_until_focused_pane_shows(app, "alpha.txt")
 
             result = app.action_dispatch(action)
             if result is not None:
