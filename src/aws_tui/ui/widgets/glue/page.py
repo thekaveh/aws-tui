@@ -418,8 +418,17 @@ class GluePage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
         self._project_focus_slot(FocusSlot.GLUE_PRIMARY)
 
     def project_focus_slot(self, slot: FocusSlot) -> None:
-        """Project an app-coordinated focus slot onto this page."""
-        self._project_focus_slot(slot)
+        """Project an app-coordinated focus slot onto this page.
+
+        The app calls this from a deferred focus restore. Leaving the service removes
+        this page's children one at a time, so a control can be gone while the page is
+        still attached; then there is nothing to focus.
+        """
+        try:
+            targets = self._focus_targets()
+        except NoMatches:
+            return
+        self._project_focus_slot(slot, targets=targets)
 
     def _focus_targets(self) -> tuple[tuple[FocusSlot, Widget], ...]:
         source = self.query_one("#glue-source-header", Widget)
