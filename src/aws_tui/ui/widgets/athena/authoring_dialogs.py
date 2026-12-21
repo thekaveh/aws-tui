@@ -49,7 +49,7 @@ class _SqlPrompt(ModalScreen[str | None]):
 class SqlChoiceModal(_SqlPrompt):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
     DEFAULT_CSS: ClassVar[str] = """
-    SqlChoiceModal { align: center middle; background: $background 60%; }
+    SqlChoiceModal { align: center middle; }
     SqlChoiceModal > Vertical { width: 76; max-width: 96%; height: auto; max-height: 90%; padding: 1 2; }
     SqlChoiceModal Static { height: auto; }
     SqlChoiceModal OptionList { height: auto; max-height: 14; min-height: 2; }
@@ -96,7 +96,7 @@ class _PrivateSqlInput(Input):
 class SqlValueModal(_SqlPrompt):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
     DEFAULT_CSS: ClassVar[str] = """
-    SqlValueModal { align: center middle; background: $background 60%; }
+    SqlValueModal { align: center middle; }
     SqlValueModal > Vertical { width: 76; max-width: 96%; height: auto; padding: 1 2; }
     SqlValueModal Static { height: auto; }
     SqlValueModal Input { margin: 1 0; }

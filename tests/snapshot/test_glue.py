@@ -310,6 +310,9 @@ def test_iceberg_current_files_with_historical_snapshot_pinned(
     from tests.unit.vm.glue.test_iceberg_vm import NOW
 
     app = GluePageApp(theme="carbon", fixture="iceberg")
+    # The page shows through the dialog's dimmed backdrop; an animation still running
+    # behind it changed one colour by a unit now and then.
+    app.animation_level = "none"
 
     async def inspect_current(pilot):
         await pilot.pause()
