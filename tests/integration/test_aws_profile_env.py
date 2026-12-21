@@ -155,6 +155,45 @@ def test_resolve_ignores_empty_aws_profile(
     assert conn.profile == "default"
 
 
+def _both_startup_picks(app: AwsTuiApp) -> list[str | None]:
+    """Names chosen by the app's startup pick and by the launch resolver."""
+    from_app = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    from_resolver = app._app_ctx.connection_resolver.resolve_default()
+    return [
+        None if from_app is None else from_app.name,
+        None if from_resolver is None else from_resolver.name,
+    ]
+
+
+def test_unknown_aws_default_profile_does_not_fall_back_to_aws_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """``docs/connections.md`` §3: a variable that names no known profile goes
+    straight to the first connection; aws-tui does not try the other variable."""
+    app = _make_app_with_two_profiles(tmp_path, default_profile="default")
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "missing")
+    monkeypatch.setenv("AWS_PROFILE", "sso-dev")
+
+    assert _both_startup_picks(app) == ["default", "default"]
+
+
+def test_explicit_aws_entry_for_the_env_profile_wins_over_the_auto_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """``docs/connections.md`` §3: an explicit ``kind = "aws"`` entry for the
+    environment profile wins over the auto-discovered profile of that name."""
+    app = _make_app_with_two_profiles(tmp_path, default_profile="default")
+    (tmp_path / "config.toml").write_text(
+        '[connections.work]\nkind = "aws"\nprofile = "sso-dev"\nregion = "us-east-1"\n'
+    )
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
+    monkeypatch.setenv("AWS_PROFILE", "sso-dev")
+
+    assert _both_startup_picks(app) == ["work", "work"]
+
+
 def test_resolve_prefers_config_defaults_over_aws_profile_env(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

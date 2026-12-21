@@ -97,16 +97,25 @@ and **Retry discovery** use those sources:
    auto-promoted to `kind = "aws"`, `profile = "<name>"`,
    `source = "auto-aws-profile"`.
 
-Explicit entries win on name collision. Auto-discovered entries show
-an `(auto)` badge in the picker.
+Explicit entries win on name collision. The source picker does not mark
+auto-discovered entries. Their connection name is the profile name, so the
+picker shows them as `name · region`. The first-run screen shows the source of
+each connection under its name: `config` or `auto-aws-profile`.
 
 Set `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` to override the two
 shared AWS files; aws-tui expands `~` and environment variables in either
-path. Startup selection follows `[defaults].connection`,
-`AWS_DEFAULT_PROFILE`, `AWS_PROFILE`, then the first connection in resolver
-order. That order is every explicit `[connections.*]` entry — s3-compatible
-entries included — followed by auto-discovered AWS profiles, so an explicit
-connection wins the fallback over any profile.
+path. At startup, aws-tui selects the first match in this order:
+
+1. `[defaults].connection`, if it names a known connection.
+2. The connection for the profile in `AWS_DEFAULT_PROFILE`, or in
+   `AWS_PROFILE` when `AWS_DEFAULT_PROFILE` is unset or empty. As in botocore,
+   `AWS_DEFAULT_PROFILE` comes first. An explicit `kind = "aws"` entry for that
+   profile wins over the auto-discovered profile. If the variable names no
+   known profile, aws-tui does not try the other variable and goes to step 3.
+3. The first connection in resolver order. That order is every explicit
+   `[connections.*]` entry — s3-compatible entries included — followed by
+   auto-discovered AWS profiles, so an explicit connection wins the fallback
+   over any profile.
 
 If access differs from your shell, compare the selected connection, profile
 and region. A known `[defaults].connection` wins over both environment profile
