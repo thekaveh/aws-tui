@@ -197,6 +197,8 @@ def test_current_contract_ledger_discloses_exact_pinned_private_adapters() -> No
         # and rebinds the name each driver builds it from; a private surface
         # that the exact 8.2.8 pin is what makes safe.
         "`_xterm_parser.XTermParser`",
+        "`Screen._update_auto_focus`",
+        "`DataTable._on_idle`",
     ):
         assert private_name in ledger
 

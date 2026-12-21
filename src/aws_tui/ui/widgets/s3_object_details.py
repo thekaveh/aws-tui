@@ -11,7 +11,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
-from textual.events import Click
+from textual.events import Click, Idle
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static, TextArea
 
@@ -22,6 +22,25 @@ from aws_tui.vm.file_manager.s3_object_details_vm import (
     S3ObjectDetailsState,
     S3ObjectDetailsVM,
 )
+
+
+class _DetailsTable(DataTable[Text]):
+    """A table that repaints after Textual measures its columns.
+
+    Textual 8.2.8 measures auto-width columns when the table is idle, after the new rows were
+    already drawn, and keeps those rows cached at the old widths. Without a repaint, a loaded
+    table shows every value cut to the width of its header until the user moves the cursor.
+    """
+
+    _painted_widths: tuple[int, ...] = ()
+
+    async def _on_idle(self, event: Idle) -> None:
+        await super()._on_idle(event)
+        widths = tuple(column.get_render_width(self) for column in self.columns.values())
+        if widths != self._painted_widths:
+            self._painted_widths = widths
+            # Clears the table's line and cell caches, then repaints.
+            self.notify_style_update()
 
 
 class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
@@ -64,7 +83,7 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
                 self.vm.title, id="s3-details-title", classes="details-title", markup=False
             )
             yield Static("Loading…", id="s3-details-status", classes="details-status", markup=False)
-            yield DataTable(id="s3-details-fields", cursor_type="row", zebra_stripes=True)
+            yield _DetailsTable(id="s3-details-fields", cursor_type="row", zebra_stripes=True)
             yield Static(
                 "Full value",
                 id="s3-details-value-label",
