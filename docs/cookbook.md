@@ -471,13 +471,19 @@ expire. `Ctrl+T` works with an empty overlay too. Startup scans current-schema
 metadata in a background worker; it never starts a transfer automatically.
 
 ### 4.1. What gets saved
-Each transfer has a private durable summary. It contains the operation, original connection names and fingerprints, literal source and effective destination, and UTC timestamps. It also contains observed bytes, outcome, publication certainty, and a fixed failure category. Zero bytes and an unknown total remain distinct.
+A copy, move, delete or History retry saves a private durable summary. It contains the operation, original connection names and fingerprints, literal source and effective destination, and UTC timestamps. It also contains observed bytes, outcome, publication certainty, and a fixed failure category. Zero bytes and an unknown total remain distinct.
 
 Credentials,
 raw provider errors, client objects, multipart IDs, and raw endpoint settings
 are excluded. Begin and attempted-publication metadata are saved before
 provider mutation; terminal summaries are saved before the worker settles.
 A history-save warning after a successful copy does not undo that copy.
+
+Historical-version transfers, folder uploads and syncs keep only the
+diagnostic journal. They save no summary, so they do not appear in History,
+and an interrupted run does not appear in Recovery. Folder uploads and syncs
+show their per-file results only in the review window; keep them before you
+close it.
 
 The default retention is the **100 newest summaries**, ordered by updated UTC
 timestamp and then ID, newest first. Success, skip, failure, and cancellation
