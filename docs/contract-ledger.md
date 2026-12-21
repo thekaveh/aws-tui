@@ -892,7 +892,7 @@ The declared dependency ranges are unchanged, including the DuckDB `<2` cap.
 
 | Consumer | Current locked versions |
 | --- | --- |
-| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.8`, `sqlglot==30.35.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.11.25` |
+| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.8`, `sqlglot==30.41.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.11.25` |
 | Optional local preview | `duckdb==1.5.5` |
 | Developer tooling | `pip==26.3`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.7`, `mypy==2.4.1`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
 | Documentation glyph rendering | `fonttools==4.68.0` |
@@ -907,10 +907,20 @@ patch or calendar release used through public APIs. regex stays an exact pin, be
 From 2026-12-19, fontTools also supplies the glyph outlines for diagram text in the committed PNGs. CairoSVG ignores
 the fonts embedded in an SVG, so text that it draws uses a font of the computer that runs it.
 
-sqlglot moved to 30.35.0 on 2026-12-16. From 30.32 on, its tokenizer joins a keyword of several words across a
-comment, so `GROUP {# x #} BY` is one token and the text inside it is no longer a gap between tokens. The read-only
-Athena check reads that text itself and refuses what an engine would not skip. The declared range still admits both
-behaviors. Before another sqlglot update, compare its tokenizer and repeat the fuzz comparison with an older check as control.
+sqlglot moved to 30.35.0 on 2026-12-16 and to 30.41.0 on 2026-12-20. From 30.32 on, its tokenizer joins a keyword of
+several words across a comment, so `GROUP {# x #} BY` is one token and the text inside it is no longer a gap between
+tokens. The read-only Athena check reads that text itself and refuses what an engine would not skip.
+
+From 30.37 on, the Presto and Trino tokenizers, and so Athena's, read the words after `SHOW` as tokens instead of one
+string. The check gives 30 `SHOW` forms the same result on 30.35.0 and 30.41.0. From 30.39 on, the parser raises a
+`ParseError` from its own `RecursionError`. The check and the Iceberg partition reader follow that cause, so a deeply
+nested query or type is still refused as nested too deeply.
+
+The declared range still admits all of these behaviors. On 2026-12-20 the fuzz comparison found no accepted write,
+second statement or unread `{#` with 30.13.0 and with each of 30.35.0 to 30.41.0. The check from before 2026-12-15,
+used as the control, accepted writes with 30.35.0 and 30.41.0. At the 30.13.0 floor the check also refuses four
+harmless comment forms that it accepts on newer versions. Before another sqlglot update, compare its tokenizer and
+repeat the fuzz comparison with an older check as control.
 
 AnyIO supplies filesystem operations, thread ownership and cancellation, and Athena polling sleeps.
 The existing descriptor claims/drains and preview engine-owner shielding remain required:

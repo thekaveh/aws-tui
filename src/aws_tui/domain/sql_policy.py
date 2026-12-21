@@ -18,6 +18,22 @@ _SHOW_SCOPE_TOKENS = frozenset({TokenType.FROM, TokenType.IN})
 _DESCRIBE_DOLLAR_SELECTORS = frozenset({"$elem$", "$key$", "$value$"})
 
 
+def is_recursion_failure(error: BaseException) -> bool:
+    """Whether a sqlglot error comes from running out of stack.
+
+    From sqlglot 30.39 on, the parser catches its own ``RecursionError`` and
+    raises a ``ParseError`` from it, sometimes wrapped in another one.
+    """
+    cause: BaseException | None = error
+    for _ in range(8):
+        if cause is None:
+            return False
+        if isinstance(cause, RecursionError):
+            return True
+        cause = cause.__cause__
+    return False
+
+
 def _comments_depend_on_nesting(sql: str) -> bool:
     """Whether a comment ends at a different place when block comments nest.
 
@@ -399,7 +415,9 @@ class ReadOnlySqlPolicy:
     def _parse(self, sql: str) -> list[exp.Expr | None]:
         try:
             return sqlglot.parse(sql, read="athena", error_message_context=0)
-        except SqlglotError:
+        except SqlglotError as exc:
+            if is_recursion_failure(exc):
+                raise QueryRejectedError("query is nested too deeply to validate") from None
             raise QueryRejectedError("query could not be parsed as Athena SQL") from None
         except RecursionError:
             # sqlglot recurses per nesting level, so a deeply nested expression

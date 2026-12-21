@@ -313,6 +313,37 @@ def test_policy_rejects_standalone_values_roots(sql: str) -> None:
         ReadOnlySqlPolicy().validate(sql)
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A generated BI query reaches this depth easily.
+        "SELECT " + "coalesce(" * 60 + "1" + ")" * 60,
+        "SELECT " + "(" * 3000 + "1" + ")" * 3000,
+    ],
+    ids=["coalesce-60", "parentheses-3000"],
+)
+def test_a_deeply_nested_query_is_refused_as_too_deep(sql: str) -> None:
+    """sqlglot raises RecursionError, or from 30.39 on a ParseError from it."""
+    with pytest.raises(QueryRejectedError, match="nested too deeply"):
+        ReadOnlySqlPolicy().validate(sql)
+
+
+def test_a_recursion_failure_is_found_behind_two_parse_errors() -> None:
+    """sqlglot 30.39 and 30.40 wrap the parser's ParseError in another one."""
+    from sqlglot.errors import ParseError
+
+    from aws_tui.domain.sql_policy import is_recursion_failure
+
+    inner = ParseError("Maximum recursion depth exceeded while parsing")
+    inner.__cause__ = RecursionError()
+    outer = ParseError("Failed to parse into DataType")
+    outer.__cause__ = inner
+
+    assert is_recursion_failure(outer)
+    assert is_recursion_failure(RecursionError())
+    assert not is_recursion_failure(ParseError("Invalid expression"))
+
+
 def test_policy_rejects_write_nested_in_set_operation() -> None:
     sql = (
         "WITH changed AS (DELETE FROM events RETURNING *) "

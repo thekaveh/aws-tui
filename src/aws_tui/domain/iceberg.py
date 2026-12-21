@@ -16,6 +16,7 @@ from aws_tui.domain.athena_runner import AthenaQueryRunner, BoundedQueryResult
 from aws_tui.domain.data_catalog import TableRef
 from aws_tui.domain.filesystem import ValidationError
 from aws_tui.domain.query import QueryContext
+from aws_tui.domain.sql_policy import is_recursion_failure
 
 _PARTITION_METRIC_COLUMNS = (
     "record_count",
@@ -661,7 +662,11 @@ def _partition_field_names(type_name: str) -> tuple[str, ...]:
             read="athena",
             error_message_context=0,
         )
-    except (SqlglotError, TypeError, ValueError):
+    except (SqlglotError, TypeError, ValueError) as exc:
+        if is_recursion_failure(exc):
+            raise IcebergMetadataShapeError(
+                "Iceberg partition struct type is nested too deeply to parse"
+            ) from None
         raise IcebergMetadataShapeError("invalid Iceberg partition struct type") from None
     except RecursionError:
         # sqlglot recurses over nested ``struct<...>``; a deeply nested type
