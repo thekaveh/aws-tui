@@ -45,7 +45,8 @@ class _StubResolver:
     def __init__(self, conns: list[Connection]) -> None:
         self._conns = list(conns)
 
-    def list(self) -> list[Connection]:
+    def list(self, *, metadata_only: bool = False) -> list[Connection]:
+        del metadata_only
         return list(self._conns)
 
 

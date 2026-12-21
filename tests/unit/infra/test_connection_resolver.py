@@ -1176,9 +1176,45 @@ def test_resolve_selected_reads_only_selected_keychain(tmp_path: Path, store: Co
     with pytest.raises(ConnectionNotFound):
         resolver.resolve_selected("absent")
     assert not reads
-    # Existing eager list/resolve semantics remain intact for their callers.
+    # ``resolve`` reads the chosen source's secrets only, as ``resolve_selected`` does.
     assert resolver.resolve("chosen").name == "chosen"
-    assert {service for service, _ in reads} == {"chosen-service", "other-service"}
+    assert {service for service, _ in reads} == {"chosen-service"}
+
+
+def test_another_sources_locked_keychain_fails_neither_resolve_nor_metadata_discovery(
+    tmp_path: Path, store: ConfigStore
+) -> None:
+    for name in ("chosen", "locked"):
+        store.add_connection(
+            ConnectionEntry(
+                name=name,
+                kind="s3-compatible",
+                endpoint_url="https://example.invalid",
+                credentials=f"keychain:{name}-service",
+            )
+        )
+
+    class PartlyLockedKeychain(InMemoryKeychain):
+        def get(self, service: str, key: str) -> str | None:
+            if service == "locked-service":
+                raise RuntimeError("keychain locked")
+            return "synthetic-secret"
+
+    config, credentials = _write_aws_files(tmp_path)
+    resolver = ConnectionResolver(
+        config_store=store,
+        keychain=PartlyLockedKeychain(),
+        aws_config_path=config,
+        aws_credentials_path=credentials,
+    )
+    assert resolver.resolve("chosen").access_key_id == "synthetic-secret"
+    discovery = resolver.discover(metadata_only=True)
+    assert discovery.invalid_sources == ()
+    assert {"chosen", "locked"} <= {connection.name for connection in discovery.connections}
+    assert all(connection.access_key_id is None for connection in discovery.connections)
+    # The eager forms still report the failure.
+    with pytest.raises(RuntimeError, match="keychain locked"):
+        resolver.discover()
 
 
 def test_resolve_selected_preserves_explicit_over_auto_precedence(
