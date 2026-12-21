@@ -342,6 +342,12 @@ The Textual compatibility adapter uses `_bindings`, `_pre_process`,
 Textual 8.2.8 has no equivalent public binding-replacement, lifecycle-recovery,
 tooltip-dismissal, or input-parser surface.
 
+Two widgets also override private Textual methods. The base screen overrides
+`Screen._update_auto_focus` so that no widget takes the focus for one refresh
+after a dialog closes. The S3 object details table overrides `DataTable._on_idle`
+and repaints after Textual measures its columns: Textual 8.2.8 keeps rows drawn
+before the measurement cached at the header widths.
+
 Textual calls `Screen._clear_tooltip` from `Screen._on_screen_suspend`.
 The app calls that same routine on `AppBlur`, which Textual 8.2.8 leaves uncovered.
 
