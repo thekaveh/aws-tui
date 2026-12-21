@@ -27,7 +27,7 @@ class ScopedOverviewModal(DeferredWorkerMixin, ModalScreen[OverviewEntry | None]
         Binding("enter", "commit_focused", show=False),
     ]
     DEFAULT_CSS: ClassVar[str] = """
-    ScopedOverviewModal { align: center middle; background: $background 60%; }
+    ScopedOverviewModal { align: center middle; }
     ScopedOverviewModal > Vertical { width: 110; max-width: 96%; height: 90%; border: round $accent; background: $surface; padding: 0 1; }
     #overview-title { height: 1; text-style: bold; color: $accent; }
     #overview-identity { height: 2; }

@@ -21,7 +21,7 @@ from aws_tui.vm.athena.query_vm import AthenaQueryVM
 class QueryOptionsModal(_SqlPrompt):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
     DEFAULT_CSS: ClassVar[str] = """
-    QueryOptionsModal { align: center middle; background: $background 60%; }
+    QueryOptionsModal { align: center middle; }
     QueryOptionsModal > Vertical { width: 68; max-width: 96%; height: auto; max-height: 90%; padding: 1 2; }
     QueryOptionsModal VerticalScroll { height: auto; max-height: 13; }
     QueryOptionsModal Static { height: auto; }

@@ -46,7 +46,7 @@ class AthenaDraftsModal(DeferredWorkerMixin, ModalScreen[DraftModalResult]):
         Binding("escape", "close", show=False, priority=True),
     ]
     DEFAULT_CSS: ClassVar[str] = """
-    AthenaDraftsModal { align: center middle; background: $background 60%; }
+    AthenaDraftsModal { align: center middle; }
     AthenaDraftsModal > Vertical { width: 76; max-width: 96%; height: 90%; border: round $accent; background: $surface; padding: 0 1; }
     AthenaDraftsModal .modal-title { height: 1; color: $accent; text-style: bold; }
     #athena-drafts-warning { height: auto; color: $warning; }

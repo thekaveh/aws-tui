@@ -106,7 +106,6 @@ ServiceTabStrip:focus > .service-tab.-active {
 }
 
 /* Transfer history and explicit recovery endpoint review. */
-TransferHistoryModal, RetryConflictModal { background: $bg 60%; }
 TransferHistoryModal > Vertical, RetryConflictModal > Vertical {
     background: $bg-elev; color: $text; border: round $rule-dim;
 }
@@ -125,7 +124,6 @@ RetryConflictModal .modal-footer > ModalButton.-primary { min-width: 20; }
 RetryConflictModal .modal-footer > ModalButton.-danger { min-width: 13; }
 
 /* Local Athena SQL drafts use the shared modal and Settings palette. */
-AthenaDraftsModal { background: $bg 60%; }
 AthenaDraftsModal > .modal-frame,
 AthenaDraftsModal > Vertical {
     background: $bg-elev; color: $text; border: round $rule-dim;

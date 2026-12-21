@@ -36,6 +36,10 @@ Screen {
     color: $text;
 }
 
+/* Dialogs dim the screen behind them. The `Screen` rule above also matches dialog
+   screens, so without this one they would be opaque. */
+ModalScreen { background: $bg 70%; }
+
 Pane {
     background: $bg;
     color: $text;
