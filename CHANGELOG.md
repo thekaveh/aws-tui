@@ -18,6 +18,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - `S3Service` requires `hub`; its late-binding method is removed. Composition already passed the hub.
 
 - An unreadable `~/.aws/config` or credentials file contributes no profiles, as the AWS CLI rejects it; the app reports the file as invalid instead of listing the profiles parsed before the bad line.
+- sqlglot is locked at 30.41.0 (was 30.35.0). In a fuzz comparison of 500,000 texts, the read-only Athena check accepted the same number of texts with each version from 30.35.0 to 30.41.0 and accepted no write. It also gives the same result for 30 `SHOW` forms with 30.35.0 and 30.41.0. With sqlglot 30.39 or newer, a deeply nested query is still refused as "nested too deeply" instead of "could not be parsed"; the same holds for a deeply nested Iceberg partition type.
 - Demo S3 objects are 14 MB or less, so a demo download writes at most that much to disk. The largest seeded object was 1.3 GB, and the install guide's "142 MB" was wrong.
 
 ### Removed
