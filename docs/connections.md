@@ -245,6 +245,13 @@ navigation prevents an older credential read from replacing the current form.
 during the session in S3 panes (e.g. a stopped MinIO container). A
 one-line info toast names what was skipped on the first press. Selecting S3 from the nav after a local-only fallback retries the initial connection and clears that connection's unreachable mark. Pressing `r` on an unreachable pane and recovering it also clears the mark.
 
+`Shift+S` reads the keychain only for the source that it is about to open. If
+that source's credentials cannot be read, for example because the keychain is
+locked, `Shift+S` skips to the next source and a toast names the skipped one.
+Startup and its fallback chain also read only the credentials of the source
+that they try. An unreadable keychain entry of one connection therefore does
+not stop aws-tui from opening another connection.
+
 ### 4.1. Source scopes and service identity
 
 aws-tui has two source scopes. S3 keeps an independent source in each file pane. The left and right panes can intentionally point at different connections or local storage. Each pane selects its own source. EMR, Glue,

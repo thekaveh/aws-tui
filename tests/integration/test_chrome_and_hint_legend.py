@@ -7,8 +7,8 @@ visual decisions:
 - ``HintLegend`` includes the action ids the user can reach via
   bindings: t themes, T cycle, S swap source, c copy, d delete,
   enter open, tab switch, r refresh, ? help, q quit
-- Footer chips use the themable ``.hint-key`` / ``.hint-label`` /
-  ``.hint-sep`` classes (not Rich inline styles)
+- Footer chips use the themable ``.hint-key`` / ``.hint-label`` classes
+  (not Rich inline styles)
 """
 
 from __future__ import annotations

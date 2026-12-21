@@ -342,6 +342,12 @@ The Textual compatibility adapter uses `_bindings`, `_pre_process`,
 Textual 8.2.8 has no equivalent public binding-replacement, lifecycle-recovery,
 tooltip-dismissal, or input-parser surface.
 
+Two widgets also override private Textual methods. The base screen overrides
+`Screen._update_auto_focus` so that no widget takes the focus for one refresh
+after a dialog closes. The S3 object details table overrides `DataTable._on_idle`
+and repaints after Textual measures its columns: Textual 8.2.8 keeps rows drawn
+before the measurement cached at the header widths.
+
 Textual calls `Screen._clear_tooltip` from `Screen._on_screen_suspend`.
 The app calls that same routine on `AppBlur`, which Textual 8.2.8 leaves uncovered.
 
@@ -888,13 +894,14 @@ These macOS checks do not establish native Windows/Linux behavior, live AWS comp
 
 
 This entry records current pins. Earlier dated passes retain their historical pins and evidence.
-The declared dependency ranges are unchanged, including the DuckDB `<2` cap.
+The declared dependency ranges are unchanged, including the DuckDB `<2` cap, except two changes of 2026-12-21:
+the sqlglot floor is 30.23.0 and the exact regex pin is 2026.12.19.
 
 | Consumer | Current locked versions |
 | --- | --- |
-| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.8`, `sqlglot==30.41.0`, `pyarrow==26.0.0`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.11.25` |
+| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.16.0`, `sqlglot==30.41.0`, `pyarrow==26.0.1`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.12.19` |
 | Optional local preview | `duckdb==1.5.5` |
-| Developer tooling | `pip==26.3`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.7`, `mypy==2.4.1`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
+| Developer tooling | `pip==26.3.1`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.8`, `mypy==2.5.0`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
 | Documentation glyph rendering | `fonttools==4.68.0` |
 
 `build-system.requires` constrained to `hatchling>=1.31.0,<2` remains unchanged.
@@ -918,9 +925,17 @@ nested query or type is still refused as nested too deeply.
 
 The declared range still admits all of these behaviors. On 2026-12-20 the fuzz comparison found no accepted write,
 second statement or unread `{#` with 30.13.0 and with each of 30.35.0 to 30.41.0. The check from before 2026-12-15,
-used as the control, accepted writes with 30.35.0 and 30.41.0. At the 30.13.0 floor the check also refuses four
-harmless comment forms that it accepts on newer versions. Before another sqlglot update, compare its tokenizer and
-repeat the fuzz comparison with an older check as control.
+used as the control, accepted writes with 30.35.0 and 30.41.0.
+
+On 2026-12-21 the sqlglot floor moved from 30.13.0 to 30.23.0. Before 30.23.0 the check refuses four harmless comment
+forms, so the minimum-version tests failed. With each of 30.23.0 to 30.34.0, the SQL, Iceberg and Athena domain tests
+pass and the fuzz comparison of 250,000 texts found no accepted write or second statement. Before another sqlglot
+update, compare its tokenizer and repeat the fuzz comparison with an older check as control.
+
+On 2026-12-21, platformdirs moved to 4.16.0, pyarrow to 26.0.1 and regex to 2026.12.19; ruff and its pre-commit hook
+to 0.17.8, mypy to 2.5.0 and pip to 26.3.1. The regex releases fix hangs and crashes in the matcher. With 2026.11.25,
+a log filter with full case folding, such as `(?f).+ss` against `ß`, timed out; a test now covers it. mypy 2.5.0
+found that the log formatter treated a record's `exc_info=False` as a traceback; that is fixed.
 
 AnyIO supplies filesystem operations, thread ownership and cancellation, and Athena polling sleeps.
 The existing descriptor claims/drains and preview engine-owner shielding remain required:
@@ -931,7 +946,7 @@ and its bundled trust store; external `certifi==2026.10.19` remains unchanged.
 Hatchling supplies the locked build backend, dynamic version and package contents.
 
 The immutable tool refs are `astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951` (`v10.4.2`),
-`ruff-pre-commit@38633d9dcfcefeec97cfd6ca7d3466f08dd696d4` (`v0.17.7`),
+`ruff-pre-commit@580f4ecf88124e8226fb96231fe92f115d14b339` (`v0.17.8`),
 `pre-commit-hooks@3e8a8703264a2f4a69428a0aa4dcb512790b2c8c` (`v6.0.0`),
 and `taplo-pre-commit@ade0f95ddcf661c697d4670d2cfcbe95d0048a0a` (`v0.9.3`).
 The Homebrew PR action is `peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1` (`v8.1.3`).

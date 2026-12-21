@@ -33,6 +33,10 @@ Screen {
     color: $text;
 }
 
+/* Dialogs dim the screen behind them. The `Screen` rule above also matches dialog
+   screens, so without this one they would be opaque. */
+ModalScreen { background: $bg 60%; }
+
 Pane {
     background: $bg;
     color: $text;
@@ -132,11 +136,6 @@ HintLegend .hint-key {
 
 HintLegend .hint-label {
     color: $text-muted;
-    background: $bg;
-}
-
-HintLegend .hint-sep {
-    color: $text-dim;
     background: $bg;
 }
 
@@ -414,16 +413,6 @@ TransferRowWidget .transfer-cancel:hover {
 
 TransferRowWidget .transfer-bytes { color: $text-muted; }
 TransferRowWidget .transfer-rate  { color: $text-muted; }
-
-/* No-connection placeholder shown in the content host when no AWS or */
-/* S3-compatible connection is configured at startup.                  */
-.content-placeholder {
-    color: $text;
-    background: $bg;
-    padding: 1 2;
-    width: 100%;
-    height: 100%;
-}
 
 /* ── Toast stack (top-right notifications layer) ─────────────────────────── */
 
@@ -780,14 +769,6 @@ GluePage DetailRows:focus-within {
 }
 GluePage OptionList { background: $bg; color: $text; }
 GluePage OptionList > .option-list--option-highlighted { background: $bg-sel; color: $text; }
-GluePage Select,
-GluePage SelectCurrent,
-GluePage SelectOverlay { background: $bg-elev; color: $text; }
-GluePage Select:focus > SelectCurrent,
-GluePage SelectOverlay > .option-list--option-highlighted { background: $bg-sel; color: $accent; }
-GluePage SelectCurrent Static#label,
-GluePage SelectCurrent.-has-value Static#label,
-GluePage SelectCurrent .arrow { color: $text; }
 GluePage .glue-list-footer,
 GluePage .glue-detail-placeholder { background: $bg-elev; color: $text-muted; }
 GluePage .glue-detail-row { background: $bg; color: $text; }
@@ -807,7 +788,6 @@ GluePage .glue-detail-row.-state-ready { color: $success; }
 AthenaPage { background: $bg; color: $text; }
 AthenaPage > #athena-context-row,
 AthenaPage #athena-query-controls,
-AthenaPage #athena-results-status,
 AthenaPage #athena-results-footer {
     background: $bg-elev; color: $text-muted;
 }
@@ -832,18 +812,6 @@ AthenaPage DataTable > .datatable--cursor {
 AthenaPage DataTable > .datatable--header {
     background: $bg-elev; color: $accent; text-style: bold;
 }
-AthenaPage Select,
-AthenaPage SelectCurrent,
-AthenaPage SelectOverlay {
-    background: $bg-elev; color: $text;
-}
-AthenaPage Select:focus > SelectCurrent,
-AthenaPage SelectOverlay > .option-list--option-highlighted {
-    background: $bg-sel; color: $accent;
-}
-AthenaPage SelectCurrent Static#label,
-AthenaPage SelectCurrent.-has-value Static#label,
-AthenaPage SelectCurrent .arrow { color: $text; }
 AthenaPage Button {
     background: $bg; color: $text; border: solid $rule-dim;
 }
@@ -859,10 +827,8 @@ AthenaPage #athena-query-detail {
 }
 AthenaPage .glue-detail-row { background: $bg; color: $text; }
 AthenaPage OptionList.-warning > .option-list--option-disabled,
-AthenaPage Select.-warning,
 AthenaPage .-warning { color: $warning; }
 AthenaPage OptionList.-error > .option-list--option-disabled,
-AthenaPage Select.-error,
 AthenaPage .-error,
 AthenaPage .glue-detail-row.-state-failed,
 AthenaPage .glue-detail-row.-state-cancelled { color: $danger; }

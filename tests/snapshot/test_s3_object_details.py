@@ -99,3 +99,24 @@ def test_s3_details_literal_snapshot(state, size, snap_compare):
     finally:
         app.vm.dispose()
         app.pane.dispose()
+
+
+async def test_loaded_details_show_whole_values_without_a_key_press() -> None:
+    """Textual drew the loaded rows at the header widths and kept them cached.
+
+    Every value was cut to five cells ("Unava") until the user moved the cursor.
+    """
+    app = DetailsSnapshotApp("ready")
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await wait_until(
+                lambda: app.vm.state is S3ObjectDetailsState.READY, what="loaded details"
+            )
+            await pilot.pause()
+            await pilot.pause()
+            rendered = unescape(app.export_screenshot()).replace("\xa0", " ")
+            # A column cut to its header width shows "Unava".
+            assert "Unavailable" in rendered
+    finally:
+        app.vm.dispose()
+        app.pane.dispose()

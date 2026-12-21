@@ -161,6 +161,20 @@ def test_capture_stdlib_exception_serializes_redacted_traceback(tmp_path: Path) 
     assert "RuntimeError: Authorization: Bearer [REDACTED]" in str(record["traceback"])
 
 
+def test_capture_stdlib_record_with_exc_info_false_is_written(tmp_path: Path) -> None:
+    """``exc_info=False`` reaches the record as ``False``, not ``None``."""
+    s = LogSink(base_dir=tmp_path, capture_stdlib=True)
+    try:
+        logging.getLogger("aws_tui.background").warning("background.noted", exc_info=False)
+        s.flush()
+    finally:
+        s.close()
+
+    record = _read_log_lines(tmp_path)[-1]
+    assert record["event"] == "background.noted"
+    assert "traceback" not in record
+
+
 @pytest.mark.parametrize("close_first", ["first", "second"])
 def test_overlapping_stdlib_captures_restore_logger_after_final_close(
     tmp_path: Path,

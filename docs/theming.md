@@ -87,7 +87,12 @@ cat src/aws_tui/ui/themes/carbon.tcss \
 ```
 
 `operational-panes.tcss` retains the Glue and Athena borders and focus
-styling that built-in themes receive automatically. Per-theme dynamic entries
+styling that built-in themes receive automatically.
+
+Each built-in theme follows its `Screen` rule with
+`ModalScreen { background: $bg 60%; }` (70% in voidline). The `Screen` rule
+also matches dialog screens, so a theme without the `ModalScreen` rule shows
+every dialog on an opaque background that hides the app behind it. Per-theme dynamic entries
 such as `theme switch ▸ voidline` remain deferred and are not a way to select
 a custom theme.
 

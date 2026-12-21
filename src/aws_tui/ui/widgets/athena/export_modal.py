@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel / close")]
     DEFAULT_CSS: ClassVar[str] = """
-    AthenaExportModal { align: center middle; background: $background 60%; }
+    AthenaExportModal { align: center middle; }
     AthenaExportModal > Vertical { width: 76; max-width: 96%; height: 90%; max-height: 34; padding: 1 2; }
     AthenaExportModal VerticalScroll { height: 1fr; min-height: 0; }
     AthenaExportModal Static { height: auto; }
