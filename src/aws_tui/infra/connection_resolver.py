@@ -170,7 +170,7 @@ class ConnectionResolver:
     """Union explicit config + auto-discovered AWS profiles.
 
     Explicit entries win on name collision; auto entries are tagged
-    ``source="auto-aws-profile"`` so the UI can label them ``(auto)``.
+    ``source="auto-aws-profile"``, which the first-run screen shows.
     """
 
     def __init__(

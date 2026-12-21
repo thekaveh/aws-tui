@@ -2047,11 +2047,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """Pick the initial connection in this order:
 
         1. ``[defaults].connection`` from config.toml, if it resolves.
-        2. ``$AWS_PROFILE`` if exported — matches the AWS CLI's resolution
-           order so the TUI lands on the same identity a user gets from
-           ``aws s3 ls`` in the same shell. This is the SSO-recovery path
-           for users whose ``[default]`` profile has no creds but whose
-           working profile is the env var.
+        2. ``$AWS_DEFAULT_PROFILE``, or ``$AWS_PROFILE`` when the first is
+           unset or empty — botocore's order, so the TUI lands on the same
+           identity a user gets from ``aws s3 ls`` in the same shell. This is
+           the SSO-recovery path for users whose ``[default]`` profile has no
+           creds but whose working profile is the env var. A name that matches
+           no connection falls through to step 3.
         3. The first auto-discovered profile (legacy fallback).
         4. ``None`` — the connection setup branch.
         """
