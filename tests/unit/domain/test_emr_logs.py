@@ -1264,7 +1264,7 @@ def test_timeout_engine_compile_failure_is_inline_validation_error(pattern: str)
     from aws_tui.domain.emr_logs import LogFilter
 
     with pytest.raises(ValueError, match="invalid regex pattern"):
-        LogFilter((r"a{e<=x}",))
+        LogFilter((pattern,))
 
 
 def test_parse_log_uri_keeps_fragment_and_query_characters_in_the_prefix() -> None:
@@ -1273,6 +1273,17 @@ def test_parse_log_uri_keeps_fragment_and_query_characters_in_the_prefix() -> No
     assert parse_log_uri("s3://my-bucket/logs/run?x=1") == S3LogLocation(
         "my-bucket", "logs/run?x=1"
     )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "line"),
+    [(r"(?f).+ss", "a\xdfb"), (r"(?f).*ss", "\xdfb"), (r"(?f)\w{2,}ss", "cb\xdfa")],
+)
+def test_full_case_folding_matches_a_letter_that_folds_to_two(pattern: str, line: str) -> None:
+    """regex before 2026.12.10 hung on these searches, so the filter reported a timeout."""
+    from aws_tui.domain.emr_logs import LogFilter
+
+    assert LogFilter((pattern,)).matches(line)
 
 
 def test_filter_accepts_the_regex_module_syntax_its_matcher_uses() -> None:

@@ -60,7 +60,8 @@ class _JsonLineFormatter(logging.Formatter):
             }
             if stdlib_extra:
                 payload.update(redact_mapping(stdlib_extra))
-        if record.exc_info is not None:
+        # ``logger.warning(..., exc_info=False)`` stores ``False`` on the record.
+        if record.exc_info:
             payload["traceback"] = redact_text(self.formatException(record.exc_info))
         # Redact the fallback stringification too. `redact_mapping` returns any
         # non-str/Mapping/Sequence value untouched, and `default=str` then

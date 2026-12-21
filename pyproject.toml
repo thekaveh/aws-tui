@@ -50,13 +50,13 @@ dependencies = [
   "reactivex>=4,<6",
   "rich>=14,<16",
   # Native search deadlines contain user-supplied log filter patterns.
-  "regex==2026.11.25",
+  "regex==2026.12.19",
   "anyio>=4.14.2,<5",
   "aiofiles>=23,<26",
   "tomli-w>=1.0,<2",
   "keyring>=24,<26",
   "platformdirs>=4,<5",
-  "sqlglot>=30.13.0,<31",
+  "sqlglot>=30.23.0,<31",
   "pyarrow>=25.0.1,<27",
 ]
 dynamic = ["version"]
