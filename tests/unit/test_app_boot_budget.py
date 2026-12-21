@@ -41,7 +41,7 @@ async def test_initial_mount_bounds_the_entire_fallback_chain(
         app,
         "_app_ctx",
         SimpleNamespace(
-            connection_resolver=SimpleNamespace(list=lambda: others),
+            connection_resolver=SimpleNamespace(list=lambda **_: others),
             log_sink=_Log(),
         ),
     )
@@ -135,7 +135,7 @@ async def test_boot_chain_stops_when_the_time_budget_is_exhausted(
         app,
         "_app_ctx",
         SimpleNamespace(
-            connection_resolver=SimpleNamespace(list=lambda: others),
+            connection_resolver=SimpleNamespace(list=lambda **_: others),
             log_sink=_Log(),
         ),
     )
@@ -217,7 +217,7 @@ async def test_a_cancelled_boot_attempt_dismisses_its_visible_attempt_toast(
         app,
         "_app_ctx",
         SimpleNamespace(
-            connection_resolver=SimpleNamespace(list=lambda: []),
+            connection_resolver=SimpleNamespace(list=lambda **_: []),
             log_sink=_Log(),
         ),
     )

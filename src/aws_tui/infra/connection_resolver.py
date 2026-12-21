@@ -216,8 +216,11 @@ class ConnectionResolver:
             self._explicit_connections(self._config_store.load(), metadata_only=True)
         )
 
-    def discover(self) -> ConnectionDiscovery:
-        """Read fresh local sources, retaining usable connections on file errors."""
+    def discover(self, *, metadata_only: bool = False) -> ConnectionDiscovery:
+        """Read fresh local sources, retaining usable connections on file errors.
+
+        ``metadata_only`` reads no secret, so a failed keychain read cannot fail the call.
+        """
         invalid_sources: set[str] = set()
         config_error: str | None = None
         try:
@@ -227,7 +230,7 @@ class ConnectionResolver:
             config_error = str(exc) if isinstance(exc, ConfigError) else None
             explicit = []
         else:
-            explicit = self._explicit_connections(cfg, invalid_sources)
+            explicit = self._explicit_connections(cfg, invalid_sources, metadata_only=metadata_only)
         connections = self._merge_connections(explicit, invalid_sources)
         return ConnectionDiscovery(
             connections=tuple(connections),
@@ -247,11 +250,12 @@ class ConnectionResolver:
         return [*explicit, *autos]
 
     def resolve(self, name: str) -> Connection:
-        """Return the connection named ``name`` or raise :class:`ConnectionNotFound`."""
-        for conn in self.list():
-            if conn.name == name:
-                return conn
-        raise ConnectionNotFound(name)
+        """Return the connection named ``name`` or raise :class:`ConnectionNotFound`.
+
+        Reads the secrets of this source only, as :meth:`resolve_selected` does; a failed
+        read of another source's secrets cannot fail it.
+        """
+        return self.resolve_selected(name)
 
     def resolve_selected(self, name: str) -> Connection:
         """Resolve one exact source without dereferencing unrelated secrets."""

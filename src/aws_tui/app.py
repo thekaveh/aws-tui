@@ -515,7 +515,7 @@ def _build_swap_candidates(
     Returns ``(candidates, skipped_names)`` where ``skipped_names`` is
     the list of TOML section names / profile names that were filtered
     out (used by ``_raise_skip_toast`` to inform the user).
-    Payloads carry no secrets: pass the chosen one to ``_with_source_secrets``.
+    Payloads carry no secrets: the swap reads the chosen one's with ``_read_source_secrets``.
     """
     from aws_tui.services.s3.service import _format_pane_title
 
@@ -562,37 +562,48 @@ def _live_connections(ctx: AppContext) -> tuple[Connection, ...]:
         return ()
 
 
-def _with_source_secrets(ctx: AppContext, listed: Connection) -> Connection | None:
-    """Return ``listed`` with its secrets, reading the credentials of this source only.
+async def _read_source_secrets(ctx: AppContext, listed: Connection) -> Connection | str:
+    """Return ``listed`` with its secrets, or why it cannot be used.
 
     Source rings and pickers list connections without secrets, because each keychain read is
     a synchronous call that can block the screen. Only the source that the user switches to
-    needs its keys. Returns None, after a toast, when the source cannot be read again or no
-    longer routes where its listing did.
+    needs its keys, and they are read off the event loop. The reason is ``"unreadable"`` when
+    the secrets cannot be read, or ``"changed"`` when the source no longer routes where its
+    listing did.
     """
     if listed.kind != "s3-compatible":
         # Only S3-compatible sources keep secrets; any other listing is already complete.
         return listed
     try:
-        resolved = ctx.connection_resolver.resolve_selected(listed.name)
+        resolved = await asyncio.to_thread(ctx.connection_resolver.resolve_selected, listed.name)
     except Exception as exc:
         ctx.log_sink.warning("app.source_secrets.failed", error_type=type(exc).__name__)
-        notifications.advise(
-            ctx.root_vm.chrome.toast_stack,
-            subject="Source",
-            message="could not read the selected source — keeping current source",
-            toast_id="source-secrets-failed",
-        )
-        return None
+        return "unreadable"
     if connection_binding_identity(resolved) != connection_binding_identity(listed):
-        notifications.advise(
-            ctx.root_vm.chrome.toast_stack,
-            subject="Source",
-            message="the selected source changed — keeping current source",
-            toast_id="source-secrets-failed",
-        )
-        return None
+        return "changed"
     return resolved
+
+
+def _advise_source_secrets(ctx: AppContext, message: str) -> None:
+    notifications.advise(
+        ctx.root_vm.chrome.toast_stack,
+        subject="Source",
+        message=message,
+        toast_id="source-secrets-failed",
+    )
+
+
+async def _with_source_secrets(ctx: AppContext, listed: Connection) -> Connection | None:
+    """Return the source the user picked with its secrets, or None after a toast."""
+    result = await _read_source_secrets(ctx, listed)
+    if result == "unreadable":
+        _advise_source_secrets(ctx, "could not read the selected source — keeping current source")
+        return None
+    if result == "changed":
+        _advise_source_secrets(ctx, "the selected source changed — keeping current source")
+        return None
+    assert not isinstance(result, str)
+    return result
 
 
 def _service_source_contexts(
@@ -1585,7 +1596,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     self._raise_attempt_toast_after_grace(conn, index=index, total=len(chain))
                 )
                 try:
-                    outcome = await self._try_connection(conn, timeout=remaining)
+                    if index > 1 and conn.kind == "s3-compatible":
+                        # Later candidates come from a listing without secrets.
+                        read = await self._read_chain_secrets(conn)
+                        outcome = (
+                            "error"
+                            if read is None
+                            else await self._try_connection(read, timeout=remaining)
+                        )
+                    else:
+                        outcome = await self._try_connection(conn, timeout=remaining)
                 finally:
                     pre_attempt_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
@@ -1660,7 +1680,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """
         ctx = self._app_ctx
         try:
-            others = ctx.connection_resolver.list()
+            # Secrets are read per candidate when the chain reaches it.
+            others = ctx.connection_resolver.list(metadata_only=True)
         except Exception as exc:
             ctx.log_sink.error(
                 "app.boot_chain.resolver_failed",
@@ -1677,6 +1698,19 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             chain.append(conn)
             seen.add(key)
         return chain
+
+    async def _read_chain_secrets(self, conn: Connection) -> Connection | None:
+        """Read one boot-chain candidate's secrets; None when they cannot be read."""
+        ctx = self._app_ctx
+        try:
+            return await asyncio.to_thread(ctx.connection_resolver.resolve_selected, conn.name)
+        except Exception as exc:
+            ctx.log_sink.error(
+                "app.boot_chain.secrets_failed",
+                name=conn.name,
+                error_type=type(exc).__name__,
+            )
+            return None
 
     async def _try_connection(
         self,
@@ -2053,8 +2087,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
            the SSO-recovery path for users whose ``[default]`` profile has no
            creds but whose working profile is the env var. A name that matches
            no connection falls through to step 3.
-        3. The first auto-discovered profile (legacy fallback).
-        4. ``None`` — the connection setup branch.
+        3. The first connection in resolver order: explicit entries, then
+           auto-discovered profiles.
+        4. ``None`` — the connection setup branch. Also when the chosen
+           source's secrets cannot be read; no other source's are read.
         """
         ctx = self._app_ctx
         try:
@@ -2066,8 +2102,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 error_type=type(exc).__name__,
             )
             cfg = None
-        # ``connection_resolver.list()`` calls ``_explicit_connections()``
-        # which calls ``config_store.load()`` AGAIN — without this guard,
+        # ``connection_resolver.discover()`` calls ``config_store.load()``
+        # AGAIN — without this guard,
         # a malformed ~/.config/aws-tui/config.toml propagates the second
         # parse failure up through ``on_mount``, crashing the app with a
         # raw Python traceback before any UI lands. The first ``load()``
@@ -2076,10 +2112,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # connection setup branch and the user gets a usable UI
         # + the ``app.config_load.failed`` log line for diagnostics.
         try:
-            snapshot = ctx.connection_resolver.discover()
+            # Choose from names, kinds and profiles; only the chosen source's secrets are read
+            # below, so one unreadable keychain entry cannot hide every other source.
+            snapshot = ctx.connection_resolver.discover(metadata_only=True)
             if snapshot.invalid_sources:
                 return None
-            connections = ctx.connection_resolver.list()
+            connections = ctx.connection_resolver.list(metadata_only=True)
         except Exception as exc:
             ctx.log_sink.error(
                 "app.connection_resolver_list.failed",
@@ -2104,7 +2142,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 )
         if initial_conn is None and connections:
             initial_conn = connections[0]
-        return initial_conn
+        if initial_conn is None or initial_conn.kind != "s3-compatible":
+            return initial_conn
+        try:
+            return ctx.connection_resolver.resolve_selected(initial_conn.name)
+        except Exception as exc:
+            ctx.log_sink.error(
+                "app.initial_connection.secrets_failed",
+                name=initial_conn.name,
+                error_type=type(exc).__name__,
+            )
+            return None
 
     async def _mount_initial_service_view(self) -> bool:
         """Mount the current service's view widget into the content host.
@@ -6838,7 +6886,33 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             idx = next(i for i, (label, _) in enumerate(candidates) if label == current_label)
         except StopIteration:
             idx = -1  # current label unknown → start of ring on next++
-        next_label, payload = candidates[(idx + 1) % len(candidates)]
+        # A source whose secrets cannot be read is skipped, so one locked keychain entry does
+        # not stop the ring there. Local needs no secrets, so the walk ends at the latest there.
+        ring = len(candidates)
+        unusable: list[str] = []
+        chosen: tuple[str, Connection | str] | None = None
+        for step in range(1, ring + 1 if idx < 0 else ring):
+            label, listed = candidates[(idx + step) % ring]
+            if isinstance(listed, str):
+                chosen = (label, listed)
+                break
+            read = await _read_source_secrets(ctx, listed)
+            if isinstance(read, str):
+                unusable.append(listed.name)
+                continue
+            chosen = (label, read)
+            break
+        if unusable:
+            names = ", ".join(unusable)
+            _advise_source_secrets(
+                ctx,
+                f"could not use {names} — keeping current source"
+                if chosen is None
+                else f"could not use {names} — skipped",
+            )
+        if chosen is None:
+            return
+        next_label, payload = chosen
 
         new_provider: object
         new_protocol: str
@@ -6847,10 +6921,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             new_protocol = ""
         else:
             assert not isinstance(payload, str)  # narrows payload to Connection
-            resolved = _with_source_secrets(ctx, payload)
-            if resolved is None:
-                return
-            conn = payload = resolved
+            conn = payload
             try:
                 new_provider = self._make_s3_provider_for_connection(conn)
             except AuthRequiredError:
@@ -7332,7 +7403,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if pane.transfer_connection == connection_history_identity(target, pane.provider):
                 return True
             # The pane opens its provider with the chosen source's secrets, and only its own.
-            resolved = _with_source_secrets(ctx, target)
+            resolved = await _with_source_secrets(ctx, target)
             if resolved is None:
                 return False
             try:

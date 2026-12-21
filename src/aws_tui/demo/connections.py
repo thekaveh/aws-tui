@@ -73,8 +73,9 @@ class DemoConnectionResolver:
         """Match production selected-source lookup without external reads."""
         return self.resolve(name)
 
-    def discover(self) -> ConnectionDiscovery:
+    def discover(self, *, metadata_only: bool = False) -> ConnectionDiscovery:
         """Return the actual demo connections with no invalid local sources."""
+        del metadata_only  # synthetic sources carry no secrets
         return ConnectionDiscovery(connections=tuple(self.list()))
 
     def default(self) -> Connection | None:
