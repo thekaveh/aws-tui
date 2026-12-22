@@ -135,7 +135,9 @@ boundary after local validation.
 The app records the identity of each query it starts and polls until a terminal
 state. **Stop** or `Esc` interrupts submission or requests that Athena stop the
 app-owned query. A polling failure does not prove that the remote query stopped:
-Stop remains available after the error. Run first requests a stop for that query
+Stop remains available after the error.
+
+Run first requests a stop for that query
 before submitting another. If the stop fails, the app keeps the original query
 identity, shows the error, and does not submit a replacement. A successful stop
 response acknowledges the request; it is not a separate terminal-state check.
@@ -275,6 +277,7 @@ Expired results, changed metadata, invalid pages and exceeded limits prevent pub
 Cancel before publication leaves the destination unchanged. Cancellation drains outstanding local writes before removing private staging files.
 If publication has already succeeded, the app reports completion.
 Changing source, context or execution invalidates the export; it never redirects to another execution.
+
 Existing-file replacement checks the reviewed version before atomic replacement, but cannot exclude every concurrent external writer.
 Persistent cleanup failures can leave a private temporary file. On platforms without directory descriptors, a moved parent directory can also prevent cleanup.
 Local exports remain available for protected connections because they do not modify AWS resources.
@@ -315,6 +318,7 @@ recovery decision, and save status. Returning to Athena does not make SQL from
 another database runnable. Unsaved text remains unconfirmed until its save is
 acknowledged. Clearing such text still removes the draft from its original
 context, rather than deleting a draft for the currently selected database.
+
 If another editor has replaced the stored draft, restored text is shown as
 unsaved and is not saved over that newer draft automatically. Edit to save it,
 recover the current stored draft, or delete the draft explicitly.

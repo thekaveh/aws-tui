@@ -140,8 +140,9 @@ assert that Pilot delivered the click. When polling persisted configuration,
 retry transient atomic-replacement read failures without treating them as empty configuration.
 Keep diagnostics specific to the awaited condition.
 
-The [dated Windows investigation](docs/superpowers/notes/2026-10-22-windows-investigation-history.md)
-is optional maintainer history. It is not a prerequisite for current contributor tasks.
+The dated Windows investigation is optional maintainer history. It is in the
+repository at `docs/superpowers/notes/2026-10-22-windows-investigation-history.md`.
+It is not a prerequisite for current contributor tasks.
 
 ## 6. Code of conduct
 

@@ -47,9 +47,16 @@ def test_cookbook_describes_live_keybinding_overrides() -> None:
 
     assert "Runtime dispatch still uses `AwsTuiApp.BINDINGS`" not in text
     assert "so `d` still follows `AwsTuiApp.BINDINGS`" not in text
-    assert "The composition root installs handled overrides on the live Textual keymap" in text
+    assert "aws-tui reads `[keybindings]` at startup. Restart aws-tui after you edit it." in text
     assert "an empty `[keybindings]` value removes the live keybinding" in text
-    assert '"pane.copy" = "ctrl+y"' in text
+    # A remap to an editor key steals it from every focused text field.
+    assert '"pane.copy" = "o"' in text
+    assert '"pane.copy" = "ctrl+y"' not in active_docs
+    assert "takes priority over text fields" in text
+    assert (
+        "If `[keybindings]` names an action that cannot be remapped, aws-tui ignores the whole table."
+        in text
+    )
     assert '"pane.copy" = "y"' not in active_docs
     assert 'pane.copy = "y"' not in active_docs
 
@@ -73,7 +80,12 @@ def test_keybindings_describes_shipped_palette_and_runtime_resolver() -> None:
     assert "Dynamic `connection switch <name>` palette entries are not registered" not in text
     assert "All live App-level bindings are installed through `BindingResolver`" in text
     assert "Only actions with registered handlers receive live" in text
-    assert "causes the app to fall back to the default keymap" in text
+    # One bad entry drops the whole overlay, not just that entry.
+    assert "aws-tui ignores the entire table" in text
+    assert "including the actions that you remapped correctly" in text
+    assert "| `app.workspaces` | none (palette only; not remappable) |" in text
+    assert '"pane.object_details" = "ctrl+e"' not in text
+    assert '"pane.object_details" = "ctrl+l"' in text
 
 
 def test_keybindings_describes_new_spark_submission_without_a_source_run() -> None:

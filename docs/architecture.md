@@ -26,8 +26,9 @@ scanned.
 - **View** — Textual widgets and `.tcss` themes
     (`src/aws_tui/ui/`). Never touches `boto3`, `aioboto3`, or
     `botocore`. Talks to VMs via property reads + relay-command
-    ``execute(...)``; subscribes to ``MessageHub`` for change
-    notifications. The S3 root is the code-backed `DualPane` from
+    ``execute(...)``; binds to each VM's own ``on_property_changed``
+    observable for change notifications, and uses the ``MessageHub`` only for
+    cross-service and shell-wide messages (§4). The S3 root is the code-backed `DualPane` from
     `src/aws_tui/ui/widgets/dual_pane.py`, mounted through
     `src/aws_tui/ui/widgets/service_view_factory.py`; there is no `S3Page` class.
 
@@ -206,6 +207,31 @@ mechanism. The file manager exposes reviewed moves through `m`;
 see the [S3 guide](services/s3.md#5-file-operations)
 for operation conditions and provider limits.
 
+### 1.2. Theme loading
+
+`ThemeStore` in `infra/theme_store.py` builds the CSS of the active theme:
+
+1. Load the raw built-in `<name>.tcss` from package data via
+   `importlib.resources`, then append `operational-panes.tcss` as the
+   shared operational layer.
+2. If `<config-dir>/themes/<name>.tcss` exists, use it instead of that
+   composed built-in. The full replacement bypasses the built-in composition
+   (the raw built-in theme, then the shared operational layer).
+3. If `<config-dir>/theme.tcss` exists, append it last.
+4. Return the combined string.
+
+`AwsTuiApp` adds that string to a copy of the stylesheet with `add_source`,
+under one stable `read_from` key, so a theme switch replaces the previous
+source. It validates the copy with `parse()`, installs it, and calls
+`refresh_css()`. A failed switch keeps the previous stylesheet. If the
+configured theme fails at startup, `ThemeStore.load_builtin` applies the
+default built-in theme without either user file.
+
+The appended overlay wins ties by source order, but a more specific theme rule
+still wins. Redefining a theme token such as `$accent` in the overlay does not
+change the theme rules that used it. The user guide states these rules in
+[Theming](theming.md#31-overlay-rules).
+
 ## 2. Composition root
 The two top-level files `src/aws_tui/composition.py` and
 `src/aws_tui/app.py` are the only modules permitted to import from
@@ -361,6 +387,19 @@ uv run pytest -m integration --collect-only -q | tail -1
 find tests/snapshot/__snapshots__ -name '*.raw' | wc -l
 ```
 
+The ten built-in themes are pinned by snapshot goldens in
+`tests/snapshot/__snapshots__/`. Count the suites with
+`find tests/snapshot/__snapshots__ -mindepth 1 -maxdepth 1 -type d | wc -l`.
+Pair every new widget snapshot with a content-presence guard test, so that a
+visually plausible blank rendering cannot pass.
+
+Re-record goldens with
+`uv run pytest tests/snapshot --snapshot-update`, then review the goldens diff.
+The manual hosted check runs the snapshot tier on Python 3.12 on Ubuntu and
+macOS to detect platform-specific rendering drift, so record goldens on
+Python 3.12. Hosted checks are manual-only; run the applicable snapshot tests
+locally.
+
 Run the default tiers (unit + snapshot + e2e + in-process integration)
 with `uv run pytest`. Opt into the S3-compatible tier with
 `uv run pytest -m integration` — it spins up a container, which the
@@ -413,6 +452,7 @@ Modules at the `src/aws_tui/` top level, including the composition root and `app
 
 8. `src/aws_tui/vm/settings/settings_vm.py` +
     `src/aws_tui/ui/widgets/settings_view.py` — the in-app Settings
-    page (built per-mount, not as an `AppContext` singleton — see the
-    lifecycle amendment in the
-    [Settings-as-nav-page design spec](superpowers/specs/2026-06-20-settings-as-first-class-nav-page-design.md)).
+    page (built per-mount, not as an `AppContext` singleton). The lifecycle
+    amendment is in the Settings-as-nav-page design spec,
+    `docs/superpowers/specs/2026-06-20-settings-as-first-class-nav-page-design.md`
+    in the repository.

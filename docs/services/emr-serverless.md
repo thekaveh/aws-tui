@@ -13,8 +13,8 @@ resize the run or detail panes. `Shift+S` rebuilds the service under the next
 supported AWS source; `Shift+A` selects the next application without opening
 the picker.
 
-Source changes dispose the prior page and its pollers before the replacement
-VM publishes state. Selections and cached detail remain scoped to connection,
+Source changes close the prior page and stop its pollers before the
+replacement page shows data. Selections and cached detail remain scoped to connection,
 region, and application identity.
 
 ## 2. Runs, details, and logs
@@ -138,13 +138,18 @@ limits remain 100 MiB compressed, 5,000 matched lines, and five cached reads.
 
 `Ctrl+Alt+L` or the pane's **Start follow** control explicitly starts follow for
 CloudWatch. **Stop follow** remains available during a pending read. Follow
-waits two seconds after each completed read, with no overlapping polls, and
-rereads a 60-second timestamp overlap. It deduplicates event IDs, retains
-separate IDs with identical text, and stops if 20,000 overlap IDs would be
-exceeded.
+waits two seconds after each completed read, with no overlapping polls. Each
+poll rereads the last 60 seconds of event time. Every 15th poll also rereads
+the last five minutes, for events that CloudWatch stores some time after their
+timestamp. If that five-minute read exceeds a read limit, follow skips it and
+continues.
 
-Events arriving with timestamps older than the overlap may be missed
-until an explicit reload. A fixed end bounds eligibility, but pagination does
+Follow deduplicates event IDs and retains separate IDs with identical text. It
+stops if it would retain more than 20,000 event IDs from the last five minutes.
+
+An event that CloudWatch stores more than five minutes after its timestamp, or
+one inside a skipped five-minute read, may be missed until an explicit reload.
+A fixed end bounds eligibility, but pagination does
 not provide an atomic AWS snapshot. The status shows Following/Stopped, last
 successful check time and latest event time; an empty successful poll advances
 the check time. Failures retain the last complete body and stop follow.
@@ -309,25 +314,17 @@ state untouched. Existing reads and polling show actual `CANCELLING` (still
 active), then `CANCELLED` (terminal); an observed `SUCCESS` or `FAILED` remains
 truthful. Key repeats and polls never submit an automatic cancellation.
 
-## 5. Architecture
+## 5. Further reading and demo
 
-`EmrServerlessService` composes `EmrServerlessPageVM`, which owns
-`ApplicationsVM`, `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`, and `DashboardVM`.
-`EmrServerlessClient` maps botocore responses into typed domain records.
-`EmrServerlessLogsClient` reads the selected run's monitoring objects through
-S3 and CloudWatch. VMx owns lifecycle, commands, observable state, paging, and modal results;
-Textual owns focus and rendering.
+<a id="5-architecture" name="5-architecture"></a>
+<a id="6-verification-and-demo" name="6-verification-and-demo"></a>
 
-The exact AWS operations and pinned SDK model are recorded in the
-[Consumed Contract Ledger](../contract-ledger.md). The complete keyboard
-surface is in [Keybindings](../keybindings.md).
-
-## 6. Verification and demo
+The complete keyboard surface is in [Keybindings](../keybindings.md).
+Contributors can read the service composition and its tests in
+[Adding a New Service](../adding-a-service.md#52-emr-serverless). The
+[Consumed Contract Ledger](../contract-ledger.md) records the exact AWS
+operations and the pinned SDK model.
 
 Demo mode provides profile-isolated applications, terminal and active runs, and clone transitions. It includes CloudWatch-only and both-source runs with retry/worker streams, and streamable success and failure logs without network access. Demo cancellation changes only the selected backend run to `CANCELLED`,
 which existing reads then reveal. A cancelled clone stops its state walk and
 cannot resume or affect another run.
-
-Unit tests cover poller cadence, stale-target rejection, clone
-validation, provider errors, bounded discovery, and bounded log streaming. Snapshot and end-to-end tests cover selectors, focus order, master-detail
-behavior, modal submission, and log filtering.

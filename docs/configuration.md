@@ -26,13 +26,19 @@ preserved when present.
 `config.toml` accepts only the tables `[connections.<name>]`, `[defaults]`,
 `[keybindings]` and `[athena]`, and only the keys that these guides describe. A file
 with any other table or key is refused as a whole. No configured connection opens
-until you repair it. An unknown action in `[keybindings]` is logged instead, and
-the default keys apply.
+until you repair it.
+
+An unknown action in `[keybindings]` does not refuse the file. Instead, aws-tui
+writes a warning to its log and ignores the whole `[keybindings]` table, so
+every action keeps its default key. A key collision between two actions, or a
+malformed key, has the same effect. See [Keybindings](keybindings.md#2-customizing).
 
 A change made in the app edits only the affected lines of `config.toml`. Your
 comments, order and spacing stay. Removing a connection also removes the comments
 inside it and directly above it. A comment at the top of the file stays, and so does
-a comment with a blank line after it. The app rewrites the whole file without comments if it
+a comment with a blank line after it.
+
+The app rewrites the whole file without comments if it
 cannot edit the file this way, for example when connections are written as inline tables
 (`prod = { kind = "aws" }`) or dotted keys (`prod.kind = "aws"`).
 
@@ -72,8 +78,10 @@ application cache directory. The cache directory and its parent directories
 must not be symbolic links: aws-tui keeps transfer records only where another
 program cannot redirect them. If one of them is a link, aws-tui does not start
 and names the directory and the link. Replace the link with a real directory.
+
 On Linux, `$XDG_CACHE_HOME` can also choose the cache directory, but only when
 no `~/.cache/aws-tui` exists ([Platforms](platforms.md#4-linux)).
+
 Retention defaults to the newest 100 summaries;
 there is no configuration setting for transfer resume or automatic retry.
 **Clear history** removes validated owned metadata only and preserves active
@@ -126,7 +134,8 @@ for the keyboard procedure and shutdown limits.
 ## 6. Workspaces and bookmarks
 
 Choose **Workspaces and bookmarks** from the command palette to save or open
-navigation. The `app.workspaces` action has no default shortcut.
+navigation. The `app.workspaces` action has no shortcut, and `[keybindings]`
+cannot assign one: an entry for it counts as an unknown action.
 See the [keyboard procedure](cookbook.md#10-save-and-open-workspaces-and-bookmarks).
 
 A workspace records its active service, connection name and region, plus both
