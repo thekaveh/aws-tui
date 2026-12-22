@@ -41,7 +41,7 @@ async def _wait_for_service_setup(
     pilot: object,
 ) -> None:
     app = pilot.app  # type: ignore[attr-defined]
-    await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+    await drain_workers(app)
     setup_task = ctx.root_vm.content_host._setup_task  # type: ignore[attr-defined]
     if setup_task is not None and not setup_task.done():
         await setup_task
@@ -54,7 +54,7 @@ async def _open_service(
     service_id: str,
 ) -> None:
     app = pilot.app  # type: ignore[attr-defined]
-    await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+    await drain_workers(app)
     await pilot.pause()  # type: ignore[attr-defined]
     ctx.root_vm.services_menu.switch_service_command.execute(service_id)
     await _wait_for_service_setup(ctx, pilot)
@@ -100,7 +100,7 @@ async def test_demo_mode_boots_with_four_demo_connections(tmp_path) -> None:
     try:
         async with app.run_test() as pilot:
             # Drain async workers then let the event loop settle.
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             await pilot.pause()
 
@@ -154,13 +154,13 @@ async def test_demo_mode_renders_s3_pane_with_demo_files(tmp_path) -> None:
     try:
         async with app.run_test() as pilot:
             # Drain boot chain workers and let the event loop settle.
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
 
             # Drain workers so DualPane.on_mount → VM setup() → InMemoryFS.list
             # completes and the EntryRow widgets are populated.
             for _ in range(5):
-                await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+                await drain_workers(app)
                 await pilot.pause()
 
             # File rows are EntryRow(Widget) — not Static — so query
@@ -190,14 +190,14 @@ async def test_demo_mode_shift_s_uses_seeded_connection_factory(tmp_path) -> Non
     app = AwsTuiApp(context=ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             for _ in range(5):
-                await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+                await drain_workers(app)
                 await pilot.pause()
 
             await pilot.press("S")  # Shift+S
             for _ in range(5):
-                await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+                await drain_workers(app)
                 await pilot.pause()
 
             dual = ctx.root_vm.content_host.current
@@ -222,10 +222,10 @@ async def test_demo_mode_launch_selects_menu_not_s3_panes(tmp_path) -> None:
     app = AwsTuiApp(context=ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             for _ in range(5):
-                await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+                await drain_workers(app)
                 await pilot.pause()
 
             selected_nav = [row for row in app.query(NavRow) if "-selected" in row.classes]
@@ -287,7 +287,7 @@ async def test_athena_demo_profiles_have_disjoint_context_and_history(
             await page.select_view("history")
             await pilot.pause()
             app.query_one(AthenaHistoryView)._refresh()  # type: ignore[attr-defined]
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             rendered = app.export_screenshot()
             assert "dev-analytics" in rendered
             assert "q-dev-succeeded" in rendered
@@ -299,7 +299,7 @@ async def test_athena_demo_profiles_have_disjoint_context_and_history(
             await page.select_view("history")
             await pilot.pause()
             app.query_one(AthenaHistoryView)._refresh()  # type: ignore[attr-defined]
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
 
             rendered = app.export_screenshot()
             assert "prod-reporting" in rendered

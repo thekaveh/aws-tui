@@ -30,7 +30,7 @@ from aws_tui.vm.athena.page_vm import AthenaPageSnapshot, AthenaPageVM
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
 from aws_tui.vm.messages import OpenS3LocationRequest
-from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
 
 _HOSTILE_S3_URIS = [
     pytest.param(
@@ -93,7 +93,7 @@ async def _wait_for_service_setup(
     app: AwsTuiApp,
     pilot: object,
 ) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup_task = ctx.root_vm.content_host._setup_task  # type: ignore[attr-defined]
     if setup_task is not None and not setup_task.done():
         await setup_task

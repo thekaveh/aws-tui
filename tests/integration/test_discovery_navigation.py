@@ -113,7 +113,7 @@ async def test_service_capability_uses_active_connection_without_factories(
 
 async def _host(app, ctx, pilot, service_id):
     ctx.root_vm.services_menu.switch_service_command.execute(service_id)
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup = ctx.root_vm.content_host._setup_task
     if setup is not None:
         await setup
@@ -575,7 +575,7 @@ async def test_source_suspended_adoption_superseded_by_navigation(tmp_path, monk
                 ),
                 what="superseded source action drain",
             )
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             page_type = SettingsView if newer == "settings" else AthenaPage
             assert app.query_one(page_type).vm is ctx.root_vm.content_host.current
             assert ctx.root_vm.services_menu.selected_id == newer

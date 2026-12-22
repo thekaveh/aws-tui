@@ -13,7 +13,7 @@ from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane
 from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 from tests.snapshot.apps.emr import EmrPageApp, EmrPageOpenSourcePickerApp
 
 
@@ -540,7 +540,7 @@ async def test_owned_log_filter_result_is_bound_to_monotonic_target(transition):
         await wait_until(
             lambda: not isinstance(app.screen, LogFilterModal), what="apply returns owned form"
         )
-        await app.workers.wait_for_complete(list(app.workers._workers))
+        await drain_workers(app)
         assert logs.filter.patterns == (
             ("FATAL",) if transition == "unchanged" else DEFAULT_LOG_FILTER.patterns
         )

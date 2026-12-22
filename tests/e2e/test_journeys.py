@@ -356,7 +356,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -383,7 +383,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
 
 
 async def _await_service_mount(pilot: object, app: AwsTuiApp) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task
     if setup_task is not None and not setup_task.done():
         await setup_task

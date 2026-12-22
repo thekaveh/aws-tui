@@ -336,10 +336,10 @@ async def test_cloudwatch_credential_candidate_exact_attempt_and_rejection(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             setup = ctx.root_vm.content_host._setup_task
             if setup is not None and not setup.done():
                 await setup

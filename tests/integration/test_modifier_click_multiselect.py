@@ -17,7 +17,7 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import PathRef
 from aws_tui.ui.widgets.pane import Pane
-from tests.helpers import wait_until
+from tests.helpers import drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -52,7 +52,7 @@ async def test_shift_arrow_extends_selection(
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await pilot.pause()
         # Press shift+down twice; expect marked count to climb.
         panes = list(app.query(Pane))
@@ -179,7 +179,7 @@ async def test_modifier_click_marks_the_row(
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await pilot.pause()
         panes = list(app.query(Pane))
         focused = panes[0]
