@@ -67,6 +67,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Leaving Settings while the connection policies load no longer closes the app.
 - Leaving Settings while an S3-compatible connection or a protection change is being saved no longer leaves the app out of date. The change was saved, but the navigation menu, the open panes and the protection checks did not learn of it.
 - The workspace library reports **Deleted.** or **Renamed.** after those actions instead of **Saved.**
+- When a failure stops a copy, move or delete batch, the items that did not run now show the failure reason **interrupted** in History. Before, they showed **cancelled**, as if you had cancelled them.
 - A transfer that completes after the system clock stepped back is recorded as completed. Before, its history record failed validation and Recovery listed it as interrupted.
 - An Athena context refresh that reaches the 1,000-item list limit keeps the list and the current selection. Before, it showed the list as failed, and credential recovery reported a failure.
 - Opening an Athena history result no longer switches to an empty results view when another load or a reset replaced the request first.

@@ -392,7 +392,10 @@ class DualPaneVM(IsolatedComponentVM):
         # remaining ids never get a terminal marker — their PENDING
         # journal files would otherwise outlive the session and
         # survive as phantom interrupted-transfer records.
+        # A failed item stops the batch. The items after it never ran and the
+        # user did not cancel them, so their records say "interrupted".
         consumed: set[str] = set()
+        interrupted = False
         try:
             for entry, transfer_id in transfer_ids:
                 src_path = src_base.join(entry.entry.name)
@@ -429,10 +432,14 @@ class DualPaneVM(IsolatedComponentVM):
                         await self._mark_transfer_completed(transfer_id, entry)
                 finally:
                     self._active_transfer_ids.discard(transfer_id)
+        except Exception:
+            interrupted = True
+            raise
         finally:
             await self.transfer_runtime.settle_batch(
                 [(tid, entry.entry.size) for entry, tid in transfer_ids],
                 consumed,
+                interrupted=interrupted,
             )
             # Refresh the destination pane INSIDE the finally so
             # the user sees the partial result even when the loop
@@ -472,8 +479,10 @@ class DualPaneVM(IsolatedComponentVM):
         # destination the bytes never reached.
         # See ``copy_across`` for the rationale on the ``consumed``
         # set — mid-batch failure must not strand PENDING journal
-        # entries for ids the loop never reached.
+        # entries for ids the loop never reached, and for why a failed item
+        # records the items after it as "interrupted".
         consumed: set[str] = set()
+        interrupted = False
         try:
             for entry, transfer_id in transfer_ids:
                 src_path = src_base.join(entry.entry.name)
@@ -506,11 +515,15 @@ class DualPaneVM(IsolatedComponentVM):
                         await self._mark_transfer_completed(transfer_id, entry)
                 finally:
                     self._active_transfer_ids.discard(transfer_id)
+        except Exception:
+            interrupted = True
+            raise
         finally:
             try:
                 await self.transfer_runtime.settle_batch(
                     [(tid, entry.entry.size) for entry, tid in transfer_ids],
                     consumed,
+                    interrupted=interrupted,
                 )
             finally:
                 # A history failure must not leave completed moves as ghost rows.
@@ -532,6 +545,7 @@ class DualPaneVM(IsolatedComponentVM):
         targets = list(pane.marked_entries if targets is None else targets)
         tids = await self._pre_register_pending(targets, pane, None, operation="delete")
         consumed: set[str] = set()
+        interrupted = False
         failures: list[tuple[str, BaseException]] = []
 
         async def delete(source: object, _destination: object, **_kwargs: object) -> bool:
@@ -562,11 +576,16 @@ class DualPaneVM(IsolatedComponentVM):
                 if not completed:
                     break
                 await self.transfer_runtime.complete(tid, 0, entry.entry.size)
+        except Exception:
+            # Provider failures continue above; anything else stops the batch.
+            interrupted = True
+            raise
         finally:
             try:
                 await self.transfer_runtime.settle_batch(
                     [(tid, entry.entry.size) for entry, tid in tids],
                     consumed,
+                    interrupted=interrupted,
                 )
             finally:
                 refresh_task = asyncio.create_task(self._refresh_after_operation(pane))
@@ -655,10 +674,12 @@ class DualPaneVM(IsolatedComponentVM):
                 self.transfer_runtime.progress(
                     tid, TransferState.PENDING, 0, entry.entry.size, source_uri, destination_uri
                 )
-        except BaseException:
+        except BaseException as exc:
+            # A failed begin, not the user, stops a batch that has not started.
             await self.transfer_runtime.settle_batch(
                 [(tid, entry.entry.size) for entry, tid in transfer_ids],
                 set(),
+                interrupted=isinstance(exc, Exception),
             )
             raise
         return transfer_ids
