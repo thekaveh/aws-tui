@@ -174,7 +174,11 @@ async def test_athena_unsaved_sql_confirmation_does_not_execute_or_lose_decline(
             await app._wait_for_current_service_setup()
             current = ctx.root_vm.content_host.current
             current.query.set_sql("SELECT 'review263-unsaved'")
-            await pilot.pause()
+            # The editor shows the view model's SQL from a later refresh.
+            await wait_until(
+                lambda: app.query_one("#athena-editor", TextArea).text == current.query.sql,
+                what="the editor shows the seeded SQL",
+            )
             assert app.query_one("#athena-editor", TextArea).text == current.query.sql
             await open_manager(app, pilot)
             await focus_with_tabs(app, pilot, "workspace-open")

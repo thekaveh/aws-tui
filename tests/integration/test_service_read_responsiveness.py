@@ -128,6 +128,13 @@ async def test_new_view_choice_cancels_a_pending_first_view_read(
             if interaction == "keyboard":
                 await pilot.press("3")
             else:
+                # The first view's paint reflows the page (Athena hides its table row),
+                # and a click aims at the position the tab has when it is sent.
+                first_tab = app.query_one(f"#{service}-tab-{first}")
+                await wait_until(
+                    lambda: first_tab.has_class("-active"), what="the first view's tab is active"
+                )
+                await first_tab.wait_for_refresh()
                 assert await pilot.click(f"#{service}-tab-{latest}")
             await wait_until(lambda: vm.active_view == latest, what="latest view owns the page")
             await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)

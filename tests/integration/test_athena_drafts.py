@@ -576,7 +576,15 @@ async def test_actual_manager_skipped_records_warning_and_confirmed_clear(
         modal = AthenaDraftsModal(page.vm, hub=ctx.hub)
         app.push_screen(modal)
         await drain_workers(app)
-        await pilot.pause()
+        # The manager reads the drafts, then paints the warning from a later refresh.
+        await wait_until(
+            lambda: (
+                bool(modal.query("#athena-drafts-warning"))
+                and "could not be read" in str(modal.query_one("#athena-drafts-warning").content)
+                and modal.query_one("#athena-drafts-warning").content_region.height > 0
+            ),
+            what="the drafts manager painted its unreadable-record warning",
+        )
         detail = modal.query_one("#athena-drafts-warning", Static)
         assert "1 local draft record(s) could not be read" in str(detail.content)
         assert "1 local draft record(s) could not be read" in _visible_wrapped_text(detail)

@@ -18,7 +18,14 @@ from aws_tui.ui.widgets.emr_serverless.log_filter_modal import LogFilterModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.nav_row import NavRow
 from aws_tui.vm.emr_serverless.job_run_logs_vm import LogsState
-from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, focus_and_settle, wait_until
+from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    focus_and_settle,
+    resize_and_settle,
+    wait_until,
+)
 
 
 async def _open_demo(tmp_path, monkeypatch, pilot, app):
@@ -27,8 +34,18 @@ async def _open_demo(tmp_path, monkeypatch, pilot, app):
     row = next(row for row in app.query(NavRow) if row.descriptor_id == "emr-serverless")
     await pilot.click(row)
     await drain_workers(app)
-    await pilot.pause()
-    page = app.app_ctx.root_vm.content_host.current
+    host = app.app_ctx.root_vm.content_host
+    # The page lists its runs in the content host's setup task, not in a worker.
+    await wait_until(
+        lambda: (
+            isinstance(host.current, EmrServerlessPageVM)
+            and any(
+                run.job_run_id.endswith("cloudwatch-only") for run in host.current.job_runs.runs
+            )
+        ),
+        what="the EMR demo page listed its job runs",
+    )
+    page = host.current
     target = next(
         run.job_run_id for run in page.job_runs.runs if run.job_run_id.endswith("cloudwatch-only")
     )
@@ -311,15 +328,35 @@ async def test_log_commands_actual_keys_palette_hints_and_focus(tmp_path, monkey
             await wait_until(lambda: not logs.following, what="mouse stop control")
             await drain_workers(app)
             # The resolved Commands hint invokes the same registered follow action.
-            await pilot.resize_terminal(240, 40)
-            await pilot.pause()
-            from aws_tui.ui.widgets.hint_legend import _HintChip
+            from aws_tui.ui.widgets.hint_legend import HintLegend, _HintChip
 
-            chips = [
-                chip
-                for chip in app.query(_HintChip)
-                if chip.action.action_id == "emr.logs.follow" and chip.display
-            ]
+            def follow_chips():
+                return [
+                    chip
+                    for chip in app.query(_HintChip)
+                    if chip.action.action_id == "emr.logs.follow" and chip.display
+                ]
+
+            legend = app.query_one(HintLegend)
+
+            def follow_chip_clickable():
+                chips = follow_chips()
+                if len(chips) != 1 or not chips[0].region.width or legend._rebuild_scheduled:
+                    return False
+                hit = app.get_widget_at(*chips[0].region.offset)[0]
+                return chips[0] in hit.ancestors_with_self
+
+            # The legend rebuilds its chips for the new width after the resize, and a
+            # chip it replaces ignores clicks, so wait for the rebuilt, laid-out chip.
+            await resize_and_settle(
+                pilot,
+                240,
+                40,
+                edge=legend,
+                settled=follow_chip_clickable,
+                what="the Commands legend shows a clickable follow hint",
+            )
+            chips = follow_chips()
             assert len(chips) == 1
             assert chips[0].action.enabled
             await pilot.click(chips[0])

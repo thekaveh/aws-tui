@@ -49,7 +49,11 @@ async def test_restored_filter_reveals_retained_run_without_provider_request(
             page = app.query_one(EmrServerlessPage)
             pane = page.query_one(JobRunsPane)
             await focus_and_settle(pane)
-            await pilot.pause()
+            # The selected run's detail loads after the row is selected.
+            await wait_until(
+                lambda: page.vm.job_run_detail.detail is not None,
+                what="the selected run's detail loaded",
+            )
             assert page.vm.job_run_detail.detail.job_run_id == "retained"
             await pilot.press(key)
             await pilot.pause()

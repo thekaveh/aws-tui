@@ -76,6 +76,34 @@ async def _await_boot(pilot: object, app: object) -> None:
     await pilot.pause()  # type: ignore[attr-defined]
 
 
+async def _await_fallback_panes(app: AwsTuiApp) -> None:
+    """Wait until both panes of the mounted DualPane have listed and painted.
+
+    The boot chain ends by mounting a DualPane whose pane VMs list in the content
+    host's setup task. That task is not a Textual worker, so ``drain_workers`` does
+    not cover it, and each pane paints its rows from a later refresh. A failed or
+    empty listing also settles the wait, so the caller's assertions, not this
+    wait, report what the panes show.
+    """
+    from aws_tui.ui.widgets.pane import EntryRow, Pane
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    setup_task = app.app_ctx.root_vm.content_host._setup_task
+    if setup_task is not None and not setup_task.done():
+        await setup_task
+
+    def pane_settled(pane: Pane) -> bool:
+        vm = pane.vm
+        if vm.state is PaneState.IDLE:
+            return bool(vm.entries) and len(pane.query(EntryRow)) > 0
+        return vm.state is not PaneState.LOADING
+
+    await wait_until(
+        lambda: len(app.query(Pane)) == 2 and all(pane_settled(pane) for pane in app.query(Pane)),
+        what="both panes listed their folders and painted the rows",
+    )
+
+
 async def _await_content_mount(app: AwsTuiApp, expected_id: str) -> None:
     await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task
@@ -1359,8 +1387,7 @@ async def test_boot_chain_with_mixed_failures_populates_both_panes(tmp_path: Pat
     try:
         async with app.run_test() as pilot:
             await _await_boot(pilot, app)
-            for _ in range(5):
-                await pilot.pause()
+            await _await_fallback_panes(app)
 
             dual_vm = ctx.root_vm.content_host.current
             assert dual_vm is not None
@@ -1436,13 +1463,7 @@ async def test_boot_chain_local_fallback_populates_both_panes(tmp_path: Path) ->
     try:
         async with app.run_test() as pilot:
             await _await_boot(pilot, app)
-            # Give the background setup tasks a couple of ticks
-            # (LocalFS.list is microseconds but the setup task is
-            # dispatched via ``asyncio.create_task`` so it has to
-            # yield through the event loop first).
-            await pilot.pause()
-            await pilot.pause()
-            await pilot.pause()
+            await _await_fallback_panes(app)
 
             dual_vm = ctx.root_vm.content_host.current
             assert dual_vm is not None

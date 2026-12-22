@@ -29,7 +29,7 @@ from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.settings.connection_form import ConnectionFormInline
 from aws_tui.ui.widgets.settings_view import SettingsView
 from aws_tui.vm.settings.s3_connections_vm import S3ConnectionsVM
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -585,7 +585,8 @@ async def test_settings_save_is_not_handled_by_setup_owner(app_context_factory, 
         ):
             form.query_one(f"#form-{field}", Input).value = value
         await pilot.pause()
-        button(form, "form-save-btn").focus()
+        # Focus is applied later; Enter must not reach whatever held focus before.
+        await focus_and_settle(button(form, "form-save-btn"))
         await pilot.press("enter")
         await wait_until(lambda: not form.has_class("-open"), what="Settings save handler finished")
         await drain_workers(env.app)

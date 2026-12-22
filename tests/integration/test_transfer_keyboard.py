@@ -11,7 +11,7 @@ from aws_tui.ui.widgets.transfers_overlay import TransferRowWidget, TransfersOve
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from aws_tui.vm.file_manager.transfer_vm import TransferModel, TransferState
 from aws_tui.vm.messages import TransferCancelRequestedMessage
-from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, focus_and_settle, wait_until
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import seeded
 
@@ -31,6 +31,26 @@ def register_transfers(ctx, count=5):
         )
         for i in range(count)
     ]
+
+
+async def cancel_button(app, transfer):
+    """Wait until ``transfer``'s card shows its cancel button, then return it.
+
+    Cards mount from a refresh callback after the view model changes, and the
+    overlay is shown only after that mount, so one pause after ``register`` can
+    look before the card exists or while the overlay still refuses focus.
+    """
+
+    def find():
+        if app.query_one(TransfersOverlay).has_class("-hidden"):
+            return None
+        for row in app.query(TransferRowWidget):
+            if row.transfer_vm is transfer:
+                return next(iter(row.query(Button)), None)
+        return None
+
+    await wait_until(lambda: find() is not None, what=f"cancel button for {transfer.id}")
+    return find()
 
 
 async def open_controls(app, ctx, pilot):
@@ -116,10 +136,13 @@ async def test_cancel_button_activation_is_contained_in_actual_app(app_context_f
         await pilot.pause()
         pane = app._focused_file_pane()
         transfers = register_transfers(ctx, 2)
-        await pilot.pause()
-        row = next(row for row in app.query(TransferRowWidget) if row.transfer_vm is transfers[1])
-        row.query_one(Button).focus()
+        await focus_and_settle(await cancel_button(app, transfers[1]))
         await pilot.press(key)
+        await wait_until(
+            lambda: transfers[1].state is TransferState.CANCELLED,
+            what="the focused card's transfer cancels",
+        )
+        # Give a leaked key the same chance as before to reach the pane.
         await pilot.pause()
         assert transfers[1].state is TransferState.CANCELLED
         assert transfers[0].state is TransferState.RUNNING
@@ -208,8 +231,8 @@ async def test_transfer_command_obeys_custom_binding_and_discovery(app_context_f
     async with app.run_test(size=(120, 40)) as pilot:
         await drain_workers(app)
         await pilot.pause()
-        register_transfers(ctx, 1)
-        await pilot.pause()
+        (transfer,) = register_transfers(ctx, 1)
+        await cancel_button(app, transfer)
         row = next(
             row
             for row in app._project_discovery_actions(app._capture_discovery_origin())
@@ -217,7 +240,10 @@ async def test_transfer_command_obeys_custom_binding_and_discovery(app_context_f
         )
         assert row.effective_keys == ("f8",)
         await pilot.press("f8")
-        await pilot.pause()
+        await wait_until(
+            lambda: isinstance(app.focused, Button) and app.focused.has_class("transfer-cancel"),
+            what="the custom key enters transfer controls",
+        )
         assert isinstance(app.focused, Button)
         assert app.focused.has_class("transfer-cancel")
         await pilot.press("escape")
@@ -320,12 +346,10 @@ async def test_completion_during_focus_change_cannot_activate_underlying_folder(
         await pilot.pause()
         pane = app._focused_file_pane()
         transfers = register_transfers(ctx, 2)
-        await pilot.pause()
-        row = next(row for row in app.query(TransferRowWidget) if row.transfer_vm is transfers[0])
-        button = row.query_one(Button)
+        button = await cancel_button(app, transfers[0])
         app.set_focus(button)
         if settled:
-            await pilot.pause()
+            await wait_until(lambda: button.has_focus, what="the cancel button takes focus")
             assert button.has_focus
         else:
             assert app.focused is button

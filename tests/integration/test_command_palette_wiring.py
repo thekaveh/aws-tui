@@ -1543,6 +1543,7 @@ async def test_hosted_emr_inert_targets_are_omitted_and_restore_focus(tmp_path, 
     from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import JobRunLogsPane
     from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane
     from aws_tui.ui.widgets.help_modal import HelpActionRow, HelpModal
+    from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 
     ctx = build_app_context(config_dir=tmp_path, cache_dir=tmp_path, demo=True)
     app = AwsTuiApp(ctx)
@@ -1565,12 +1566,25 @@ async def test_hosted_emr_inert_targets_are_omitted_and_restore_focus(tmp_path, 
                 vm.job_run_logs.set_target(None, None, None)
                 control = app.query_one(JobRunLogsPane)
             control.focus()
-            await pilot.pause()
-            slot = ctx.focus_coordinator.focused_slot
             # The details pane forwards focus to its keyboard-scrollable body.
             expected_focus = (
                 control.query_one("#detail-body", VerticalScroll) if target == "detail" else control
             )
+            # The page projects the focused pane's slot when DescendantFocus reaches it,
+            # which is later than the focus change itself.
+            expected_slot = {
+                "detail": FocusSlot.EMR_DETAIL,
+                "empty-runs": FocusSlot.EMR_RUNS,
+                "empty-logs": FocusSlot.EMR_LOGS,
+            }[target]
+            await wait_until(
+                lambda: (
+                    app.focused is expected_focus
+                    and ctx.focus_coordinator.focused_slot is expected_slot
+                ),
+                what=f"focus and its slot settled on the {target} pane",
+            )
+            slot = ctx.focus_coordinator.focused_slot
             assert app.focused is expected_focus
             await pilot.press("question_mark")
             await wait_until(lambda: isinstance(app.screen, HelpModal), what="inert EMR Help")
