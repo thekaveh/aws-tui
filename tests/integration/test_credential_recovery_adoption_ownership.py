@@ -11,7 +11,7 @@ import pytest
 from textual.widgets import TextArea
 
 from aws_tui.vm.athena.page_vm import AthenaPageVM
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.integration.test_credential_recovery import _mount_athena_for_recovery
 from tests.integration.test_glue_page import open_service
 from tests.unit.vm.athena.test_page_vm import PageClient
@@ -67,7 +67,7 @@ async def test_recovery_retains_editor_input_during_outgoing_setup_drain(
         await app.workers.wait_for_complete(list(app.workers._workers))
         await pilot.pause()
         ctx.root_vm.services_menu.switch_service_command.execute("athena")
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         await wait_until(
             lambda: (
                 isinstance(ctx.root_vm.content_host.current, AthenaPageVM)

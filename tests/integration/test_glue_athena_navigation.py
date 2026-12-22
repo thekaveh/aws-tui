@@ -32,7 +32,7 @@ from aws_tui.vm.messages import (
     OpenS3LocationRequest,
 )
 from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
-from tests.helpers import drain_workers, seed_athena_sql, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, seed_athena_sql, wait_until
 
 SERVICE_SETUP_TIMEOUT_SECONDS = 30
 
@@ -350,7 +350,7 @@ async def test_glue_prefills_before_athena_setup_completes(
                 client.calls.clear()
 
                 await _invoke(app, "glue.query_in_athena")
-                await asyncio.wait_for(setup_started.wait(), timeout=1)
+                await asyncio.wait_for(setup_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 await pilot.pause()
 
                 page = ctx.root_vm.content_host.current
@@ -1190,7 +1190,7 @@ async def test_superseded_table_handoff_is_one_serialized_transaction(
             )
             app._table_navigation_generation = 1
             old = asyncio.create_task(app._open_table_request(old_request, 1))
-            await asyncio.wait_for(pause_started.wait(), timeout=2)
+            await asyncio.wait_for(pause_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             if newer_result == "missing":
                 newer_ref = TableRef(
@@ -1341,7 +1341,7 @@ async def test_user_navigation_supersedes_inflight_table_handoff(
                     )
                 )
             )
-            await asyncio.wait_for(pause_started.wait(), timeout=2)
+            await asyncio.wait_for(pause_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             ctx.root_vm.services_menu.switch_service_command.execute(selected_service)
             release_pause.set()
@@ -1561,7 +1561,7 @@ async def test_user_navigation_claim_during_table_rollback_always_wins(
                     )
                 )
             )
-            await asyncio.wait_for(open_started.wait(), timeout=3)
+            await asyncio.wait_for(open_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             navigation = next(iter(app._table_navigation_tasks))
             rollback_active = True
             navigation.cancel()
@@ -1571,7 +1571,9 @@ async def test_user_navigation_claim_during_table_rollback_always_wins(
             owner = app._service_navigation_owner
             assert owner is not None
             assert owner[0] == "external"
-            await asyncio.wait_for(external_navigation_started.wait(), timeout=3)
+            await asyncio.wait_for(
+                external_navigation_started.wait(), timeout=EVENT_TIMEOUT_SECONDS
+            )
             release_rollback.set()
             await asyncio.wait_for(
                 _wait_for_service_setup(ctx, app, pilot),
@@ -1635,7 +1637,7 @@ async def test_shutdown_closes_navigation_intake_before_first_drain_returns(
             )
 
             shutdown = asyncio.create_task(app._aws_tui_shutdown())
-            await asyncio.wait_for(first_drain_complete.wait(), timeout=2)
+            await asyncio.wait_for(first_drain_complete.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             ctx.hub.send(request)
             app._on_service_navigation_message(request)
             await asyncio.sleep(0)
@@ -1750,7 +1752,7 @@ async def test_table_handoff_rollback_restores_complete_athena_result_state(
                 )
             )
             if outcome != "failed":
-                await asyncio.wait_for(open_started.wait(), timeout=2)
+                await asyncio.wait_for(open_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 if outcome == "cancelled":
                     navigation = next(iter(app._table_navigation_tasks))
                     navigation.cancel()
@@ -1931,10 +1933,10 @@ async def test_table_handoff_rollback_survives_repeated_cancellation_and_restore
                     1,
                 )
             )
-            await asyncio.wait_for(open_started.wait(), timeout=2)
+            await asyncio.wait_for(open_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             navigation.cancel()
-            await asyncio.wait_for(rollback_started.wait(), timeout=2)
+            await asyncio.wait_for(rollback_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             navigation.cancel()
             navigation.cancel()
             release_rollback.set()
@@ -2022,10 +2024,10 @@ async def test_shutdown_drains_inflight_table_handoff_rollback(
                     )
                 )
             )
-            await asyncio.wait_for(open_started.wait(), timeout=2)
+            await asyncio.wait_for(open_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             navigation = next(iter(app._table_navigation_tasks))
             navigation.cancel()
-            await asyncio.wait_for(rollback_started.wait(), timeout=2)
+            await asyncio.wait_for(rollback_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             shutdown = asyncio.create_task(app._aws_tui_shutdown())
             await asyncio.sleep(0)

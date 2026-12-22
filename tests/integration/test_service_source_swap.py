@@ -26,7 +26,7 @@ from aws_tui.services.glue import GlueClientProtocol, GlueService
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.glue.page import GluePage
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.unit.vm.glue._fake_glue import seeded_glue
 
 
@@ -411,7 +411,7 @@ async def test_cancelled_source_switch_during_teardown_restores_previous_source(
             rebuild = asyncio.create_task(
                 app._rebuild_single_context_source("emr-serverless", target)
             )
-            await asyncio.wait_for(shutdown_started.wait(), timeout=1)
+            await asyncio.wait_for(shutdown_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             rebuild.cancel()
             release_shutdown.set()
@@ -473,11 +473,11 @@ async def test_cancelled_source_mount_durably_restores_previous_source(tmp_path:
             rebuild = asyncio.create_task(
                 app._rebuild_single_context_source("emr-serverless", target)
             )
-            await asyncio.wait_for(target_mount_started.wait(), timeout=1)
+            await asyncio.wait_for(target_mount_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert ctx.root_vm.active_connection == target
 
             rebuild.cancel()
-            await asyncio.wait_for(rollback_mount_started.wait(), timeout=1)
+            await asyncio.wait_for(rollback_mount_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             rebuild.cancel()
             rebuild.cancel()
             await asyncio.sleep(0)
@@ -593,7 +593,7 @@ async def test_glue_source_picker_restores_active_source_when_target_disappears(
             await pilot.press("enter")
             await pilot.pause()
             await pilot.press("down", "enter")
-            await asyncio.wait_for(handled.wait(), timeout=1)
+            await asyncio.wait_for(handled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await wait_until(
                 lambda: (
                     accepted == [("dev", "us-east-1", False)]

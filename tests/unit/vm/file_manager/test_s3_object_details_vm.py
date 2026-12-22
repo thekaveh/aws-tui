@@ -29,6 +29,7 @@ from aws_tui.vm.file_manager.s3_object_details_vm import (
     S3ObjectDetailsState,
     S3ObjectDetailsVM,
 )
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.s3_object_details_support import DetailsInMemoryFS, DetailsReadBarrier
 
 SECRET_ERROR = "https://user:secret@example.com/?X-Amz-Signature=signature token=hidden"
@@ -94,7 +95,7 @@ def fields(vm: S3ObjectDetailsVM) -> dict[str, ObjectDetailField]:
 
 
 async def wait(event: asyncio.Event) -> None:
-    await asyncio.wait_for(event.wait(), timeout=1)
+    await asyncio.wait_for(event.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
 
 async def load(vm: S3ObjectDetailsVM) -> None:

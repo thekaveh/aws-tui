@@ -30,7 +30,7 @@ from aws_tui.vm.athena.page_vm import AthenaPageSnapshot, AthenaPageVM
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
 from aws_tui.vm.messages import OpenS3LocationRequest
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 
 _HOSTILE_S3_URIS = [
     pytest.param(
@@ -1008,7 +1008,7 @@ async def test_result_handoff_cancellation_restores_prior_athena_state(
 
             monkeypatch.setattr(PaneVM, "navigate_to", pause_navigation)
             handoff = asyncio.create_task(app._open_s3_location_request(_result_request()))
-            await asyncio.wait_for(navigation_started.wait(), timeout=2)
+            await asyncio.wait_for(navigation_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             handoff.cancel()
             with pytest.raises(asyncio.CancelledError):

@@ -13,7 +13,7 @@ from aws_tui.domain.sync_plan import SyncComparison
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.sync import SyncModal
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, focus_and_settle, wait_until
 from tests.integration.test_recursive_upload import button, select_folder
 from tests.s3_versions_support import ReadGate
 from tests.unit.vm.file_manager.test_sync_vm import SyncFS
@@ -254,7 +254,7 @@ async def test_cost_notice_is_painted_before_default_payload_comparison(app_cont
         await pilot.press("ctrl+k", *"Sync folder to S3", "enter")
         await wait_until(lambda: isinstance(app.screen, SyncModal), what="sync review mounted")
         try:
-            await asyncio.wait_for(gate.entered.wait(), 3)
+            await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
             await pilot.pause()
             painted = unescape(app.export_screenshot()).replace("\xa0", " ")
             assert "costs" in painted

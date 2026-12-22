@@ -12,6 +12,7 @@ import pytest
 from aws_tui.domain.filesystem import EntryKind, PathRef
 from aws_tui.domain.local_fs import LocalFS
 from aws_tui.domain.recursive_upload import UploadSourceChangedError
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 FILE = PathRef(("file",))
@@ -126,7 +127,7 @@ async def test_read_cancellation_is_not_flattened_to_a_source_error(source, monk
     monkeypatch.setattr(source, "inspect_upload_entry", held)
     stream = await source.read_upload_stream(FILE, expected=expected)
     task = asyncio.create_task(anext(stream))
-    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     release.set()
     with pytest.raises(asyncio.CancelledError):

@@ -15,7 +15,12 @@ from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.config_store import ConfigStore
 from aws_tui.infra.keychain import InMemoryKeychain, app_keychain_service
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
-from tests.helpers import DEFAULT_DRAIN_TIMEOUT_SECONDS, drain_workers, wait_until
+from tests.helpers import (
+    DEFAULT_DRAIN_TIMEOUT_SECONDS,
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    wait_until,
+)
 
 _MINIO_LOCAL_TOML = (
     "[connections.minio-local]\n"
@@ -671,7 +676,7 @@ async def test_settings_selection_during_boot_replays_after_boot_mount(
 
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await asyncio.wait_for(started.wait(), timeout=2.0)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             from aws_tui.ui.widgets.dual_pane import DualPane
             from aws_tui.ui.widgets.settings_view import SettingsView
@@ -747,7 +752,7 @@ async def test_settings_selection_during_boot_mounts_without_waiting_for_boot_ch
 
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await asyncio.wait_for(started.wait(), timeout=2.0)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             from aws_tui.ui.widgets.dual_pane import DualPane
             from aws_tui.ui.widgets.settings_view import SettingsView
@@ -1168,7 +1173,7 @@ async def test_delayed_mount_recovery_does_not_overwrite_newer_content(
                 app.query_one("#content-host"),
                 FailingReplacement("failing", id="delayed-failure"),
             )
-            await asyncio.wait_for(recovery_started.wait(), timeout=1)
+            await asyncio.wait_for(recovery_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             await app._replace_content_widget(
                 app.query_one("#content-host"),

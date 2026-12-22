@@ -12,6 +12,7 @@ from aws_tui.domain.query import QueryContext
 from aws_tui.vm.athena.authoring_vm import AuthoringDocumentSnapshot
 from aws_tui.vm.athena.drafts_vm import valid_draft_session_snapshot
 from tests.athena_drafts_helpers import record, runtime_at
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.athena.test_authoring_vm import yes
 from tests.unit.vm.athena.test_page_authoring import close, make
 
@@ -257,7 +258,7 @@ async def test_pending_table_discovery_never_saves_generated_sql_in_old_origin(
 
         monkeypatch.setattr(page, "_ensure_database_loaded", gated)
         task = asyncio.create_task(page.open_table(target("analytics"), confirm=yes))
-        await asyncio.wait_for(entered.wait(), timeout=2)
+        await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         # A real flush forces pending autosave captures without a timing guess.
         await page._draft_session.flush(deadline=asyncio.get_running_loop().time() + 2)
         assert previous in store.list().records

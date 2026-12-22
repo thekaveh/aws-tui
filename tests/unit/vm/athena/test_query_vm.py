@@ -42,6 +42,7 @@ from aws_tui.infra.crash_dump import CrashDump
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.athena.query_vm import AthenaQueryVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 _CONTEXT = QueryContext(
     "prod-west",
@@ -674,7 +675,7 @@ async def test_cancelled_context_transition_finishes_remote_stop_and_clears_busy
     vm = make_query_vm(fake)
     vm.set_sql("SELECT 1")
     execution = asyncio.create_task(vm.execute())
-    await asyncio.wait_for(fake.poll_started.wait(), timeout=1)
+    await asyncio.wait_for(fake.poll_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     replacement = QueryContext(
         "prod-west",
         "us-west-2",
@@ -683,7 +684,7 @@ async def test_cancelled_context_transition_finishes_remote_stop_and_clears_busy
         "other_database",
     )
     transition = asyncio.create_task(vm.set_context(replacement))
-    await asyncio.wait_for(fake.stop_started.wait(), timeout=1)
+    await asyncio.wait_for(fake.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     transition.cancel()
     await asyncio.sleep(0)
@@ -815,7 +816,7 @@ async def test_cancel_then_dispose_keeps_submission_finalizer_without_stale_publ
         )
     )
     execution = asyncio.create_task(vm.execute())
-    await asyncio.wait_for(fake.start_started.wait(), timeout=1)
+    await asyncio.wait_for(fake.start_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     submission_task = vm._submission_task
     assert submission_task is not None
 
@@ -833,7 +834,7 @@ async def test_cancel_then_dispose_keeps_submission_finalizer_without_stale_publ
     fake.release_start.set()
     await asyncio.wait_for(fake.drain_remote_tasks(), timeout=1)
     if start_error is None:
-        await asyncio.wait_for(fake.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(fake.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     else:
         await _wait_until(lambda: submission_task.done() and not submission_task._log_traceback)
     exception_retrieved = start_error is None or (
@@ -960,7 +961,7 @@ async def test_stale_accepted_stop_failure_in_new_context_is_retried_by_shutdown
         )
     )
     execution = asyncio.create_task(vm.execute())
-    await asyncio.wait_for(fake.stop_started.wait(), timeout=1)
+    await asyncio.wait_for(fake.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     replacement_task = asyncio.create_task(vm.set_context(replacement))
     await _wait_until(lambda: vm.context == replacement)
@@ -1904,7 +1905,7 @@ async def test_cancelled_query_cancel_drains_retained_stop_and_releases_handoff(
     execution = asyncio.create_task(vm.execute())
     cancellation: asyncio.Task[None] | None = None
     try:
-        await asyncio.wait_for(fake.poll_started.wait(), timeout=1)
+        await asyncio.wait_for(fake.poll_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         fake.stop_error = AuthRequiredError("fixture authentication expired")
         await vm.set_context(replace(_CONTEXT, workgroup="other"))
         await execution
@@ -1914,10 +1915,10 @@ async def test_cancelled_query_cancel_drains_retained_stop_and_releases_handoff(
         fake.poll_started.clear()
         fake.gate_retained_stop = True
         execution = asyncio.create_task(vm.execute())
-        await asyncio.wait_for(fake.poll_started.wait(), timeout=1)
+        await asyncio.wait_for(fake.poll_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         cancellation = asyncio.create_task(vm.cancel())
-        await asyncio.wait_for(fake.retained_stop_started.wait(), timeout=1)
+        await asyncio.wait_for(fake.retained_stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         cancellation.cancel()
         await asyncio.sleep(0)
         # VMx retires command admission promptly; lifecycle cleanup retains its lock.

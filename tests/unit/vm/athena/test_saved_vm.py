@@ -13,6 +13,7 @@ from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.athena._pager_compat import SnapshotTokenPager, seed_token_pager
 from aws_tui.vm.athena.saved_vm import AthenaSavedVM, SavedQueryKind
 from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 class SavedClient:
@@ -459,7 +460,9 @@ async def test_workgroup_replacement_cancels_and_retains_prepared_detail_until_d
 
     vm.replace_workgroup("engineering")
     try:
-        await asyncio.wait_for(client.prepared_detail_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(
+            client.prepared_detail_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS
+        )
 
         assert client.prepared_detail_cancelled.is_set()
         assert not selection.done()
@@ -487,7 +490,9 @@ async def test_saved_shutdown_cancels_and_drains_prepared_detail_request() -> No
 
     shutdown = asyncio.create_task(vm.shutdown())
     try:
-        await asyncio.wait_for(client.prepared_detail_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(
+            client.prepared_detail_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS
+        )
 
         assert client.prepared_detail_cancelled.is_set()
         assert not shutdown.done()

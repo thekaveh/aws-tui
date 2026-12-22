@@ -16,7 +16,7 @@ from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import EntryKind, FileEntry, PathRef, ProviderError
 from aws_tui.ui.widgets.pane import Pane
 from aws_tui.vm.file_manager.pane_vm import PaneState
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -119,12 +119,14 @@ async def test_quit_is_handled_while_s3_listing_is_blocked(
         quit_press: asyncio.Task[None] | None = None
         quit_before_release = False
         try:
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             quit_press = asyncio.create_task(pilot.press("q"))
             try:
-                await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
+                await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 quit_before_release = True
-                await asyncio.wait_for(provider.list_cancelled.wait(), timeout=2.0)
+                await asyncio.wait_for(
+                    provider.list_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS
+                )
             except TimeoutError:
                 pass
         finally:
@@ -135,7 +137,7 @@ async def test_quit_is_handled_while_s3_listing_is_blocked(
                 presses.append(quit_press)
             await asyncio.wait_for(asyncio.gather(*presses, return_exceptions=True), timeout=5.0)
 
-        await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
+        await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert quit_before_release, (
             f"q was not handled while S3 {listing_key!r} awaited its listing; "
             "input dispatch remained blocked until the provider gate was released"
@@ -161,9 +163,9 @@ async def test_superseded_refresh_cannot_publish_cancellation_resistant_result(
         provider.block_listing = True
         try:
             await pilot.press("r")
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await pilot.press("r")
-            await asyncio.wait_for(provider.list_cancelled.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await wait_until(
                 lambda: [entry.entry.name for entry in pane.vm.entries] == ["new.txt"],
                 what="latest refresh result",
@@ -221,7 +223,7 @@ async def test_repeated_enter_during_listing_cannot_activate_an_old_invisible_ro
         provider.block_listing = True
         try:
             await pilot.press("enter")
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert pane.vm.path == PathRef(("folder",))
             assert pane.vm.state is PaneState.LOADING
             await pilot.press("enter")
@@ -259,7 +261,7 @@ async def test_source_swap_preserves_opposite_pane_inflight_listing(
         provider.block_listing = True
         try:
             await pilot.press("r")
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert right.vm.state is PaneState.LOADING
             await pilot.press("shift+tab")
             await wait_until(
@@ -330,10 +332,10 @@ async def test_repeat_source_switch_cancels_the_loading_replacement(
         provider.block_listing = True
         try:
             await pilot.press("S")
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert right.vm.provider is provider
             await pilot.press("S")
-            await asyncio.wait_for(provider.list_cancelled.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await wait_until(
                 lambda: right.vm.provider is not provider and right.vm.state is PaneState.IDLE,
                 what="second source intent completes without the old listing",
@@ -364,9 +366,9 @@ async def test_source_or_service_swap_drains_interactive_listing_cleanup(
         switch_press: asyncio.Task[None] | None = None
         try:
             await pilot.press("r")
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             switch_press = asyncio.create_task(pilot.press(switch_key))
-            await asyncio.wait_for(provider.list_cancelled.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert pane.vm.provider is provider
             assert dual.status is not ConstructionStatus.DISPOSED
             assert dual._refresh_tasks

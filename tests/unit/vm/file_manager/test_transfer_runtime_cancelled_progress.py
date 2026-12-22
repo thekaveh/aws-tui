@@ -17,6 +17,7 @@ from aws_tui.vm.credential_recovery import connection_history_identity
 from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
 from aws_tui.vm.file_manager.transfer_vm import TransferState
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 @pytest.mark.asyncio
@@ -70,9 +71,9 @@ async def test_cancelled_evicted_row_stays_terminal_during_late_provider_progres
 
     task = asyncio.create_task(owner())
     try:
-        await asyncio.wait_for(started.wait(), 3)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         vm.cancel(ids[0])
-        await asyncio.wait_for(cancelled.wait(), 3)
+        await asyncio.wait_for(cancelled.wait(), EVENT_TIMEOUT_SECONDS)
         assert vm.active_count == 0
         assert (
             next(row for row in vm.transfers if row.id == ids[0]).state is TransferState.CANCELLED
@@ -82,7 +83,7 @@ async def test_cancelled_evicted_row_stays_terminal_during_late_provider_progres
         assert len(vm.finished) == 100
         assert not any(row.id == ids[0] for row in vm.transfers)
         late.set()
-        await asyncio.wait_for(emitted.wait(), 3)
+        await asyncio.wait_for(emitted.wait(), EVENT_TIMEOUT_SECONDS)
         assert not task.done()
         assert vm.active_count == 0
         assert not any(row.id == ids[0] for row in vm.transfers)

@@ -11,7 +11,7 @@ from vmx import NULL_DISPATCHER, ComponentVM, ConstructionStatus
 
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.content_host_vm import ContentHostVM
-from tests.helpers import new_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, new_hub
 
 
 def _component() -> ComponentVM:
@@ -278,7 +278,7 @@ async def test_set_content_does_not_block_on_slow_setup() -> None:
     assert host.current is vm
     assert host.current_id == "s3"
     # The setup task is scheduled and has started running.
-    await asyncio.wait_for(setup_started.wait(), timeout=1.0)
+    await asyncio.wait_for(setup_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     # Release the task so dispose cleans up cleanly.
     release_setup.set()
     if host._setup_task is not None:
@@ -372,7 +372,7 @@ async def test_concurrent_content_swaps_are_last_request_wins() -> None:
     first = _component()
     second = _component()
     first_swap = asyncio.create_task(host.set_content(first, service_id="first"))
-    await asyncio.wait_for(first_shutdown_started.wait(), timeout=1)
+    await asyncio.wait_for(first_shutdown_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     second_swap = asyncio.create_task(host.set_content(second, service_id="second"))
 
     try:
@@ -508,10 +508,10 @@ async def test_destruct_cancels_pending_setup_task() -> None:
     host = _build()
     vm = _SlowSetupVM()
     await host.set_content(cast("ComponentVM", vm), service_id="s3")
-    await asyncio.wait_for(setup_started.wait(), timeout=1.0)
+    await asyncio.wait_for(setup_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     host.destruct()
-    await asyncio.wait_for(setup_cancelled.wait(), timeout=1.0)
+    await asyncio.wait_for(setup_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     assert host._setup_task is None
     assert vm.status == ConstructionStatus.DESTRUCTED
@@ -556,7 +556,7 @@ async def test_set_content_cancels_prior_setup_task_on_swap() -> None:
     await asyncio.sleep(0)
     second = _component()
     await host.set_content(second, service_id="ec2")
-    await asyncio.wait_for(first_was_cancelled.wait(), timeout=1.0)
+    await asyncio.wait_for(first_was_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     assert host.current is second
     host.dispose()
 

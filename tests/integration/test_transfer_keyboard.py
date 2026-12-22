@@ -11,7 +11,7 @@ from aws_tui.ui.widgets.transfers_overlay import TransferRowWidget, TransfersOve
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from aws_tui.vm.file_manager.transfer_vm import TransferModel, TransferState
 from aws_tui.vm.messages import TransferCancelRequestedMessage
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import seeded
 
@@ -141,7 +141,7 @@ async def test_keyboard_cancel_stops_actual_controlled_copy_worker(app_context_f
         await drain_workers(app)
         await pilot.pause()
         await pilot.press("c", "enter")
-        await asyncio.wait_for(fs.read_started.wait(), 2)
+        await asyncio.wait_for(fs.read_started.wait(), EVENT_TIMEOUT_SECONDS)
         target = next(
             t
             for t in ctx.transfers_vm.transfers
@@ -150,7 +150,7 @@ async def test_keyboard_cancel_stops_actual_controlled_copy_worker(app_context_f
         spectator = register_transfers(ctx, 1)[0]
         await open_controls(app, ctx, pilot)
         await pilot.press("enter")
-        await asyncio.wait_for(fs.read_cancelled.wait(), 2)
+        await asyncio.wait_for(fs.read_cancelled.wait(), EVENT_TIMEOUT_SECONDS)
         await wait_until(
             lambda: target.state is TransferState.CANCELLED, what="real transfer cancels"
         )

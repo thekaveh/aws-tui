@@ -10,6 +10,7 @@ from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.messages import ConnectionListChangedMessage
 from aws_tui.vm.workspace_panes import capture_pane_target
 from aws_tui.workspace_restore import prepare_file_bookmark, retire_workspace_candidate
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.services.s3.test_workspace_candidate import connection, local, make_service, remote
 
 
@@ -43,7 +44,7 @@ async def test_deferred_companion_has_honest_loading_state(tmp_path):
     try:
         assert resolver.calls == 0
         stage.recovery.commit_selection()
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         pane = stage.recovery.vm.right
         assert pane.state is PaneState.LOADING, (
             f"held companion read is presented as {pane.state}: {pane.viewmodel}"
@@ -77,7 +78,7 @@ async def test_deferred_companion_source_event_aba_invalidates_old_stage(tmp_pat
         stage.recovery.commit_selection()
         pane = stage.recovery.vm.right
         before = pane.provider
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         resolver.source = replace(original, profile="other-synthetic-profile")
         service._hub.send(ConnectionListChangedMessage(names=(original.name,), change="updated"))
         resolver.source = original
@@ -112,7 +113,7 @@ async def test_deferred_companion_does_not_overwrite_newer_pane_input(tmp_path, 
     try:
         stage.recovery.commit_selection()
         pane = stage.recovery.vm.right
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         if newer_input == "source":
             replacement = service.build_local_provider()
             await pane.swap_provider(
@@ -209,7 +210,7 @@ async def test_deferred_companion_current_route_revalidation_is_scoped(tmp_path,
         stage.recovery.commit_selection()
         pane = stage.recovery.vm.right
         before = pane.provider
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         if change == "current_binding":
             resolver.source = replace(original, profile="new-synthetic-profile")
         else:
@@ -251,10 +252,10 @@ async def test_deferred_metadata_cleanup_drains_and_restores_unavailable_state(t
     shutdown = None
     try:
         stage.recovery.commit_selection()
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         assert dual.right.state is PaneState.LOADING
         shutdown = asyncio.create_task(dual.shutdown())
-        await asyncio.wait_for(cleanup.wait(), 3)
+        await asyncio.wait_for(cleanup.wait(), EVENT_TIMEOUT_SECONDS)
         for _ in range(2):
             shutdown.cancel()
             await asyncio.sleep(0)

@@ -24,6 +24,7 @@ from aws_tui import __version__
 from aws_tui.infra.config_store import ConfigStore
 from aws_tui.infra.log_sink import LogSink
 from aws_tui.vm.chrome.toast_stack_vm import ToastStackVM
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 def test_package_imports() -> None:
@@ -632,7 +633,7 @@ async def test_app_shutdown_waits_for_host_after_cancellation() -> None:
     )
 
     shutdown_task = asyncio.create_task(app._aws_tui_shutdown())
-    await asyncio.wait_for(shutdown_started.wait(), timeout=1.0)
+    await asyncio.wait_for(shutdown_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     shutdown_task.cancel()
     await asyncio.sleep(0)
 

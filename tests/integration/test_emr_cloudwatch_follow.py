@@ -18,7 +18,7 @@ from aws_tui.ui.widgets.emr_serverless.log_filter_modal import LogFilterModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.nav_row import NavRow
 from aws_tui.vm.emr_serverless.job_run_logs_vm import LogsState
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 
 
 async def _drain(app):
@@ -200,7 +200,7 @@ async def test_leaving_service_waits_for_blocked_follow_cleanup(tmp_path: Path, 
             blocked_client = BlockedClientRead()
             monkeypatch.setattr(fake, "read_cloudwatch_events", blocked_client)
             await pilot.press("alt+ctrl+l")
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
             assert old_logs.following
             rows = {
                 r.id: r for r in app._project_discovery_actions(app._capture_discovery_origin())
@@ -210,7 +210,7 @@ async def test_leaving_service_waits_for_blocked_follow_cleanup(tmp_path: Path, 
             # Navigate away while cleanup deliberately awaits an event.
             row = next(row for row in app.query(NavRow) if row.descriptor_id == "s3")
             await pilot.click(row)
-            await asyncio.wait_for(cleanup_started.wait(), 2)
+            await asyncio.wait_for(cleanup_started.wait(), EVENT_TIMEOUT_SECONDS)
             assert not closed.is_set()
             release.set()
             await _drain(app)

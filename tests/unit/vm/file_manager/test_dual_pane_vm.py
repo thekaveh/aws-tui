@@ -24,7 +24,7 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
-from tests.helpers import active_journals, new_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, active_journals, new_hub
 
 
 async def _astream(payload: bytes) -> AsyncIterator[bytes]:
@@ -297,7 +297,7 @@ async def test_dual_queued_cancel_marks_journal_aborted_immediately(
         monkeypatch.setattr(dp._journal, "mark_aborted", record_abort)
         hub.send(TransferCancelRequestedMessage(transfer_id=queued_id))
 
-        await asyncio.wait_for(aborted.wait(), 2)
+        await asyncio.wait_for(aborted.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         unfinished_ids = {
             path.stem
             for path in active_journals(dp._journal)  # type: ignore[attr-defined]
@@ -417,7 +417,7 @@ async def test_dual_copy_across_cancel_event_interrupts_in_flight_copy(
             if cancel_events:
                 break
         assert cancel_events, "copy_across never populated the cancel events"
-        await asyncio.wait_for(left_provider.read_started.wait(), timeout=2.0)
+        await asyncio.wait_for(left_provider.read_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         # Fire the cancel-request as if the user clicked the chip.
         transfer_id = next(iter(cancel_events.keys()))
@@ -516,7 +516,7 @@ async def test_dual_copy_across_outer_cancellation_aborts_current_journal(
         dp.left.enter_multiselect_command.execute()
         dp.left.toggle_select_command.execute()
         copy_task = asyncio.create_task(dp.copy_across())
-        await asyncio.wait_for(left_provider.read_started.wait(), timeout=2.0)
+        await asyncio.wait_for(left_provider.read_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         copy_task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -712,9 +712,9 @@ async def test_dual_dispose_cancels_owned_refresh_tasks(tmp_path: Path) -> None:
     dp.right.refresh = _blocking_refresh  # type: ignore[method-assign]
 
     dp._schedule_owned_refresh(dp.right)
-    await asyncio.wait_for(refresh_started.wait(), timeout=2.0)
+    await asyncio.wait_for(refresh_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     dp.dispose()
-    await asyncio.wait_for(refresh_cancelled.wait(), timeout=2.0)
+    await asyncio.wait_for(refresh_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
 
 @pytest.mark.asyncio

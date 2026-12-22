@@ -14,6 +14,7 @@ from botocore.exceptions import ClientError
 from aws_tui.domain.filesystem import ConflictError, PathRef, PermissionDeniedError
 from aws_tui.domain.recursive_upload import UploadPlanError
 from aws_tui.domain.s3_fs import S3FS
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 KEY = PathRef(("literal", "file"))
@@ -163,9 +164,9 @@ async def test_repeated_cancel_drains_body_and_gated_client_cleanup(monkeypatch)
     monkeypatch.setattr(fs, "_client", held_context)
     task = asyncio.create_task(fs.read_sync_checksum(KEY, expected=expected))
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
-        await asyncio.wait_for(closing.wait(), 3)
+        await asyncio.wait_for(closing.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0)
         assert body.closed
@@ -204,7 +205,7 @@ async def test_first_cancellation_during_cleanup_still_drains_resource(monkeypat
         monkeypatch.setattr(fs, "_client", context)
     task = asyncio.create_task(fs.read_sync_checksum(KEY, expected=expected))
     try:
-        await asyncio.wait_for(closing.wait(), 3)
+        await asyncio.wait_for(closing.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0.01)
         assert not task.done()
@@ -231,7 +232,7 @@ async def test_client_entry_swallowing_cancel_cannot_start_get(monkeypatch):
     monkeypatch.setattr(fs, "_client", context)
     task = asyncio.create_task(fs.read_sync_checksum(KEY, expected=expected))
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0)
         release.set()
@@ -262,7 +263,7 @@ async def test_swallowed_exit_cancellation_starts_no_current_key_reobservation(m
     monkeypatch.setattr(fs, "_client", context)
     task = asyncio.create_task(fs.read_sync_checksum(KEY, expected=expected))
     try:
-        await asyncio.wait_for(closing.wait(), 3)
+        await asyncio.wait_for(closing.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0)
         release.set()
@@ -311,7 +312,7 @@ async def test_first_cancel_during_reobservation_exit_drains_that_client(monkeyp
     monkeypatch.setattr(fs, "_client", context)
     task = asyncio.create_task(fs.read_sync_checksum(KEY, expected=expected))
     try:
-        await asyncio.wait_for(closing.wait(), 3)
+        await asyncio.wait_for(closing.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0.01)
         assert not task.done()
@@ -338,7 +339,7 @@ async def test_current_head_swallowing_cancel_does_not_start_prefix_list(monkeyp
     client.list_objects_v2.reset_mock()
     task = asyncio.create_task(fs.read_sync_checksum(KEY, expected=expected))
     try:
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0)
         release.set()

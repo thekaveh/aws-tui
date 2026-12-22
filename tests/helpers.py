@@ -166,6 +166,19 @@ pyproject), so this helper's named diagnostic wins the race instead of losing
 it to a bare ``Failed: Timeout``.
 """
 
+EVENT_TIMEOUT_SECONDS = WAIT_UNTIL_TIMEOUT_SECONDS
+"""Bound for ``asyncio.wait_for`` on an event that the test expects to be set.
+
+Such an event (``started``, ``entered``, ``cancelled`` ...) is normally set
+within milliseconds. The bound only turns a missing event into a named
+``TimeoutError`` instead of a hang, so it can be generous: one to three
+seconds was too short on a loaded machine. It is the :func:`wait_until` bound
+for the same reason -- two failed waits still fit in pytest's 60s limit.
+
+Do not use it where the test proves that something does NOT happen. There the
+timeout is how long the test watches, and it stays a short literal.
+"""
+
 
 async def wait_until(
     predicate: Callable[[], bool],

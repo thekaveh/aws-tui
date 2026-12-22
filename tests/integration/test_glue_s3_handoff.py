@@ -25,6 +25,7 @@ from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.glue.page_vm import GluePageVM
 from aws_tui.vm.messages import OpenS3LocationRequest
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 async def _wait_for_service_setup(
@@ -402,10 +403,10 @@ async def test_overlapping_handoff_and_nav_mounts_are_serialized(
 
             monkeypatch.setattr(app, "_mount_service_view", observed_mount)
             ctx.hub.send(_handoff_request())
-            await asyncio.wait_for(first_mount_started.wait(), timeout=2)
+            await asyncio.wait_for(first_mount_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             ctx.root_vm.services_menu.switch_service_command.execute("glue")
-            await asyncio.wait_for(second_mount_started.wait(), timeout=2)
+            await asyncio.wait_for(second_mount_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             release_first_mount.set()
             await _wait_for_service_setup(ctx, app, pilot)
 
@@ -456,7 +457,7 @@ async def test_user_emr_navigation_supersedes_handoff_paused_during_root_switch(
                 pause_handoff_switch,
             )
             ctx.hub.send(_handoff_request())
-            await asyncio.wait_for(switch_started.wait(), timeout=2)
+            await asyncio.wait_for(switch_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             release_switch.set()
@@ -516,7 +517,7 @@ async def test_user_emr_navigation_supersedes_handoff_paused_during_rollback(
             )
             monkeypatch.setattr(app, "_mount_service_view", fail_handoff_mount)
             ctx.hub.send(_handoff_request())
-            await asyncio.wait_for(rollback_started.wait(), timeout=2)
+            await asyncio.wait_for(rollback_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             release_rollback.set()

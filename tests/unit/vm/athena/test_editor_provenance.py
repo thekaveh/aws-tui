@@ -10,7 +10,7 @@ from aws_tui.domain.query import QueryContext
 from aws_tui.infra.athena_draft_store import DraftPermit, DraftStoreResult, draft_id
 from aws_tui.vm.service_source_vm import ServiceSelectionStore
 from tests.athena_drafts_helpers import CTX, record, runtime_at
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.unit.vm.athena.test_draft_recovery import yes
 from tests.unit.vm.athena.test_page_vm import (
     PageClient,
@@ -408,7 +408,7 @@ async def test_draft_runtime_retirement_during_preflight_is_atomic(tmp_path):
         )
         client.gate = True
         restoring = asyncio.create_task(target.restore_snapshot(snapshot))
-        await asyncio.wait_for(entered.wait(), timeout=1)
+        await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await runtime.shutdown()
         release.set()
 

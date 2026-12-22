@@ -13,6 +13,7 @@ from aws_tui.domain.filesystem import ConflictError, EntryKind, FileEntry, PathR
 from aws_tui.domain.recursive_upload import UploadPlanError, UploadSourceChangedError
 from aws_tui.domain.s3_fs import S3FS, _s3_revision_token
 from aws_tui.domain.s3_upload import UploadPublication, UploadPublicationUnknownError
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 KEY = PathRef(("object",))
@@ -128,7 +129,7 @@ async def test_canceled_successful_publication_is_retained_without_delete(monkey
     task = asyncio.create_task(
         fs.write_upload_stream(KEY, payload(data), total_size=len(data), publication=receipt)
     )
-    await asyncio.wait_for(client.published.wait(), 1)
+    await asyncio.wait_for(client.published.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     client.release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -198,7 +199,7 @@ async def test_receipt_cannot_be_reused_while_first_source_read_is_pending(monke
         fs.write_upload_stream(KEY, source, total_size=5, publication=receipt)
     )
     try:
-        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         with pytest.raises(ConflictError, match="replayed"):
             await fs.write_upload_stream(KEY, payload(b""), total_size=0, publication=receipt)
         assert not client.calls

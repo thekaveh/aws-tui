@@ -49,7 +49,7 @@ from aws_tui.vm.athena.saved_vm import SavedQueryKind
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.messages import OpenGlueTableRequest, ServiceOperationFailedMessage
 from aws_tui.vm.service_source_vm import SelectionScope, ServiceSelectionStore
-from tests.helpers import record_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, record_hub
 
 _STATS = QueryStatistics(1, 1, 1, 1, 0, False)
 _COLUMN = ResultColumn("value", "integer", "NULLABLE")
@@ -1359,7 +1359,7 @@ async def test_table_resolution_owns_unresolved_source_editor_decision(monkeypat
             monkeypatch.setattr(candidate, "_ensure_catalog_loaded", gated_catalog)
         task = asyncio.create_task(candidate.open_table(missing, confirm=_accept_sql_replacement))
         if outcome == "cancelled":
-            await asyncio.wait_for(entered.wait(), timeout=2)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -2776,7 +2776,7 @@ async def test_context_change_during_history_result_load_cannot_switch_to_result
     await client.results_started.wait()
     await page.select_workgroup("analysts")
     try:
-        await asyncio.wait_for(client.results_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(client.results_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     finally:
         client.release_results.set()
         await opening
@@ -2847,7 +2847,7 @@ async def test_cancelled_history_result_load_cannot_switch_to_results() -> None:
     await client.results_started.wait()
     opening.cancel()
     try:
-        await asyncio.wait_for(client.results_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(client.results_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     finally:
         client.release_results.set()
         await asyncio.gather(opening, return_exceptions=True)
@@ -2880,7 +2880,9 @@ async def test_late_prepared_selection_after_page_termination_preserves_page_and
     else:
         terminal = asyncio.create_task(page.shutdown())
     try:
-        await asyncio.wait_for(client.prepared_detail_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(
+            client.prepared_detail_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS
+        )
         snapshot = (
             page.context,
             page.active_view,

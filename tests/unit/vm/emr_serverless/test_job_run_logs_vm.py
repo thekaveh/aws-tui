@@ -21,7 +21,7 @@ from aws_tui.domain.filesystem import (
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogsState
 from aws_tui.vm.file_manager.pane_vm import PaneState
-from tests.helpers import new_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, new_hub
 
 
 def _make() -> JobRunLogsVM:
@@ -139,7 +139,7 @@ async def test_shutdown_cancels_and_drains_blocked_log_stream(
     vm = _make()
     vm.set_target("app1", "run1", _LOG_URI)
     load = asyncio.create_task(vm.load())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await vm.shutdown()
     await load
@@ -877,7 +877,7 @@ async def test_a_target_switch_mid_list_drops_the_previous_runs_file_list(
 
     # Let run1's list_files start, then switch the pane to run2 while it is
     # still in flight.
-    await asyncio.wait_for(switched.wait(), timeout=2)
+    await asyncio.wait_for(switched.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     vm.set_target("app1", "run2", _LOG_URI)
     released.set()
     await asyncio.wait_for(load_task, timeout=2)

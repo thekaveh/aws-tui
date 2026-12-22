@@ -31,6 +31,7 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.local_fs import LocalFS
 from aws_tui.domain.s3_fs import S3FS
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 if sys.platform != "win32":
     import fcntl
@@ -806,7 +807,7 @@ async def test_cancelled_file_publish_failure_keeps_cancellation_primary() -> No
             PathRef.from_posix("/source"), PathRef.from_posix("/target")
         )
     )
-    await asyncio.wait_for(dst.publish_started.wait(), timeout=1)
+    await asyncio.wait_for(dst.publish_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     copy.cancel()
     copy.cancel()
@@ -873,7 +874,7 @@ async def test_cancelled_stage_cleanup_failure_keeps_cancellation_primary() -> N
             PathRef.from_posix("/source"), PathRef.from_posix("/target")
         )
     )
-    await asyncio.wait_for(dst.cleanup_started.wait(), timeout=1)
+    await asyncio.wait_for(dst.cleanup_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     copy.cancel()
     copy.cancel()
@@ -2726,7 +2727,7 @@ async def test_failed_publication_retry_cleans_its_owned_stage(tmp_path: Path, p
         )
     )
     if phase == "ownership":
-        await asyncio.wait_for(destination.started.wait(), 2)
+        await asyncio.wait_for(destination.started.wait(), EVENT_TIMEOUT_SECONDS)
         copying.cancel()
         destination.release.set()
         with pytest.raises(asyncio.CancelledError):
@@ -2766,7 +2767,7 @@ async def test_cancelled_container_verification_removes_the_empty_claim(
             PathRef(("source",)), PathRef(("copied",))
         )
     )
-    await asyncio.wait_for(destination.started.wait(), 2)
+    await asyncio.wait_for(destination.started.wait(), EVENT_TIMEOUT_SECONDS)
     copying.cancel()
     destination.release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -2796,7 +2797,7 @@ async def test_cancelled_directory_claim_is_registered_before_cleanup(tmp_path: 
             PathRef(("source",)), PathRef(("copied",))
         )
     )
-    await asyncio.wait_for(destination.started.wait(), 2)
+    await asyncio.wait_for(destination.started.wait(), EVENT_TIMEOUT_SECONDS)
     copying.cancel()
     await asyncio.sleep(0)
     destination.release.set()

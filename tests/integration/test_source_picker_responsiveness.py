@@ -9,7 +9,7 @@ import pytest
 
 from aws_tui.composition import build_app_context
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.integration.test_glue_athena_navigation import _open_service, _wait_for_service_setup
 from tests.integration.test_s3_action_responsiveness import _isolate_runtime_paths, _QuitObservedApp
 
@@ -44,7 +44,7 @@ async def test_source_picker_waiting_for_navigation_does_not_block_quit(
             )
             quit_press = asyncio.create_task(pilot.press("q"))
             try:
-                await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
+                await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 handled_before_release = True
             except TimeoutError:
                 pass
