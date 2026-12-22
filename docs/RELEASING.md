@@ -144,8 +144,8 @@ promotion source locally and record its commit and results in the PR. If
     `demo-shared` remains a scoped access-denied state.
 
 - **Glue/Athena/Iceberg release smoke.** On `demo-dev`, open
-    `dev_analytics.dev_events_iceberg` in Glue. Inspect Snapshots, History,
-    Manifests, Files, Partitions, and References. Select snapshot `4201` and press `Shift+V`. Verify Athena is mounted under the same connection and region with `FOR VERSION AS OF 4201 LIMIT 5` in the editor. Verify that no query starts automatically.
+    `dev_analytics.dev_events_iceberg` in Glue. Inspect the **Snaps**, **Hist**,
+    **Mnfst**, **Files**, **Parts** and **Refs** tabs. Select snapshot `4201` and press `Shift+V`. Verify Athena is mounted under the same connection and region with `FOR VERSION AS OF 4201 LIMIT 5` in the editor. Verify that no query starts automatically.
 
     Execute explicitly with `Ctrl+Enter`, compare displayed rows
     with the downloaded CSV, and hand the artifact to S3. Verify **Open query table in
