@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 from typing import cast
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Button
+from textual.containers import VerticalScroll
+from textual.widget import Widget
+from textual.widgets import Button, Static
 from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.ui.widgets.transfers_overlay import TransferRowWidget, TransfersOverlay
+from aws_tui.vm.file_manager.transfer_history_vm import TransferHistoryVM
 from aws_tui.vm.file_manager.transfer_vm import TransferModel, TransferState, TransferVM
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
+from aws_tui.vm.messages import TransferProgressMessage
 from tests.helpers import focus_and_settle, wait_until
 
 
@@ -21,7 +26,7 @@ class _TransferRowApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Button("Before", id="before")
-        yield TransferRowWidget(self._vm, hub=self._hub)
+        yield TransferRowWidget(self._vm)
 
 
 def _transfer(state: TransferState) -> tuple[TransferVM, MessageHub[Message]]:
@@ -146,3 +151,229 @@ async def test_composed_overlay_zero_linger_and_history_controls(tmp_path, monke
         assert app.screen.mode == "recovery"
         await pilot.press("escape", "ctrl+t")
         assert app.screen.mode == "history"
+
+
+# ── Binding, coalescing and batched mounts (UI-1: 300 queued transfers) ────
+
+
+class _OverlayApp(App[None]):
+    def __init__(
+        self,
+        vm: TransfersVM,
+        *,
+        hub: MessageHub[Message],
+        history_vm: TransferHistoryVM | None = None,
+    ) -> None:
+        super().__init__()
+        self._vm = vm
+        self._hub = hub
+        self._history_vm = history_vm
+
+    def compose(self) -> ComposeResult:
+        yield TransfersOverlay(self._vm, hub=self._hub, history_vm=self._history_vm)
+
+
+def _queued(index: int, state: TransferState = TransferState.PENDING) -> TransferProgressMessage:
+    return TransferProgressMessage(
+        transfer_id=f"queued-{index:03d}",
+        bytes_transferred=0 if state is TransferState.PENDING else 50,
+        bytes_total=100,
+        state=state,
+        source_label=f"/tmp/queued-{index:03d}.bin",
+        destination_label=f"s3://bucket/queued-{index:03d}.bin",
+    )
+
+
+async def _after_queued_callbacks(widget: Widget) -> None:
+    """Return once every after-refresh callback queued before this call has run.
+
+    Textual runs after-refresh callbacks in queue order and awaits each one, so
+    a callback queued now runs after a rebuild that a change queued earlier.
+    """
+    done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    widget.call_after_refresh(lambda: done.set_result(None))
+    await done
+
+
+def _rows(overlay: TransfersOverlay) -> list[TransferRowWidget]:
+    return list(overlay.query(TransferRowWidget))
+
+
+@pytest.mark.asyncio
+async def test_transfer_rows_bind_to_their_own_transfer_and_never_to_the_hub() -> None:
+    """The hub's observer count must not grow with the number of transfer rows.
+
+    Each row once filtered the shared hub for its transfer's ``state``, so N rows
+    put N observers on the stream that carries every message in the app. The
+    positive control counts the binding itself: one observer per row on its own
+    transfer, and one for the overlay on ``TransfersVM``.
+    """
+    hub_observers: dict[int, int] = {}
+    hub_before_mount: dict[int, int] = {}
+    row_bindings: dict[int, list[int]] = {}
+    overlay_bindings: dict[int, int] = {}
+    for count in (5, 50):
+        hub: MessageHub[Message] = MessageHub()
+        vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+        vm.construct()
+        for index in range(count):
+            hub.send(_queued(index))
+        hub_before_mount[count] = len(hub._subject.observers)
+        try:
+            app = _OverlayApp(vm, hub=hub)
+            async with app.run_test(size=(80, 40)):
+                overlay = app.query_one(TransfersOverlay)
+                await wait_until(
+                    lambda overlay=overlay, count=count: len(_rows(overlay)) == count,
+                    what=f"{count} transfer rows mounted",
+                )
+                hub_observers[count] = len(hub._subject.observers)
+                row_bindings[count] = [
+                    len(row.transfer_vm._property_changed_subject.observers)
+                    for row in _rows(overlay)
+                ]
+                overlay_bindings[count] = len(vm._on_property_changed._subject.observers)
+        finally:
+            vm.dispose()
+            hub.dispose()
+
+    assert hub_observers == hub_before_mount, (
+        f"a transfers widget is filtering the shared hub: {hub_observers} vs {hub_before_mount}"
+    )
+    assert row_bindings == {5: [1] * 5, 50: [1] * 50}, "each row binds to its own transfer"
+    assert overlay_bindings == {5: 1, 50: 1}, "the overlay binds to TransfersVM once"
+
+
+@pytest.mark.asyncio
+async def test_overlay_binds_to_the_history_vm_and_never_to_the_hub(tmp_path) -> None:
+    from aws_tui.domain.transfer_journal import TransferJournal
+
+    async def resolve(_identity: object) -> object:
+        raise AssertionError("no endpoint is resolved")
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    history = TransferHistoryVM(
+        TransferJournal(base_dir=tmp_path / "journal"), resolve, hub, NULL_DISPATCHER
+    )
+    before_mount = len(hub._subject.observers)
+    try:
+        app = _OverlayApp(vm, hub=hub, history_vm=history)
+        async with app.run_test(size=(80, 24)):
+            overlay = app.query_one(TransfersOverlay)
+            await wait_until(lambda: overlay.has_class("-hidden"), what="empty overlay hidden")
+            assert len(hub._subject.observers) == before_mount
+            assert len(history._on_property_changed._subject.observers) == 1
+            hub.send(_queued(0))
+            await wait_until(
+                lambda: not overlay.has_class("-hidden"), what="overlay shown by its binding"
+            )
+    finally:
+        await history.shutdown()
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_one_transfer_change_repaints_its_row_and_remounts_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    for index in range(30):
+        hub.send(_queued(index))
+    mounts: list[str] = []
+    original_on_mount = TransferRowWidget.on_mount
+
+    def counting_on_mount(row: TransferRowWidget) -> None:
+        mounts.append(row.transfer_vm.id)
+        original_on_mount(row)
+
+    monkeypatch.setattr(TransferRowWidget, "on_mount", counting_on_mount)
+    try:
+        app = _OverlayApp(vm, hub=hub)
+        async with app.run_test(size=(80, 40)):
+            overlay = app.query_one(TransfersOverlay)
+            await wait_until(lambda: len(_rows(overlay)) == 30, what="30 rows mounted")
+            await _after_queued_callbacks(overlay)
+            rows_before = _rows(overlay)
+            mounts.clear()
+            target = next(row for row in rows_before if row.transfer_vm.id == "queued-015")
+            word = target.query_one(".transfer-state-word", Static)
+
+            hub.send(_queued(15, TransferState.RUNNING))
+            await wait_until(lambda: "50%" in str(word.render()), what="changed row repainted")
+            await _after_queued_callbacks(overlay)
+
+            assert mounts == [], f"a single change mounted rows: {mounts}"
+            assert _rows(overlay) == rows_before
+            assert target.has_class("-running")
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_transfer_changes_rebuilds_the_overlay_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    hub.send(_queued(0))
+    try:
+        app = _OverlayApp(vm, hub=hub)
+        async with app.run_test(size=(80, 40)):
+            overlay = app.query_one(TransfersOverlay)
+            await wait_until(lambda: len(_rows(overlay)) == 1, what="first row mounted")
+            await _after_queued_callbacks(overlay)
+            rebuilds: list[None] = []
+            original = overlay._rebuild
+
+            async def counting_rebuild() -> None:
+                rebuilds.append(None)
+                await original()
+
+            monkeypatch.setattr(overlay, "_rebuild", counting_rebuild)
+            for index in range(1, 21):
+                hub.send(_queued(index))
+            await _after_queued_callbacks(overlay)
+
+            assert len(_rows(overlay)) == 21
+            assert len(rebuilds) == 1, f"{len(rebuilds)} rebuilds for one burst of 20 changes"
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_new_transfer_rows_mount_in_one_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mounting rows one call at a time is quadratic in Textual (see #227)."""
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        app = _OverlayApp(vm, hub=hub)
+        async with app.run_test(size=(80, 40)):
+            overlay = app.query_one(TransfersOverlay)
+            container = overlay.query_one("#transfers-overlay-inner", VerticalScroll)
+            await _after_queued_callbacks(overlay)
+            mount_calls: list[int] = []
+            original_mount = container.mount
+
+            def counting_mount(*widgets: Widget, **kwargs: object) -> object:
+                mount_calls.append(len(widgets))
+                return original_mount(*widgets, **kwargs)  # type: ignore[arg-type]
+
+            monkeypatch.setattr(container, "mount", counting_mount)
+            for index in range(20):
+                hub.send(_queued(index))
+            await wait_until(lambda: len(_rows(overlay)) == 20, what="20 rows mounted")
+            await _after_queued_callbacks(overlay)
+
+            assert mount_calls == [20]
+    finally:
+        vm.dispose()
+        hub.dispose()

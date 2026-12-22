@@ -3,13 +3,15 @@
 Subscribes to :class:`TransferProgressMessage` on the hub and updates the
 matching :class:`TransferVM`. Exposes derived totals (active_count,
 total_bytes_done/total) consumed by the retained status VM and transfers
-overlay.
+overlay. Publishes "transfers" on the hub and on its own
+:attr:`TransfersVM.on_property_changed`, which the overlay binds to.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import reactivex as rx
 from vmx import (
     CompositeVM,
     ConstructionStatus,
@@ -20,7 +22,7 @@ from vmx import (
     RelayCommand,
 )
 
-from aws_tui.vm._observable import send_value_free
+from aws_tui.vm._observable import ObserverSafeSubject, send_value_free
 from aws_tui.vm.file_manager.transfer_vm import (
     TransferDirection,
     TransferModel,
@@ -65,6 +67,10 @@ class TransfersVM:
             .build()
         )
 
+        # Per-VM Observable: the overlay binds here instead of filtering the
+        # shared hub, which carries every message in the app.
+        self._on_property_changed: ObserverSafeSubject[str] = ObserverSafeSubject[str]()
+
         self._subscription: DisposableBase = hub.messages.subscribe(on_next=self._on_message)
 
     # ── Properties ──────────────────────────────────────────────────────────
@@ -106,6 +112,11 @@ class TransfersVM:
         return self._cancel_all_command
 
     @property
+    def on_property_changed(self) -> rx.Observable[str]:
+        """Property names this VM publishes; today only ``transfers``."""
+        return self._on_property_changed
+
+    @property
     def status(self) -> ConstructionStatus:
         return self._inner.status
 
@@ -131,6 +142,8 @@ class TransfersVM:
         self._disposed = True
         self._subscription.dispose()
         self._cancel_all_command.dispose()
+        self._on_property_changed.on_completed()
+        self._on_property_changed.dispose()
         self._inner.dispose()
 
     # ── Public API ──────────────────────────────────────────────────────────
@@ -157,9 +170,7 @@ class TransfersVM:
         if existing is not None:
             return existing
         self._inner.append(vm)
-        send_value_free(
-            self._hub, PropertyChangedMessage.create(self, self._inner.name, "transfers")
-        )
+        self._notify_transfers()
         self._trim_finished()
         return vm
 
@@ -168,9 +179,7 @@ class TransfersVM:
         if target is None:
             return
         target.cancel_command.execute()
-        send_value_free(
-            self._hub, PropertyChangedMessage.create(self, self._inner.name, "transfers")
-        )
+        self._notify_transfers()
 
     def update(
         self,
@@ -191,9 +200,7 @@ class TransfersVM:
             error=error,
         )
         self._trim_finished()
-        send_value_free(
-            self._hub, PropertyChangedMessage.create(self, self._inner.name, "transfers")
-        )
+        self._notify_transfers()
 
     # ── Hub subscriber ──────────────────────────────────────────────────────
 
@@ -229,19 +236,24 @@ class TransfersVM:
             state=new_state,
         )
         self._trim_finished()
+        self._notify_transfers()
+
+    # ── Internal ────────────────────────────────────────────────────────────
+
+    def _notify_transfers(self) -> None:
+        """Publish ``transfers`` on BOTH the hub and this VM's own Observable."""
+        if self._disposed:
+            return
         send_value_free(
             self._hub, PropertyChangedMessage.create(self, self._inner.name, "transfers")
         )
-
-    # ── Internal ────────────────────────────────────────────────────────────
+        self._on_property_changed.on_next("transfers")
 
     def _cancel_all(self) -> None:
         for t in list(self._rows()):
             if t.is_active or t.state == TransferState.PENDING:
                 t.cancel_command.execute()
-        send_value_free(
-            self._hub, PropertyChangedMessage.create(self, self._inner.name, "transfers")
-        )
+        self._notify_transfers()
 
     def _rows(self) -> tuple[TransferVM, ...]:
         return () if self._disposed else self._inner.snapshot()

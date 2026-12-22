@@ -1670,6 +1670,29 @@ async def test_loading_history_puts_back_the_original_of_a_killed_overwrite(tmp_
         dual.dispose()
 
 
+async def test_history_publishes_each_change_on_its_own_observable_and_on_the_hub(tmp_path):
+    """The transfers overlay binds to the history VM, not to the shared hub."""
+    from vmx import PropertyChangedMessage
+
+    from tests.helpers import record_hub, record_properties
+
+    vm, dual, _tid, _, _, _, _ = await history_case(tmp_path)
+    hub = vm._hub
+    try:
+        with record_hub(hub) as hub_seen, record_properties(vm) as local:
+            await vm.load()
+        hub_names = [
+            m.property_name
+            for m in hub_seen
+            if isinstance(m, PropertyChangedMessage) and m.sender_object is vm
+        ]
+        assert local == ["load_state", "records", "load_state"]
+        assert hub_names == local
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
 async def test_a_failing_overwrite_check_does_not_stop_history_from_loading(tmp_path, monkeypatch):
     from aws_tui.vm.file_manager import transfer_history_vm
 
@@ -1684,3 +1707,11 @@ async def test_a_failing_overwrite_check_does_not_stop_history_from_loading(tmp_
     finally:
         await vm.shutdown()
         dual.dispose()
+async def test_history_shutdown_and_dispose_complete_its_observable(tmp_path):
+    vm, dual, _tid, _, _, _, _ = await history_case(tmp_path)
+    completed: list[bool] = []
+    vm.on_property_changed.subscribe(on_completed=lambda: completed.append(True))
+    await vm.shutdown()
+    vm.dispose()
+    dual.dispose()
+    assert completed == [True]

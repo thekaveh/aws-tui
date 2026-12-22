@@ -8,7 +8,7 @@ from vmx import NULL_DISPATCHER, ComponentVMOf, ConstructionStatus, PropertyChan
 from aws_tui.vm.file_manager.transfer_vm import TransferModel, TransferState, TransferVM
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
 from aws_tui.vm.messages import TransferProgressMessage
-from tests.helpers import new_hub
+from tests.helpers import new_hub, record_hub, record_properties
 
 
 def _model(
@@ -406,3 +406,82 @@ def test_trim_disposes_the_oldest_finished_transfer(monkeypatch: pytest.MonkeyPa
     assert first.status is ConstructionStatus.DISPOSED
     assert vm.transfers == (second,)
     vm.dispose()
+
+
+# ── Per-VM observables (the binding surface for the transfers overlay) ─────
+
+
+def test_transfer_vm_publishes_state_on_its_own_observable_and_on_the_hub() -> None:
+    """A row binds to its transfer, not to the hub, and the hub keeps its contract."""
+    hub = new_hub()
+    with record_hub(hub) as hub_seen:
+        vm = TransferVM(_model(), hub=hub, dispatcher=NULL_DISPATCHER)
+        vm.construct()
+        with record_properties(vm) as local:
+            hub_seen.clear()
+            vm.apply_update(bytes_done=500, bytes_total=1000, state=TransferState.RUNNING)
+    assert "state" in local
+    assert [
+        m.property_name
+        for m in hub_seen
+        if isinstance(m, PropertyChangedMessage) and m.sender_object is vm
+    ] == ["model", "state"]
+    vm.dispose()
+
+
+def test_transfer_vm_observable_carries_only_its_own_changes() -> None:
+    hub = new_hub()
+    first = TransferVM(_model(id="t1"), hub=hub, dispatcher=NULL_DISPATCHER)
+    second = TransferVM(_model(id="t2"), hub=hub, dispatcher=NULL_DISPATCHER)
+    first.construct()
+    second.construct()
+    with record_properties(second) as heard_by_second:
+        first.apply_update(bytes_done=10, bytes_total=1000, state=TransferState.RUNNING)
+    assert heard_by_second == []
+    first.dispose()
+    second.dispose()
+
+
+def test_a_disposed_transfer_vm_can_be_bound_and_stays_silent() -> None:
+    """The overlay can mount a row after a trim disposed its transfer."""
+    vm = TransferVM(_model(), hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    vm.dispose()
+    with record_properties(vm) as heard:
+        vm.apply_update(bytes_done=1, bytes_total=1000, state=TransferState.RUNNING)
+    assert heard == []
+
+
+def test_transfers_vm_publishes_transfers_on_its_own_observable_and_on_the_hub() -> None:
+    hub = new_hub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    with record_hub(hub) as hub_seen, record_properties(vm) as local:
+        vm.register(_model(id="t1"))
+        hub.send(
+            TransferProgressMessage(
+                transfer_id="t1",
+                bytes_transferred=10,
+                bytes_total=1000,
+                state=TransferState.RUNNING,
+            )
+        )
+        vm.update("t1", bytes_done=20, bytes_total=1000, state=TransferState.RUNNING)
+        vm.cancel("t1")
+    hub_names = [
+        m.property_name
+        for m in hub_seen
+        if isinstance(m, PropertyChangedMessage) and m.sender_object is vm
+    ]
+    assert local == ["transfers"] * 4
+    assert hub_names == local
+    vm.dispose()
+
+
+def test_transfers_vm_dispose_completes_its_observable() -> None:
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    completed: list[bool] = []
+    vm.on_property_changed.subscribe(on_completed=lambda: completed.append(True))
+    vm.dispose()
+    assert completed == [True]

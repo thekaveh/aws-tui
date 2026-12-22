@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final, Literal
 
+import reactivex as rx
 from reactivex.abc import DisposableBase
 from vmx import (
     NULL_MESSAGE_HUB,
@@ -41,7 +42,7 @@ from aws_tui.domain.transfer_history import (
     TransferHistoryRecord,
 )
 from aws_tui.domain.transfer_journal import TransferJournal
-from aws_tui.vm._observable import send_value_free
+from aws_tui.vm._observable import ObserverSafeSubject, send_value_free
 from aws_tui.vm.file_manager.transfer_runtime import (
     HistoryWriteError,
     TransferRuntime,
@@ -136,6 +137,14 @@ class TransferHistoryVM:
         self._history_sub: DisposableBase = self._history.property_changed.subscribe(
             on_next=self._on_history_state
         )
+        # Per-VM Observable: views bind here instead of filtering the shared hub.
+        self._on_property_changed: ObserverSafeSubject[str] = ObserverSafeSubject[str]()
+        self._observable_closed = False
+
+    @property
+    def on_property_changed(self) -> rx.Observable[str]:
+        """Names of the properties this VM changes: load_state, error_text, records, inspection."""
+        return self._on_property_changed
 
     @contextlib.asynccontextmanager
     async def _owned_operation(self) -> AsyncIterator[None]:
@@ -172,9 +181,20 @@ class TransferHistoryVM:
             return await self._retry(tid, decide_conflict)
 
     def _notify(self, property_name: str) -> None:
+        """Publish on BOTH the shared hub and this VM's own Observable."""
         send_value_free(
             self._hub, PropertyChangedMessage.create(self, "transfer_history", property_name)
         )
+        if not self._observable_closed:
+            self._on_property_changed.on_next(property_name)
+
+    def _close_observable(self) -> None:
+        """Complete the Observable once; a late ``_notify`` then reaches the hub only."""
+        if self._observable_closed:
+            return
+        self._observable_closed = True
+        self._on_property_changed.on_completed()
+        self._on_property_changed.dispose()
 
     def _visible(
         self, records: tuple[TransferHistoryRecord, ...]
@@ -484,6 +504,7 @@ class TransferHistoryVM:
         for operation in tuple(self._operations):
             operation.cancel()
         self.runtime.dispose()
+        self._close_observable()
 
     async def shutdown(self) -> None:
         self._closed = True
@@ -498,3 +519,4 @@ class TransferHistoryVM:
                 with contextlib.suppress(Exception, asyncio.CancelledError):
                     await asyncio.shield(operation)
         self.runtime.dispose()
+        self._close_observable()
