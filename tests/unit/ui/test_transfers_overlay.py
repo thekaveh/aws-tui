@@ -377,3 +377,43 @@ async def test_new_transfer_rows_mount_in_one_call(monkeypatch: pytest.MonkeyPat
     finally:
         vm.dispose()
         hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_removed_transfer_row_releases_its_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import aws_tui.ui.widgets.transfers_overlay as module
+
+    monkeypatch.setattr(module, "_LINGER_SECONDS", 0)
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        app = _OverlayApp(vm, hub=hub)
+        async with app.run_test(size=(80, 24)):
+            overlay = app.query_one(TransfersOverlay)
+            hub.send(_queued(0, TransferState.RUNNING))
+            await wait_until(lambda: len(_rows(overlay)) == 1, what="running row mounted")
+            transfer = _rows(overlay)[0].transfer_vm
+            await wait_until(
+                lambda: len(transfer._property_changed_subject.observers) == 1,
+                what="mounted row bound to its transfer",
+            )
+
+            hub.send(
+                TransferProgressMessage(
+                    transfer_id=transfer.id,
+                    bytes_transferred=100,
+                    bytes_total=100,
+                    state=TransferState.COMPLETED,
+                )
+            )
+            await wait_until(lambda: not _rows(overlay), what="finished row expired")
+            await wait_until(
+                lambda: not transfer._property_changed_subject.observers,
+                what="removed row released its binding",
+            )
+    finally:
+        vm.dispose()
+        hub.dispose()
