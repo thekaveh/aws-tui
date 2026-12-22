@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -701,6 +702,12 @@ def _partition_values(
     raw = _required_string(value).strip()
     if not raw.startswith("{") or not raw.endswith("}"):
         raise ValueError
+    named_items = _named_partition_items(raw[1:-1], field_names)
+    if named_items is not None:
+        return tuple(
+            (field_name, _partition_scalar(item))
+            for field_name, item in zip(field_names, named_items, strict=True)
+        )
     items = _split_collection(raw[1:-1])
     if len(items) != len(field_names):
         raise ValueError
@@ -715,17 +722,45 @@ def _partition_values(
             item_name, item_value = assignment
             if _unquote_field_name(item_name) != field_name:
                 raise ValueError
-        normalized = item_value.strip()
         # An empty named value is a legal partition value; an empty positional item is not.
-        if not normalized and assignment is None:
+        if not item_value.strip() and assignment is None:
             raise ValueError
-        values.append(
-            (
-                field_name,
-                None if normalized.casefold() == "null" else normalized,
-            )
-        )
+        values.append((field_name, _partition_scalar(item_value)))
     return tuple(values)
+
+
+def _named_partition_items(body: str, field_names: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Split Athena's ``{name=value, ...}`` rendering at the known field names.
+
+    Athena does not quote the values, and a partition value is a scalar: a comma or a bracket
+    in it is a character, not structure. The rendering starts with the first field name and
+    each later value follows ``, <next field name>=``, in the order of the partition type.
+    Return ``None`` when the text does not start with the first field name; raise
+    ``ValueError`` when a later field name is missing.
+    """
+    first = re.match(rf"\s*{_rendered_field_name(field_names[0])}\s*=", body)
+    if first is None:
+        return None
+    items: list[str] = []
+    start = first.end()
+    for field_name in field_names[1:]:
+        separator = re.compile(rf",\s*{_rendered_field_name(field_name)}\s*=").search(body, start)
+        if separator is None:
+            raise ValueError
+        items.append(body[start : separator.start()])
+        start = separator.end()
+    items.append(body[start:])
+    return tuple(items)
+
+
+def _rendered_field_name(field_name: str) -> str:
+    quoted = '"' + field_name.replace('"', '""') + '"'
+    return f"(?:{re.escape(field_name)}|{re.escape(quoted)})"
+
+
+def _partition_scalar(value: str) -> str | None:
+    normalized = value.strip()
+    return None if normalized.casefold() == "null" else normalized
 
 
 def _split_assignment(value: str) -> tuple[str, str] | None:

@@ -1164,3 +1164,96 @@ def test_partition_values_with_an_apostrophe_or_an_empty_value_are_read() -> Non
     assert iceberg._partition_values("{name=O'Brien}", ("name",)) == (("name", "O'Brien"),)
     assert iceberg._partition_values("{dt=}", ("dt",)) == (("dt", ""),)
     assert iceberg._partition_values("{dt='2024-01-01'}", ("dt",)) == (("dt", "'2024-01-01'"),)
+
+
+@pytest.mark.parametrize(
+    ("rendered", "expected"),
+    [
+        ("{name=Smith, John, region=7}", (("name", "Smith, John"), ("region", "7"))),
+        ("{name=a(b, region=7}", (("name", "a(b"), ("region", "7"))),
+        ("{name=x]y}z, region=)}", (("name", "x]y}z"), ("region", ")"))),
+        ("{name=[1, 2], region={3}", (("name", "[1, 2]"), ("region", "{3"))),
+        ("{name=a=b, c, region=null}", (("name", "a=b, c"), ("region", None))),
+        ("{name=it's, \"quoted, region=}", (("name", "it's, \"quoted"), ("region", ""))),
+    ],
+)
+def test_partition_value_with_a_comma_or_a_bracket_is_read(
+    rendered: str, expected: tuple[tuple[str, str | None], ...]
+) -> None:
+    """One value with a comma or a bracket failed the whole partitions inspection.
+
+    Athena renders the partition struct as ``{name=value, ...}`` without quoting the values,
+    and the reader split it on commas and counted brackets. Partition values are scalars, so
+    the reader now splits at the known field names instead.
+    """
+    from aws_tui.domain import iceberg
+
+    assert iceberg._partition_values(rendered, ("name", "region")) == expected
+
+
+def _partition_rows_result(partition_type: str, *rendered: str) -> BoundedQueryResult:
+    result = _query_result(
+        _PARTITION_COLUMNS,
+        tuple(
+            (
+                value,
+                "3",
+                "10",
+                "2",
+                "1024",
+                None,
+                "0",
+                None,
+                "0",
+                "2026-07-26T00:00:00Z",
+                "42",
+            )
+            for value in rendered
+        ),
+    )
+    return BoundedQueryResult(
+        result.detail,
+        (ResultColumn("partition", partition_type, "NULLABLE"), *result.columns[1:]),
+        result.rows,
+    )
+
+
+@pytest.mark.asyncio
+async def test_partitions_list_reads_a_value_with_a_comma_and_a_bracket() -> None:
+    result = _partition_rows_result(
+        "row(customer varchar, region_bucket integer)",
+        "{customer=Smith, John (Ltd.), region_bucket=7}",
+        "{customer=plain, region_bucket=8}",
+    )
+
+    rows = await IcebergInspector(runner=RecordingRunner(result), context=CONTEXT).list_partitions(
+        TABLE
+    )
+
+    assert [row.values for row in rows.rows] == [
+        (("customer", "Smith, John (Ltd.)"), ("region_bucket", "7")),
+        (("customer", "plain"), ("region_bucket", "8")),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rendered",
+    [
+        "{name=x}",
+        "{region=7, name=x}",
+        "{name=x region=7}",
+        "{other=x, region=7}",
+        "{x, y, z}",
+        "{x, }",
+    ],
+)
+async def test_partition_values_that_do_not_match_the_spec_still_fail_closed(
+    rendered: str,
+) -> None:
+    result = _partition_rows_result("row(name varchar, region integer)", rendered)
+
+    with pytest.raises(IcebergMetadataShapeError, match="invalid Iceberg metadata value"):
+        await IcebergInspector(runner=RecordingRunner(result), context=CONTEXT).list_partitions(
+            TABLE
+        )
