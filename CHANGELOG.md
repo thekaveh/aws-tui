@@ -65,6 +65,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A launch without `--connection` or `--profile` that cannot resolve the default connection says so. Before, the error named `--connection`, a flag the user had not passed.
 - A Glue partitions page that loads after a failed one returns the pane from the error state to its rows.
 - Leaving Settings while the connection policies load no longer closes the app.
+- Leaving Settings while an S3-compatible connection or a protection change is being saved no longer leaves the app out of date. The change was saved, but the navigation menu, the open panes and the protection checks did not learn of it.
 - The workspace library reports **Deleted.** or **Renamed.** after those actions instead of **Saved.**
 - A transfer that completes after the system clock stepped back is recorded as completed. Before, its history record failed validation and Recovery listed it as interrupted.
 - An Athena context refresh that reaches the 1,000-item list limit keeps the list and the current selection. Before, it showed the list as failed, and credential recovery reported a failure.

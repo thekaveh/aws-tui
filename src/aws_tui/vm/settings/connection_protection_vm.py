@@ -9,6 +9,7 @@ from vmx import Message, MessageHub
 from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
 from aws_tui.infra.connection_resolver import Connection, ConnectionResolver
 from aws_tui.vm.messages import ConnectionProtectionChangedMessage
+from aws_tui.vm.settings._owned_write import write_then_publish
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +44,10 @@ class ConnectionProtectionVM:
         return tuple(ConnectionProtectionRow.from_connection(c) for c in connections)
 
     async def set_protected(self, captured: ConnectionProtectionRow, protected: bool) -> None:
-        current = await anyio.to_thread.run_sync(partial(self._save, captured._captured, protected))
-        self._hub.send(ConnectionProtectionChangedMessage(connection=current))
+        await write_then_publish(
+            partial(self._save, captured._captured, protected),
+            lambda current: self._hub.send(ConnectionProtectionChangedMessage(connection=current)),
+        )
 
     def _save(self, captured: Connection, protected: bool) -> Connection:
         if self.read_only:
