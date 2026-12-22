@@ -6,6 +6,7 @@ from collections import Counter
 from inspect import isawaitable
 from typing import cast
 
+from reactivex.abc import DisposableBase
 from rich.cells import cell_len
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -15,7 +16,6 @@ from textual.widgets import Static
 from vmx import Message, MessageHub
 
 from aws_tui.ui.actions import ActionDispatcher
-from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets._worker import run_owned_awaitable
 from aws_tui.vm.chrome.hint_legend_vm import HintAction, HintLegendVM
 
@@ -98,7 +98,7 @@ class _HintChip(Horizontal):
         self._label.update("")
 
 
-class HintLegend(HubSubscriberMixin, Widget):
+class HintLegend(Widget):
     """Bottom command legend that always renders as one compact row."""
 
     DEFAULT_CSS = """
@@ -152,7 +152,9 @@ class HintLegend(HubSubscriberMixin, Widget):
     ) -> None:
         super().__init__(id=id, classes=classes)
         self._vm = vm
+        # Retained, not subscribed to: the legend binds to the VM's own Observable.
         self._hub = hub
+        self._vm_sub: DisposableBase | None = None
         self._rebuild_generation = 0
         self._rebuild_scheduled = False
         self._initialized = False
@@ -166,19 +168,16 @@ class HintLegend(HubSubscriberMixin, Widget):
         yield Horizontal(id="hint-strip")
 
     def on_mount(self) -> None:
-        self.subscribe_to_vm(
-            hub=self._hub,
-            vm=self._vm,
-            property_names=("actions",),
-            on_property_changed=self._on_vm_property_changed,
-        )
+        self._vm_sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
         self._request_rebuild()
 
     def on_unmount(self) -> None:
         self._rebuild_generation += 1
         self._rebuild_scheduled = False
         self._initialized = False
-        self.unsubscribe_from_vm()
+        if self._vm_sub is not None:
+            self._vm_sub.dispose()
+            self._vm_sub = None
 
     async def on_resize(self, _event: Resize) -> None:
         if not self._initialized:

@@ -2648,3 +2648,34 @@ async def test_restored_draft_focus_waits_for_a_momentarily_unfocusable_editor()
         await asyncio.sleep(0.1)
         editor.disabled = False
         await wait_until(lambda: app.focused is editor, what="editor focus after it is enabled")
+
+
+@pytest.mark.asyncio
+async def test_athena_page_follows_its_view_model_not_the_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page binds to ``AthenaPageVM.on_property_changed``, not to the shared hub."""
+    from vmx import PropertyChangedMessage
+
+    from tests.helpers import drain_workers
+
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+    async with app.run_test(size=(140, 40)) as pilot:
+        await drain_workers(app)
+        await pilot.pause()
+        page = app.query_one(AthenaPage)
+        refreshes: list[str] = []
+        monkeypatch.setattr(page, "_refresh_page", lambda: refreshes.append(vm.active_view))
+
+        vm._hub.send(PropertyChangedMessage.create(vm, vm.name, "active_view"))  # type: ignore[attr-defined]
+        await pilot.pause()
+        assert refreshes == [], "the page still filters the shared hub"
+
+        vm._publish("has_more_workgroups")
+        await pilot.pause()
+        assert refreshes == [], "the page refreshed for a property it never listened to"
+
+        await vm.select_view("history")
+        await wait_until(lambda: "history" in refreshes, what="page refreshed from its VM")

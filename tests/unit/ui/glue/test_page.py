@@ -2083,3 +2083,32 @@ def test_the_statistics_detail_row_carries_the_incomplete_note_from_the_view_mod
 
     [statistics] = [row for row in rows if row.key == "Statistics"]
     assert "incomplete: 1 of 2 columns could not be loaded" in statistics.value
+
+
+@pytest.mark.asyncio
+async def test_glue_page_follows_its_view_model_not_the_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page binds to ``GluePageVM.on_property_changed``, not to the shared hub.
+
+    A hub message the view model did not raise must not move the page; the view
+    model's own change must.
+    """
+    from vmx import PropertyChangedMessage
+
+    vm, _fake = _build_vm()
+    await vm.setup()
+    app = _GlueApp(vm)
+    async with app.run_test() as pilot:
+        await drain_workers(app)
+        await pilot.pause()
+        page = app.query_one(GluePage)
+        synced: list[str] = []
+        monkeypatch.setattr(page, "_sync_view", lambda: synced.append(vm.active_view))
+
+        vm.hub.send(PropertyChangedMessage.create(vm, vm.name, "active_view"))
+        await pilot.pause()
+        assert synced == [], "the page still filters the shared hub"
+
+        await vm.select_view("jobs")
+        await wait_until(lambda: synced == ["jobs"], what="page synced from its view model")

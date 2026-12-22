@@ -16,7 +16,6 @@ from vmx import Message, MessageHub
 from aws_tui.domain.query import QueryContext
 from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.widgets._focus_guard import focus_rests_within, is_on_active_screen
-from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import ask_sql_confirmation
 from aws_tui.ui.widgets.athena.drafts_modal import AthenaDraftsModal, DraftModalResult
@@ -36,6 +35,29 @@ from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 
 _VIEW_ORDER: tuple[AthenaView, ...] = ("query", "history", "results", "saved")
+# The page VM properties that refresh the page.
+_PAGE_PROPERTIES = frozenset(
+    (
+        "active_view",
+        "selected_table_ref",
+        "context",
+        "workgroups",
+        "catalogs",
+        "databases",
+        "workgroups_state",
+        "catalogs_state",
+        "databases_state",
+        "workgroups_error_text",
+        "catalogs_error_text",
+        "databases_error_text",
+        "workgroup_detail",
+        "workgroup_detail_state",
+        "workgroup_detail_error_text",
+        "is_loading_more_workgroups",
+        "is_loading_more_catalogs",
+        "is_loading_more_databases",
+    )
+)
 # A restored focus target is retried on a short timer, for about one second, before falling back.
 _DRAFTS_FOCUS_ATTEMPTS = 50
 _DRAFTS_FOCUS_RETRY_SECONDS = 0.02
@@ -71,7 +93,7 @@ _ContextControls = tuple[
 ]
 
 
-class AthenaPage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
+class AthenaPage(DeferredWorkerMixin, Widget):
     DEFAULT_CSS: ClassVar[str] = """
     AthenaPage {
         height: 1fr;
@@ -269,30 +291,9 @@ class AthenaPage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
         self.set_class(width < required, "-narrow-context")
 
     def on_mount(self) -> None:
-        self.subscribe_to_vm(
-            hub=self._hub,
-            vm=self._vm,
-            property_names=(
-                "active_view",
-                "selected_table_ref",
-                "context",
-                "workgroups",
-                "catalogs",
-                "databases",
-                "workgroups_state",
-                "catalogs_state",
-                "databases_state",
-                "workgroups_error_text",
-                "catalogs_error_text",
-                "databases_error_text",
-                "workgroup_detail",
-                "workgroup_detail_state",
-                "workgroup_detail_error_text",
-                "is_loading_more_workgroups",
-                "is_loading_more_catalogs",
-                "is_loading_more_databases",
-            ),
-            on_property_changed=self._on_page_changed,
+        # Bind to the page VM's own Observable, not to the shared hub.
+        self._focus_subscriptions.append(
+            self._vm.on_property_changed.subscribe(on_next=self._on_page_vm_changed)
         )
         for child_vm, sensitive_slots in (
             (
@@ -353,7 +354,6 @@ class AthenaPage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
 
     def on_unmount(self) -> None:
         self._picker_open_intent.cancel()
-        self.unsubscribe_from_vm()
         for subscription in self._focus_subscriptions:
             subscription.dispose()
         self._focus_subscriptions.clear()
@@ -915,6 +915,10 @@ class AthenaPage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
 
     def _on_page_changed(self, _property_name: str) -> None:
         self.call_after_refresh(self._refresh_page)
+
+    def _on_page_vm_changed(self, property_name: str) -> None:
+        if property_name in _PAGE_PROPERTIES:
+            self._on_page_changed(property_name)
 
     def _on_query_availability_changed(self, property_name: str) -> None:
         if property_name in {"context", "is_executing", "is_submitting", "is_context_resolving"}:
