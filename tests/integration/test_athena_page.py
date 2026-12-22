@@ -133,6 +133,49 @@ async def test_real_app_mounts_editor_results_and_explicit_entry_focuses_editor(
 
 
 @pytest.mark.asyncio
+async def test_shift_arrows_select_lines_in_the_athena_editor(tmp_path: Path) -> None:
+    """Shift+Up/Down select text in the SQL editor instead of marking file rows."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, _client, pilot):
+        page = app.query_one("#content-athena-page", AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        await focus_and_settle(editor)
+        await seed_athena_sql(pilot, vm.query, editor, "SELECT 1\nFROM t\nWHERE x = 1")
+        editor.move_cursor((0, 0))
+
+        await pilot.press("shift+down")
+        await wait_until(
+            lambda: editor.selected_text == "SELECT 1\n",
+            what="Shift+Down to select the first line in the SQL editor",
+        )
+        await pilot.press("shift+down", "shift+up")
+        await wait_until(
+            lambda: editor.selected_text == "SELECT 1\n",
+            what="Shift+Up to shrink the selection again",
+        )
+        assert editor.has_focus
+
+
+@pytest.mark.asyncio
+async def test_enter_replaces_the_selected_sql_with_a_new_line(tmp_path: Path) -> None:
+    """Enter in the SQL editor replaces the selection, as in any text editor."""
+    from textual.widgets.text_area import Selection
+
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, _client, pilot):
+        page = app.query_one("#content-athena-page", AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        await focus_and_settle(editor)
+        await seed_athena_sql(pilot, vm.query, editor, "SELECT 1 FROM t")
+        editor.selection = Selection((0, 8), (0, 15))
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: editor.text == "SELECT 1\n",
+            what="Enter to replace the selected SQL with a new line",
+        )
+        assert editor.selection == Selection.cursor((1, 0))
+
+
+@pytest.mark.asyncio
 async def test_printable_selector_keys_remain_athena_editor_input(
     tmp_path: Path,
 ) -> None:

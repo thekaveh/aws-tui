@@ -405,8 +405,8 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `pane.move_up` / `pane.move_down` | `up` / `down` (also `k` / `j`) | yes | Move cursor |
 | `pane.descend` | `enter` | yes | Descend into folder / bucket |
 | `pane.ascend` | `backspace` | yes | Parent path |
-| `pane.mark_up` | `shift+up` | yes | Extend the marked selection upward |
-| `pane.mark_down` | `shift+down` | yes | Extend the marked selection downward |
+| `pane.mark_up` | `shift+up` | yes | Extend the marked selection upward; a focused text editor selects text instead |
+| `pane.mark_down` | `shift+down` | yes | Extend the marked selection downward; a focused text editor selects text instead |
 | `pane.switch_focus` | `tab` | yes | Cycle the active page's focus ring |
 | `pane.switch_focus_back` | `shift+tab` | yes | Cycle the active page's focus ring in reverse |
 | `pane.object_versions` | none (palette only; not remappable) | yes | Palette: **S3 object versions**; inspect/download exact historical content or recover to a different new key |
@@ -518,7 +518,9 @@ screen bindings. Without that, pressing `Enter` inside the theme
 picker or confirm modal would fire the dual-pane `descend` action and
 never reach the modal's confirm handler.
 
-`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation.
+`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus.
+
+`Shift+Up` and `Shift+Down` are not priority bindings. A focused text editor, such as the Athena SQL editor, receives them first and selects text. The file panes take no focus, so the keys still reach them and extend the marked rows.
 
 Enter has separate routing. In a focused editable multiline editor, Enter replaces the selection with a newline; a read-only editor consumes it without editing. Other focused modal buttons or modal-specific handlers receive Enter. If no handler applies, Enter is swallowed.
 
