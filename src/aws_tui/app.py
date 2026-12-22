@@ -2453,10 +2453,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                         self.call_after_refresh(partial(self._focus_first_run, view, generation))
 
     async def _cancel_transfer_workers_before_content_swap(self) -> None:
-        """Stop copy and delete workers before disposing the active file panes.
+        """Stop the transfer workers before disposing the active file panes.
 
-        Both groups must be cancelled: they are deliberately separate so that
-        confirming a delete does not cancel an in-flight copy.
+        All three groups in ``_TRANSFER_WORKER_GROUPS`` must be cancelled: copy
+        (also folder uploads and version transfers), delete, and mutation (move,
+        rename and new folder).
         """
         from textual.worker import Worker, WorkerCancelled
 
