@@ -9,6 +9,7 @@ from aws_tui.domain.transfer_history import TransferHistoryDescriptor
 from aws_tui.infra.clipboard import InMemoryClipboard
 from aws_tui.vm.credential_recovery import connection_history_identity
 from aws_tui.vm.file_manager.transfer_history_vm import ResolvedTransferEndpoint, TransferHistoryVM
+from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
 
 NAME = "report [final] with spaces.csv"
 
@@ -32,7 +33,12 @@ def history_app(
         index = identities.index(identity)
         return ResolvedTransferEndpoint(providers[index], identities[index])
 
-    ctx.transfer_history_vm.dispose()
+    # The composed history VM shares the S3 runtime with the file panes, and its
+    # dispose() disposes that runtime: cancel requests would no longer reach a
+    # running copy. Give it a runtime of its own before disposing it.
+    composed = ctx.transfer_history_vm
+    composed.runtime = TransferRuntime(ctx.transfer_journal, ctx.hub)
+    composed.dispose()
     ctx.transfer_history_vm = TransferHistoryVM(
         ctx.transfer_journal,
         resolve,

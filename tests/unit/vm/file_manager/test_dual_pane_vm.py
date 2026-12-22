@@ -261,7 +261,7 @@ async def test_dual_copy_rejects_oversized_batch_before_journaling(
         await dp.copy_across()
 
     assert active_journals(dp._journal) == []  # type: ignore[attr-defined]
-    assert dp._cancel_events == {}  # type: ignore[attr-defined]
+    assert dp.transfer_runtime.cancel_events == {}
     dp.dispose()
 
 
@@ -406,18 +406,19 @@ async def test_dual_copy_across_cancel_event_interrupts_in_flight_copy(
         # read_stream waiting on the blocking event.
         copy_task = asyncio.create_task(dp.copy_across())
 
-        # Wait for the cancel event to appear in DualPaneVM's registry
+        # Wait for the cancel event to appear in the runtime's registry
         # (it's populated synchronously by the pre-register loop, but
         # we need to yield to the loop so copy_across runs that far).
+        cancel_events = dp.transfer_runtime.cancel_events
         for _ in range(50):
             await asyncio.sleep(0.01)
-            if dp._cancel_events:
+            if cancel_events:
                 break
-        assert dp._cancel_events, "copy_across never populated _cancel_events"
+        assert cancel_events, "copy_across never populated the cancel events"
         await asyncio.wait_for(left_provider.read_started.wait(), timeout=2.0)
 
         # Fire the cancel-request as if the user clicked the chip.
-        transfer_id = next(iter(dp._cancel_events.keys()))
+        transfer_id = next(iter(cancel_events.keys()))
         hub.send(TransferCancelRequestedMessage(transfer_id=transfer_id))
 
         # copy_across should now return cleanly (cancel races the
@@ -426,7 +427,7 @@ async def test_dual_copy_across_cancel_event_interrupts_in_flight_copy(
         await asyncio.wait_for(copy_task, timeout=2.0)
 
         # Cancel event entry was cleaned up in the `finally` block.
-        assert transfer_id not in dp._cancel_events
+        assert transfer_id not in cancel_events
         # The critical assertion that distinguishes "the VM flipped
         # its state to CANCELLED" (pre-fix behaviour) from "the actual
         # in-flight copy task was interrupted" (post-fix behaviour).
@@ -603,7 +604,7 @@ async def test_transfer_repeated_cancellation_durably_drains_copy_task(tmp_path:
         destination_uri="local:///copy.txt",
         bytes_total=entry.entry.size,
     )
-    dp._cancel_events[transfer_id] = asyncio.Event()  # type: ignore[attr-defined]
+    dp.transfer_runtime.cancel_events[transfer_id] = asyncio.Event()
     operation_started = asyncio.Event()
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -652,7 +653,7 @@ async def test_user_cancel_then_worker_cancel_durably_drains_copy_task(tmp_path:
         bytes_total=entry.entry.size,
     )
     cancel_event = asyncio.Event()
-    dp._cancel_events[transfer_id] = cancel_event  # type: ignore[attr-defined]
+    dp.transfer_runtime.cancel_events[transfer_id] = cancel_event
     operation_started = asyncio.Event()
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -831,19 +832,15 @@ async def test_cancelled_background_refresh_is_not_logged(
 
 
 @pytest.mark.asyncio
-async def test_dispose_releases_the_transfer_cancel_subscription(
+async def test_dispose_releases_the_owned_runtime_cancel_subscription(
     tmp_path: Path,
 ) -> None:
-    """The cancel subscription must not outlive the VM.
+    """The runtime is the one subscriber for cancel requests; it must not outlive the VM.
 
-    Same class as ``TransfersVM``: the handler short-circuits on a disposed
-    flag, so a leaked subscription is invisible behaviourally and dropping
-    ``self._cancel_sub.dispose()`` survived the whole repo suite. Assert the
-    disposable's own state.
+    Its handler is invisible after disposal, so assert the disposable's own state.
     """
     dp, _ = await _make_dual(tmp_path)
-    subscription = dp._cancel_sub  # type: ignore[attr-defined]
-    assert subscription is not None
+    subscription = dp.transfer_runtime._subscription  # type: ignore[attr-defined]
     assert not subscription.is_disposed
 
     dp.dispose()
@@ -861,9 +858,9 @@ async def test_dual_pane_vm_isolated_component_drives_both_panes(tmp_path: Path)
     dp.destruct()
     assert dp.left.status is ConstructionStatus.DESTRUCTED
     assert dp.right.status is ConstructionStatus.DESTRUCTED
-    assert dp._cancel_sub is None
     dp.construct()
-    assert dp._cancel_sub is not None
+    assert dp.left.status is ConstructionStatus.CONSTRUCTED
+    assert dp.right.status is ConstructionStatus.CONSTRUCTED
     dp.dispose()
     assert dp.left.status is ConstructionStatus.DISPOSED
     assert dp.right.status is ConstructionStatus.DISPOSED

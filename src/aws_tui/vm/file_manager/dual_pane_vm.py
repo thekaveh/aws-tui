@@ -18,7 +18,6 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from enum import StrEnum
 from functools import partial
-from typing import TYPE_CHECKING
 
 from vmx import (
     ConstructionStatus,
@@ -37,14 +36,7 @@ from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.file_manager.transfer_runtime import HistoryWriteError, TransferRuntime
-from aws_tui.vm.messages import (
-    TransferCancelRequestedMessage,
-    TransferState,
-)
-
-if TYPE_CHECKING:
-    from reactivex.abc import DisposableBase
-
+from aws_tui.vm.messages import TransferState
 
 _MAX_TRANSFER_BATCH_ENTRIES = 1_000
 
@@ -113,14 +105,9 @@ class DualPaneVM(IsolatedComponentVM):
         self.transfer_runtime = transfer_runtime or TransferRuntime(transfer_journal, hub)
         self._owns_runtime = transfer_runtime is None
         self._focused: FocusedPane = FocusedPane.LEFT
-
-        # Per-transfer cancellation events. Populated by ``copy_across`` /
-        # ``move_across`` when each transfer is queued; the hub subscription
-        # for ``TransferCancelRequestedMessage`` sets the event so the run
-        # loop's ``asyncio.wait`` race interrupts the in-flight copy task.
-        self._cancel_events = self.transfer_runtime.cancel_events
-        self._active_transfer_ids: set[str] = set()
-        self._cancel_sub: DisposableBase | None = None
+        # Cancellation needs no subscription here. ``TransferRuntime`` handles
+        # ``TransferCancelRequestedMessage`` itself and sets the per-transfer
+        # event that ``run_one`` races against the in-flight copy task.
         self._refresh_tasks: set[asyncio.Task[None]] = set()
         self._listing_tasks: dict[asyncio.Task[None], PaneVM] = {}
         self._shutdown_started = False
@@ -129,15 +116,13 @@ class DualPaneVM(IsolatedComponentVM):
         self._switch_focus_command: RelayCommand = (
             RelayCommand.builder().task(self._switch_focus).build()
         )
-        # Owned in creation order. The base disposes them in reverse: cancel
-        # subscription, transfer runtime (if owned), focus command, right pane,
-        # left pane. That is the order dispose() always used.
+        # Owned in creation order. The base disposes them in reverse: transfer
+        # runtime (if owned), focus command, right pane, left pane.
         self._own(self._left)
         self._own(self._right)
         self._own(self._switch_focus_command)
         if self._owns_runtime:
             self._own(self.transfer_runtime)
-        self._own(self._release_cancel_sub)
 
     # ── Children accessors ──────────────────────────────────────────────────
 
@@ -169,21 +154,12 @@ class DualPaneVM(IsolatedComponentVM):
 
     def _on_construct(self) -> None:
         super()._on_construct()
-        # Subscribe AFTER children construct so any cancel message that
-        # somehow arrives mid-construction doesn't fire before the
-        # children are ready to handle the subsequent state shuffle.
         self._complete_lifecycle_hook_after(
-            self._transition_children(
-                (self._left, self._right), construct=True, after=self._subscribe_cancel
-            )
+            self._transition_children((self._left, self._right), construct=True)
         )
 
     def _on_destruct(self) -> None:
         super()._on_destruct()
-        # Release the hub subscription FIRST — without this it outlives
-        # destruct (the hub keeps the bound method alive, pinning the
-        # DualPaneVM + both panes + _cancel_events registry).
-        self._release_cancel_sub()
         self._complete_lifecycle_hook_after(
             self._transition_children((self._right, self._left), construct=False)
         )
@@ -195,17 +171,6 @@ class DualPaneVM(IsolatedComponentVM):
     @property
     def _disposed(self) -> bool:
         return self.status is ConstructionStatus.DISPOSED
-
-    def _subscribe_cancel(self) -> None:
-        # ``if … is None`` guard makes construct→destruct→construct cycles
-        # safe: each construct must subscribe exactly once.
-        if self._cancel_sub is None:
-            self._cancel_sub = self._hub.messages.subscribe(on_next=self._on_hub_message)
-
-    def _release_cancel_sub(self) -> None:
-        if self._cancel_sub is not None:
-            self._cancel_sub.dispose()
-            self._cancel_sub = None
 
     async def shutdown(self) -> None:
         """Cancel and durably drain detached pane refreshes."""
@@ -334,21 +299,6 @@ class DualPaneVM(IsolatedComponentVM):
         if cancelled:
             raise asyncio.CancelledError
 
-    def _on_hub_message(self, msg: object) -> None:
-        """Hub subscriber for cancel requests.
-
-        Sets the per-transfer cancel event so the run loop's
-        ``asyncio.wait`` race wakes up and interrupts the active copy
-        task. The TransferVM has already transitioned to CANCELLED for
-        UI feedback (see ``TransferVM._cancel``); this is the
-        asynchronous "actually stop the bytes" signal.
-        """
-        if not isinstance(msg, TransferCancelRequestedMessage):
-            return
-        event = self._cancel_events.get(msg.transfer_id)
-        if event is not None and not event.is_set():
-            event.set()
-
     async def setup(self) -> None:
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(self._left.setup())
@@ -406,32 +356,28 @@ class DualPaneVM(IsolatedComponentVM):
                 # before re-raising) still counts this id as
                 # consumed and we don't re-mark it in the finally.
                 consumed.add(transfer_id)
-                self._active_transfer_ids.add(transfer_id)
-                try:
-                    before_publication, file_progress = self.transfer_runtime.copy_hooks(
-                        transfer_id,
-                        src_path,
-                        directory=entry.entry.kind is EntryKind.DIRECTORY,
-                    )
-                    copier = CrossFsCopy(
-                        source=source_provider,
-                        destination=destination_provider,
-                        before_publication=before_publication,
-                        file_progress_transform=file_progress,
-                        before_backup=self.transfer_runtime.backup_hook(transfer_id),
-                    )
-                    completed = await self._run_one_transfer(
-                        operation=copier.copy,
-                        src_path=src_path,
-                        dst_path=dst_path,
-                        on_conflict=on_conflict,
-                        transfer_id=transfer_id,
-                        entry=entry,
-                    )
-                    if completed:
-                        await self._mark_transfer_completed(transfer_id, entry)
-                finally:
-                    self._active_transfer_ids.discard(transfer_id)
+                before_publication, file_progress = self.transfer_runtime.copy_hooks(
+                    transfer_id,
+                    src_path,
+                    directory=entry.entry.kind is EntryKind.DIRECTORY,
+                )
+                copier = CrossFsCopy(
+                    source=source_provider,
+                    destination=destination_provider,
+                    before_publication=before_publication,
+                    file_progress_transform=file_progress,
+                    before_backup=self.transfer_runtime.backup_hook(transfer_id),
+                )
+                completed = await self._run_one_transfer(
+                    operation=copier.copy,
+                    src_path=src_path,
+                    dst_path=dst_path,
+                    on_conflict=on_conflict,
+                    transfer_id=transfer_id,
+                    entry=entry,
+                )
+                if completed:
+                    await self._mark_transfer_completed(transfer_id, entry)
         except Exception:
             interrupted = True
             raise
@@ -489,32 +435,28 @@ class DualPaneVM(IsolatedComponentVM):
                 dst_path = dst_base.join(entry.entry.name)
                 # See ``copy_across`` for why consumed.add precedes the await.
                 consumed.add(transfer_id)
-                self._active_transfer_ids.add(transfer_id)
-                try:
-                    before_publication, file_progress = self.transfer_runtime.copy_hooks(
-                        transfer_id,
-                        src_path,
-                        directory=entry.entry.kind is EntryKind.DIRECTORY,
-                    )
-                    mover = CrossFsMove(
-                        source=source_provider,
-                        destination=destination_provider,
-                        before_publication=before_publication,
-                        file_progress_transform=file_progress,
-                        before_backup=self.transfer_runtime.backup_hook(transfer_id),
-                    )
-                    completed = await self._run_one_transfer(
-                        operation=mover.move,
-                        src_path=src_path,
-                        dst_path=dst_path,
-                        on_conflict=on_conflict,
-                        transfer_id=transfer_id,
-                        entry=entry,
-                    )
-                    if completed:
-                        await self._mark_transfer_completed(transfer_id, entry)
-                finally:
-                    self._active_transfer_ids.discard(transfer_id)
+                before_publication, file_progress = self.transfer_runtime.copy_hooks(
+                    transfer_id,
+                    src_path,
+                    directory=entry.entry.kind is EntryKind.DIRECTORY,
+                )
+                mover = CrossFsMove(
+                    source=source_provider,
+                    destination=destination_provider,
+                    before_publication=before_publication,
+                    file_progress_transform=file_progress,
+                    before_backup=self.transfer_runtime.backup_hook(transfer_id),
+                )
+                completed = await self._run_one_transfer(
+                    operation=mover.move,
+                    src_path=src_path,
+                    dst_path=dst_path,
+                    on_conflict=on_conflict,
+                    transfer_id=transfer_id,
+                    entry=entry,
+                )
+                if completed:
+                    await self._mark_transfer_completed(transfer_id, entry)
         except Exception:
             interrupted = True
             raise
