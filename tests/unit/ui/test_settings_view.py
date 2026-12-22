@@ -80,6 +80,37 @@ async def test_settings_view_shows_connections_section_expanded_by_default(tmp_p
         hub.dispose()
 
 
+@pytest.mark.asyncio
+async def test_unavailable_settings_sections_promise_no_release(tmp_path: Path) -> None:
+    """The disabled Themes and Keymap sections said "coming in v0.9" in the
+    0.9.0 release itself. Their labels must stay true for any version."""
+    import re
+
+    from textual.widgets import Collapsible, Static
+
+    vm, s3, hub = _make_vm(tmp_path)
+
+    class _Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield SettingsView(vm=vm, hub=hub)
+
+    app = _Host()
+    try:
+        async with app.run_test():
+            view = app.query_one(SettingsView)
+            for section_id, name in (("section-themes", "Themes"), ("section-keymap", "Keymap")):
+                section = view.query_one(f"#{section_id}", Collapsible)
+                body = section.query_one(Collapsible.Contents).query_one(Static)
+                texts = (str(section.title), str(body.content))
+                assert section.title == f"{name} (not available yet)"
+                assert str(body.content) == "This section is not available yet."
+                assert not any(re.search(r"\bv?\d+\.\d+", text) for text in texts), texts
+    finally:
+        vm.dispose()
+        s3.dispose()
+        hub.dispose()
+
+
 @pytest.mark.parametrize(
     "target",
     [

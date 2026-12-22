@@ -87,19 +87,19 @@ class SettingsView(Widget):
                 ):
                     yield AthenaDraftsPanel(vm=self._vm.athena_drafts, hub=self._hub)
             with Collapsible(
-                title="Themes (coming in v0.9)",
+                title="Themes (not available yet)",
                 collapsed=True,
                 disabled=True,
                 id="section-themes",
             ):
-                yield Static("This section is coming in v0.9.")
+                yield Static("This section is not available yet.")
             with Collapsible(
-                title="Keymap (coming in v0.9)",
+                title="Keymap (not available yet)",
                 collapsed=True,
                 disabled=True,
                 id="section-keymap",
             ):
-                yield Static("This section is coming in v0.9.")
+                yield Static("This section is not available yet.")
 
     def on_mount(self) -> None:
         # Land focus on the first (non-disabled) Collapsible's
