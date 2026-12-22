@@ -34,6 +34,7 @@ from aws_tui.domain.filesystem import (
     PathRef,
 )
 from aws_tui.domain.local_fs import LocalFS
+from aws_tui.domain.transfer_history import TransferConnectionIdentity, TransferHistoryDescriptor
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.athena.service import AthenaService
@@ -231,13 +232,27 @@ async def test_journey_4_detect_interrupted_journal(
 ) -> None:
     """Write a half-finished journal entry, scan, assert it's detected."""
     journal = app_context.transfer_journal
+    descriptor = TransferHistoryDescriptor(
+        operation="copy",
+        source_connection=TransferConnectionIdentity("aws", "default", "a" * 64),
+        destination_connection=TransferConnectionIdentity("local", "Local", "b" * 64),
+        source_uri="s3://bucket/key",
+        destination_uri="/tmp/key",
+        bytes_total=1024,
+    )
     # Start a new transfer
-    tid = journal.begin(source_uri="s3://bucket/key", destination_uri="/tmp/key", bytes_total=1024)
-    journal.record_part(tid, part_index=1, etag="abc", bytes_written=512)
+    tid = journal.begin(
+        source_uri="s3://bucket/key",
+        destination_uri="/tmp/key",
+        bytes_total=1024,
+        descriptor=descriptor,
+    )
+    journal.mark_attempted(tid)
     # Deliberately do NOT mark finished; this simulates a crash mid-transfer.
 
-    unfinished = list(journal.find_unfinished())
-    assert any(rec.transfer_id == tid for rec in unfinished)
+    [interrupted] = [record for record in journal.load_history() if record.id == tid]
+    assert interrupted.status == "outcome_unknown"
+    assert interrupted.publication == "possibly_published"
 
 
 # ── Journey 5: delete cancel -> no provider.delete call ─────────────────────

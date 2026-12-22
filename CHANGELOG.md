@@ -27,6 +27,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 ### Removed
 
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
+- The transfer journal no longer contains code to record and replay multipart upload parts. Nothing in the app used it, and multipart resume stays unsupported.
 
 ### Fixed
 

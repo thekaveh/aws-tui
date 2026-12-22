@@ -3,24 +3,23 @@
 Each transfer owns one append-only JSONL file at
 ``<cache-dir>/transfers/<id>.jsonl``. The journal records:
 
-- a ``begin`` line with source/destination URIs, total size, and an
-  optional S3 multipart ``upload_id`` for future explicit-MPU flows,
-- optional ``part`` lines when a transfer implementation supplies
-  completed part metadata,
-- an optional terminal ``finished`` or ``aborted`` marker for replay
-  compatibility; current terminal operations purge the file immediately.
+- a ``begin`` line with source/destination URIs, total size and, for a
+  copy, move or delete with verified connections, a safe descriptor,
+- optional ``attempted`` and ``destination`` lines written before provider
+  mutation,
+- a terminal ``finished`` or ``aborted`` marker; current terminal operations
+  purge the file immediately after the durable summary is saved.
 
-:meth:`TransferJournal.find_unfinished` can replay files left by an interrupted
-process as diagnostic entries. Startup loads durable summaries and scans
-current-schema interrupted journals in a background worker, surfacing them as
-outcome-unknown in Recovery. Legacy diagnostic streams are excluded from History
-and Recovery. Automatic replay and multipart resume remain unsupported; upload
-IDs and part metadata are never included in safe history summaries.
+Startup loads durable summaries and scans current-schema interrupted journals in
+a background worker, surfacing them as outcome-unknown in Recovery. Legacy
+diagnostic streams, including any multipart ``upload_id`` or ``part`` lines an
+older version wrote, are excluded from History and Recovery. Automatic replay
+and multipart resume are unsupported.
 
 The journal is intentionally sync-only. Call disk operations in owned workers;
 await begin/attempt durability before provider mutation, and terminal durability
 before settling a batch. New safe descriptors support explicit recovery without
-exposing legacy diagnostics or multipart identifiers in history summaries.
+exposing legacy diagnostics in history summaries.
 """
 
 from __future__ import annotations
@@ -31,8 +30,7 @@ import os
 import re
 import secrets
 import threading
-from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -72,38 +70,16 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _parse_iso(value: str) -> datetime:
-    return datetime.fromisoformat(value)
-
-
-@dataclass(frozen=True, slots=True)
-class TransferJournalEntry:
-    """One transfer's replayed state, suitable for diagnostics."""
-
-    transfer_id: str
-    source_uri: str
-    destination_uri: str
-    upload_id: str | None
-    bytes_total: int | None
-    started_at: datetime
-    last_progress: datetime
-    completed_parts: tuple[int, ...] = field(default_factory=tuple)
-    completed_etags: tuple[str, ...] = field(default_factory=tuple)
-    finished: bool = False
-    aborted: bool = False
-
-
 class TransferJournal:
-    """Append-only JSONL journal for interrupted-transfer diagnostics."""
+    """Append-only JSONL journal for interrupted-transfer recovery."""
 
     def __init__(
         self, *, base_dir: Path | None = None, history_store: TransferHistoryStore | None = None
     ) -> None:
         self._dir = base_dir if base_dir is not None else _default_journal_dir()
-        # 0o700: transfer journals embed S3 source/destination URIs
-        # and multipart upload IDs that shouldn't be readable by other
-        # local users on shared systems. Match ConfigStore.save's
-        # defense-in-depth.
+        # 0o700: transfer journals embed S3 source/destination URIs that
+        # shouldn't be readable by other local users on shared systems.
+        # Match ConfigStore.save's defense-in-depth.
         _ensure_private_dir(self._dir)
         self.history_store = (
             history_store
@@ -122,7 +98,6 @@ class TransferJournal:
         source_uri: str,
         destination_uri: str,
         bytes_total: int | None = None,
-        upload_id: str | None = None,
         descriptor: TransferHistoryDescriptor | None = None,
     ) -> str:
         """Allocate a transfer id, write the ``begin`` line, return the id."""
@@ -143,7 +118,6 @@ class TransferJournal:
                 "source_uri": source_uri,
                 "destination_uri": destination_uri,
                 "bytes_total": bytes_total,
-                "upload_id": upload_id,
                 "ts": _now_iso(),
                 **(
                     {"descriptor": descriptor_to_json(descriptor)} if descriptor is not None else {}
@@ -151,26 +125,6 @@ class TransferJournal:
             },
         )
         return transfer_id
-
-    def record_part(
-        self,
-        transfer_id: str,
-        *,
-        part_index: int,
-        etag: str,
-        bytes_written: int,
-    ) -> None:
-        """Append a completed-part marker."""
-        self._append(
-            transfer_id,
-            {
-                "kind": "part",
-                "part_index": part_index,
-                "etag": etag,
-                "bytes_written": bytes_written,
-                "ts": _now_iso(),
-            },
-        )
 
     def mark_finished(self, transfer_id: str) -> None:
         safe = self._safe_state(self._path_for(transfer_id))
@@ -364,39 +318,6 @@ class TransferJournal:
             return None
 
     # ------------------------------------------------------------------
-    # Replay
-    # ------------------------------------------------------------------
-
-    def find_unfinished(self) -> list[TransferJournalEntry]:
-        """Return every journal whose terminal state is neither finished nor aborted."""
-        out: list[TransferJournalEntry] = []
-        for path in sorted(self._dir.glob("*.jsonl")):
-            try:
-                entry = self._replay(path)
-            except (
-                _JournalReplayError,
-                json.JSONDecodeError,
-                KeyError,
-                TypeError,
-                ValueError,
-                OSError,
-                UnicodeError,
-                RecursionError,
-            ):
-                # Corrupt, malformed or UNREADABLE journal — skip and let the
-                # caller decide whether to purge it manually. `_iter_jsonl`
-                # opens the file lazily during replay, so a journal removed by
-                # a second instance between `glob()` and the read, or one that
-                # fails with EACCES/EIO, raised out of this loop and aborted
-                # the whole scan — the opposite of the skip-and-continue
-                # contract this handler documents.
-                continue
-            if entry is None or entry.finished or entry.aborted:
-                continue
-            out.append(entry)
-        return out
-
-    # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
 
@@ -430,97 +351,6 @@ class TransferJournal:
         if created:
             _fsync_directory(path.parent)
 
-    def _replay(self, path: Path) -> TransferJournalEntry | None:
-        filename_id = path.stem
-        self._path_for(filename_id)
-        lines = _iter_jsonl(path)
-        try:
-            begin = next(lines)
-        except StopIteration:
-            return None
-        if begin.get("kind") != "begin":
-            raise _JournalReplayError(f"{path}: first line is not 'begin'")
-        if begin.get("transfer_id") != filename_id:
-            raise _JournalReplayError(f"{path}: transfer_id does not match filename")
-
-        completed_parts: list[int] = []
-        completed_etags: list[str] = []
-        last_progress = _parse_iso(str(begin["ts"]))
-        finished = False
-        aborted = False
-        destination_uri = str(begin["destination_uri"])
-
-        for record in lines:
-            kind = record.get("kind")
-            ts_raw = record.get("ts")
-            if isinstance(ts_raw, str):
-                last_progress = _parse_iso(ts_raw)
-            if kind == "part":
-                completed_parts.append(int(record["part_index"]))
-                completed_etags.append(str(record["etag"]))
-            elif kind == "destination" and isinstance(record.get("destination_uri"), str):
-                destination_uri = record["destination_uri"]
-            elif kind == "finished":
-                finished = True
-            elif kind == "aborted":
-                aborted = True
-
-        return TransferJournalEntry(
-            transfer_id=str(begin["transfer_id"]),
-            source_uri=str(begin["source_uri"]),
-            destination_uri=destination_uri,
-            upload_id=_optional_str(begin.get("upload_id")),
-            bytes_total=_optional_int(begin.get("bytes_total")),
-            started_at=_parse_iso(str(begin["ts"])),
-            last_progress=last_progress,
-            completed_parts=tuple(completed_parts),
-            completed_etags=tuple(completed_etags),
-            finished=finished,
-            aborted=aborted,
-        )
-
-
-def _iter_jsonl(path: Path) -> Iterator[dict[str, Any]]:
-    # Legacy diagnostics can contain many multipart lines. Preserve streaming
-    # replay and its torn-final-line tolerance; new recovery uses bounded reads.
-    fd = open_regular_metadata(path)
-    try:
-        fh = os.fdopen(fd, "r", encoding="utf-8")
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.close(fd)
-        raise
-    with fh:
-        for raw in fh:
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            try:
-                record = json.loads(stripped)
-            except json.JSONDecodeError:
-                if not raw.endswith("\n"):
-                    return
-                raise
-            if not isinstance(record, dict):
-                raise _JournalReplayError(f"{path}: record is not a JSON object")
-            yield record
-
-
-def _optional_str(v: object) -> str | None:
-    return None if v is None else str(v)
-
-
-def _optional_int(v: object) -> int | None:
-    if v is None:
-        return None
-    if isinstance(v, int | str):
-        return int(v)
-    raise ValueError(f"cannot coerce to int: {v!r}")
-
-
-class _JournalReplayError(Exception):
-    """Raised when a journal file is malformed; caller skips it."""
-
 
 def _private_append_opener(path: str, flags: int) -> int:
     return open_regular_metadata(Path(path), flags=flags | os.O_APPEND | os.O_WRONLY, create=True)
@@ -537,4 +367,4 @@ def _write_journal_line(fh: TextIO, line: str) -> None:
     os.fsync(fh.fileno())
 
 
-__all__ = ["TransferJournal", "TransferJournalEntry"]
+__all__ = ["TransferJournal"]

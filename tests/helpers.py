@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from textual.widget import Widget
     from textual.widgets import TextArea
 
+    from aws_tui.domain.transfer_journal import TransferJournal
+
 DEFAULT_DRAIN_TIMEOUT_SECONDS = 30.0
 
 
@@ -60,6 +62,15 @@ def record_properties(vm: HasPropertyChanged) -> Iterator[list[str]]:
         yield seen
     finally:
         subscription.dispose()
+
+
+def active_journals(journal: TransferJournal) -> list[Path]:
+    """Return the journal files of transfers that have not settled.
+
+    A settled transfer saves its summary and removes its journal, so an empty
+    list means every transfer reached a terminal record.
+    """
+    return sorted(journal._dir.glob("*.jsonl"))
 
 
 def local_transfer_filename(*, platform: str = sys.platform) -> str:

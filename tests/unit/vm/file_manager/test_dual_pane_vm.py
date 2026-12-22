@@ -24,7 +24,7 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
-from tests.helpers import new_hub
+from tests.helpers import active_journals, new_hub
 
 
 async def _astream(payload: bytes) -> AsyncIterator[bytes]:
@@ -260,7 +260,7 @@ async def test_dual_copy_rejects_oversized_batch_before_journaling(
     with pytest.raises(ProviderError, match="at most 1"):
         await dp.copy_across()
 
-    assert dp._journal.find_unfinished() == []  # type: ignore[attr-defined]
+    assert active_journals(dp._journal) == []  # type: ignore[attr-defined]
     assert dp._cancel_events == {}  # type: ignore[attr-defined]
     dp.dispose()
 
@@ -297,8 +297,8 @@ async def test_dual_queued_cancel_marks_journal_aborted_immediately(
 
         await asyncio.wait_for(aborted.wait(), 2)
         unfinished_ids = {
-            entry.transfer_id
-            for entry in dp._journal.find_unfinished()  # type: ignore[attr-defined]
+            path.stem
+            for path in active_journals(dp._journal)  # type: ignore[attr-defined]
         }
         assert queued_id not in unfinished_ids
         assert transfer_ids[0][1] in unfinished_ids
@@ -520,7 +520,7 @@ async def test_dual_copy_across_outer_cancellation_aborts_current_journal(
             await asyncio.wait_for(copy_task, timeout=2.0)
 
         assert left_provider.read_was_cancelled
-        assert journal.find_unfinished() == []
+        assert active_journals(journal) == []
     finally:
         dp.dispose()
 
@@ -588,7 +588,7 @@ async def test_outer_cancellation_preserves_copy_that_already_completed(
         assert progress_states[-1] is TransferState.CANCELLED
         assert len(finished) == 1
         assert len(aborted) == 1
-        assert dp._journal.find_unfinished() == []
+        assert active_journals(dp._journal) == []
     finally:
         subscription.dispose()
         dp.dispose()
@@ -638,7 +638,7 @@ async def test_transfer_repeated_cancellation_durably_drains_copy_task(tmp_path:
     with pytest.raises(asyncio.CancelledError):
         await transfer
 
-    assert dp._journal.find_unfinished() == []  # type: ignore[attr-defined]
+    assert active_journals(dp._journal) == []  # type: ignore[attr-defined]
     dp.dispose()
 
 
@@ -687,7 +687,7 @@ async def test_user_cancel_then_worker_cancel_durably_drains_copy_task(tmp_path:
     with pytest.raises(asyncio.CancelledError):
         await transfer
 
-    assert dp._journal.find_unfinished() == []  # type: ignore[attr-defined]
+    assert active_journals(dp._journal) == []  # type: ignore[attr-defined]
     dp.dispose()
 
 
