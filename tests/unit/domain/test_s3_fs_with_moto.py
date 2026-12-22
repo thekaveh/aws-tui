@@ -9,10 +9,14 @@ share one moto process per pytest run.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
+import urllib.request
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import aioboto3
+import boto3
 import pytest
+from botocore.exceptions import ConnectionClosedError
 
 from aws_tui.domain.filesystem import (
     ConflictError,
@@ -462,3 +466,136 @@ async def test_mkdir_never_replaces_existing_marker_bytes_or_adds_version(
             assert await body.read() == b"valuable marker bytes"
         versions = await client.list_object_versions(Bucket=bucket, Prefix="folder/")
         assert len(versions.get("Versions", [])) == 1
+
+
+# ---------------------------------------------------------------------------
+# rename: a lost response retried by botocore (DOM-FS-3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def copy_honours_if_none_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make moto refuse a CopyObject with ``If-None-Match: *`` onto an existing key.
+
+    S3 documents that refusal (412 Precondition Failed); moto 5.2 checks the header only on
+    PutObject. The server runs in this process, so the patch reaches it.
+    """
+    from moto.s3 import responses as moto_responses
+    from moto.s3.exceptions import PreconditionFailed
+
+    original = moto_responses.S3Response.copy_object
+
+    def copy_object(self: Any) -> Any:
+        if (
+            self.headers.get("If-None-Match") == "*"
+            and self.backend.get_object(self.bucket_name, self.parse_key_name()) is not None
+        ):
+            raise PreconditionFailed("If-None-Match")
+        return original(self)
+
+    monkeypatch.setattr(moto_responses.S3Response, "copy_object", copy_object)
+
+
+def _lose_first_copy_response(
+    session: aioboto3.Session, first_attempt: Callable[[Any], None]
+) -> list[str]:
+    """Run ``first_attempt`` for the first CopyObject request, then drop its response.
+
+    The connection error is retryable, so botocore sends the same request again: the
+    retry that S3FS's client configuration allows.
+    """
+    attempts: list[str] = []
+
+    def before_send(request: Any, **_kwargs: Any) -> None:
+        attempts.append(request.url)
+        if len(attempts) == 1:
+            first_attempt(request)
+            raise ConnectionClosedError(endpoint_url=request.url)
+
+    session.events.register("before-send.s3.CopyObject", before_send)
+    return attempts
+
+
+def _replay(request: Any) -> None:
+    """Send the signed request to the server, as if its response were lost on the way back."""
+    replay = urllib.request.Request(
+        request.url,
+        data=request.body or b"",
+        method=request.method,
+        headers=dict(request.headers.items()),
+    )
+    with urllib.request.urlopen(replay) as response:
+        assert response.status == 200
+
+
+async def test_rename_whose_copy_response_was_lost_is_not_reported_as_a_conflict(
+    s3_endpoint: str, copy_honours_if_none_match: None
+) -> None:
+    """A retried conditional copy found its own earlier success and reported a conflict.
+
+    The first CopyObject reached S3 and created the destination, but its response was lost.
+    botocore retried the same request; ``If-None-Match: *`` then failed with 412, and the
+    rename reported "already exists" with the source and a duplicate left behind.
+    """
+    await _make_bucket(s3_endpoint, "mybkt")
+    await _put(s3_endpoint, "mybkt", "a", b"hello")
+    session = _session()
+    attempts = _lose_first_copy_response(session, _replay)
+    fs = S3FS(session=session, bucket="mybkt", endpoint_url=s3_endpoint, force_path_style=True)
+
+    await fs.rename(PathRef.from_posix("/a"), PathRef.from_posix("/b"))
+
+    assert len(attempts) == 2, "botocore did not retry the copy"
+    with pytest.raises(NotFoundError):
+        await fs.stat(PathRef.from_posix("/a"))
+    assert await _drain(await fs.read_stream(PathRef.from_posix("/b"))) == b"hello"
+
+
+async def test_rename_after_a_lost_response_still_refuses_another_writers_object(
+    s3_endpoint: str, copy_honours_if_none_match: None
+) -> None:
+    await _make_bucket(s3_endpoint, "mybkt")
+    await _put(s3_endpoint, "mybkt", "a", b"hello")
+    session = _session()
+
+    def another_writer_creates_the_destination(_request: Any) -> None:
+        boto3.client(
+            "s3",
+            endpoint_url=s3_endpoint,
+            region_name="us-east-1",
+            aws_access_key_id="testing",
+            aws_secret_access_key="testing",
+        ).put_object(Bucket="mybkt", Key="b", Body=b"other writer")
+
+    attempts = _lose_first_copy_response(session, another_writer_creates_the_destination)
+    fs = S3FS(session=session, bucket="mybkt", endpoint_url=s3_endpoint, force_path_style=True)
+
+    with pytest.raises(ConflictError):
+        await fs.rename(PathRef.from_posix("/a"), PathRef.from_posix("/b"))
+
+    assert len(attempts) == 2
+    assert await _drain(await fs.read_stream(PathRef.from_posix("/a"))) == b"hello"
+    assert await _drain(await fs.read_stream(PathRef.from_posix("/b"))) == b"other writer"
+
+
+async def test_rename_onto_a_key_created_after_the_check_still_conflicts(
+    s3_endpoint: str, copy_honours_if_none_match: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a retry, a 412 is a real conflict, as before."""
+    await _make_bucket(s3_endpoint, "mybkt")
+    await _put(s3_endpoint, "mybkt", "a", b"hello")
+    fs = _fs(s3_endpoint, bucket="mybkt")
+    real_stat = fs.stat
+
+    async def stat_then_race(path: PathRef) -> Any:
+        result = await real_stat(path)
+        if path == PathRef.from_posix("/a"):
+            await _put(s3_endpoint, "mybkt", "b", b"hello")
+        return result
+
+    monkeypatch.setattr(fs, "stat", stat_then_race)
+
+    with pytest.raises(ConflictError):
+        await fs.rename(PathRef.from_posix("/a"), PathRef.from_posix("/b"))
+
+    assert await _drain(await fs.read_stream(PathRef.from_posix("/a"))) == b"hello"
