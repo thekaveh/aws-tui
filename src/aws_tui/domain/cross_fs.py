@@ -216,7 +216,22 @@ class ConflictResolution(StrEnum):
     RENAME = "rename"
 
 
+@dataclass(frozen=True, slots=True)
+class OverwriteBackup:
+    """Host paths of one overwrite, recorded before the original is moved aside.
+
+    If the process dies before the overwrite ends, the original exists only at ``backup``,
+    beside ``destination``, and the new content may be in ``stage``. A later start uses this
+    record to put the original back; see ``domain.overwrite_recovery``.
+    """
+
+    destination: Path
+    backup: Path
+    stage: Path | None
+
+
 BeforePublication = Callable[[PathRef, PathRef], Awaitable[None]]
+BeforeBackup = Callable[[OverwriteBackup], Awaitable[None]]
 FileProgressTransform = Callable[[PathRef, TransferProgress], TransferProgress]
 
 
@@ -228,6 +243,10 @@ class CrossFsCopy:
     refuses publication and drains any already-owned stage cleanup.
     ``file_progress_transform`` can aggregate logical bytes by source path;
     without it, existing per-file progress behavior is unchanged.
+    Optional ``before_backup`` awaits a durable record of each overwrite's host
+    paths before the original destination is moved aside; a failed hook refuses
+    the overwrite. Providers without host paths keep nothing after a crash and
+    are not recorded.
     """
 
     def __init__(
@@ -237,11 +256,13 @@ class CrossFsCopy:
         destination: FileSystemProvider,
         before_publication: BeforePublication | None = None,
         file_progress_transform: FileProgressTransform | None = None,
+        before_backup: BeforeBackup | None = None,
     ) -> None:
         self._source = source
         self._destination = destination
         self._before_publication = before_publication
         self._file_progress_transform = file_progress_transform
+        self._before_backup = before_backup
 
     async def _prepare_publication(
         self,
@@ -880,6 +901,7 @@ class CrossFsCopy:
                 destination_entry.kind,
                 manifest=backup_manifest,
             )
+            await self._record_backup(destination, candidate, staged)
             result = await _durably_run(self._atomic_publish(publisher, backup_source, candidate))
             if isinstance(result.error, (ConflictError, NotFoundError)) and not result.cancelled:
                 continue
@@ -955,6 +977,23 @@ class CrossFsCopy:
             outcomes=[committed, cleanup, container_cleanup],
             ignore_not_found=True,
         )
+
+    async def _record_backup(
+        self, destination: PathRef, backup: PathRef, staged: _OwnedStage
+    ) -> None:
+        """Await the backup record; a failure propagates and the caller drops the stage."""
+        if self._before_backup is None:
+            return
+        destination_host = self._canonical_host_path(self._destination, destination)
+        backup_host = self._canonical_host_path(self._destination, backup)
+        if destination_host is None or backup_host is None:
+            return
+        stage_host = (
+            None
+            if staged.container is None
+            else self._canonical_host_path(self._destination, staged.container)
+        )
+        await self._before_backup(OverwriteBackup(destination_host, backup_host, stage_host))
 
     @staticmethod
     def _operation_sibling(path: PathRef, purpose: Literal["stage", "backup"]) -> PathRef:
@@ -1671,9 +1710,11 @@ class CrossFsMove(CrossFsCopy):
 
 
 __all__ = [
+    "BeforeBackup",
     "BeforePublication",
     "ConflictResolution",
     "CrossFsCopy",
     "CrossFsMove",
     "FileProgressTransform",
+    "OverwriteBackup",
 ]

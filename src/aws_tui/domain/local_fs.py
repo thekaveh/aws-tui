@@ -2788,6 +2788,32 @@ def _rename_no_replace(src: str, dst: str) -> None:
         raise OSError(code, os.strerror(code), dst)
 
 
+def restore_overwrite_backup(
+    backup: Path, destination: Path
+) -> Literal["restored", "kept", "gone", "refused"]:
+    """Move an interrupted overwrite's backup back to its destination; never replace. POSIX.
+
+    ``kept`` means the destination exists, so nothing moved. ``refused`` means the backup is
+    not a regular file or folder.
+    """
+    try:
+        observed = os.lstat(backup)
+    except FileNotFoundError:
+        return "gone"
+    if not (stat.S_ISREG(observed.st_mode) or stat.S_ISDIR(observed.st_mode)):
+        return "refused"
+    if os.path.lexists(destination):
+        return "kept"
+    try:
+        _rename_no_replace(str(backup), str(destination))
+    except FileExistsError:
+        return "kept"
+    except FileNotFoundError:
+        return "gone"
+    _sync_parent_directory(str(destination))
+    return "restored"
+
+
 def _supports_atomic_directory_publish(*, descriptor_relative: bool) -> bool:
     if _WINDOWS:
         return True
@@ -2830,4 +2856,4 @@ def _map_os_error(exc: OSError, target: str) -> ProviderError:
     return ProviderError(f"{os.strerror(exc.errno or 0)}: {target}")
 
 
-__all__ = ["LocalFS"]
+__all__ = ["LocalFS", "restore_overwrite_backup"]

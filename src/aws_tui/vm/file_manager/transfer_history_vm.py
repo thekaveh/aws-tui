@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final, Literal
@@ -32,6 +33,7 @@ from aws_tui.domain.filesystem import (
     PathRef,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
+from aws_tui.domain.overwrite_recovery import restore_interrupted_overwrites
 from aws_tui.domain.transfer_history import (
     FailureReason,
     TransferConnectionIdentity,
@@ -97,6 +99,7 @@ def original_path(uri: str) -> PathRef:
     return PathRef.from_posix(uri)
 
 
+_LOGGER = logging.getLogger(__name__)
 _LOAD_STATE: Final[dict[AsyncResourceStatus, Literal["idle", "loading", "ready", "error"]]] = {
     AsyncResourceStatus.IDLE: "idle",
     AsyncResourceStatus.LOADING: "loading",
@@ -200,12 +203,39 @@ class TransferHistoryVM:
         owned = frozenset(self.runtime.owned_ids)
         pending = self.runtime.begins_pending
         async with self._metadata_lock:
+            await self._restore_interrupted_overwrites()
             records = await self.runtime.disk.call(self._journal.load_history)
         return tuple(
             record
             for record in self._visible(records)
             if record.id not in owned and not (pending and record.finished_at is None)
         )
+
+    async def _restore_interrupted_overwrites(self) -> None:
+        """Put back originals that a killed overwrite left aside; never fails the load."""
+        try:
+            outcomes = await self.runtime.disk.call(restore_interrupted_overwrites, self._journal)
+        except Exception:
+            _LOGGER.warning("Interrupted overwrites could not be checked.", exc_info=True)
+            return
+        for outcome in outcomes:
+            stage = f"; its stage folder stays at {outcome.stage}" if outcome.stage else ""
+            if outcome.outcome == "restored":
+                _LOGGER.warning(
+                    "Put back %s from %s after an interrupted overwrite%s.",
+                    outcome.destination,
+                    outcome.backup,
+                    stage,
+                )
+            elif outcome.outcome in {"kept", "failed", "refused"}:
+                _LOGGER.warning(
+                    "An interrupted overwrite left %s beside %s (%s)%s. %s",
+                    outcome.backup,
+                    outcome.destination,
+                    outcome.outcome,
+                    stage,
+                    outcome.detail,
+                )
 
     async def _load(self) -> None:
         if self._closed:
@@ -414,6 +444,7 @@ class TransferHistoryVM:
                 destination=destination.provider,
                 before_publication=before_publication,
                 file_progress_transform=file_progress,
+                before_backup=self.runtime.backup_hook(new_id),
             )
             if await self.runtime.run_one(
                 operation=copier.copy,

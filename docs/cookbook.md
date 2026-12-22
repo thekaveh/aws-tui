@@ -540,7 +540,28 @@ For S3 uploads interrupted outside aws-tui's normal cancel path, the
 [1-day MPU abort lifecycle rule](connections.md#6-recommended-1-day-mpu-abort-lifecycle-rule)
 is the server-side backstop. Recovery does not clean up endpoint artifacts.
 
-### 4.4. What gets dumped on a crash
+### 4.4. An overwrite that stopped halfway
+An **Overwrite** to a local folder first moves the existing file or folder
+to a hidden `.aws-tui-backup-<id>` entry beside it. Then it publishes the
+new content from a hidden `.aws-tui-stage-<id>` folder and deletes the
+backup. Before the first move, the transfer journal records both paths.
+
+If aws-tui stops between these steps, for example after a power loss, the
+original can be only in the backup. The next start checks the recorded
+paths in its background history scan:
+
+- If the destination is missing, aws-tui moves the backup back to its
+  original name. It never replaces an entry that exists.
+- If the destination exists, aws-tui changes nothing. The backup and the
+  stage folder stay, so you can compare them and delete the one that you
+  do not need.
+
+aws-tui acts only when the process that started the overwrite has exited,
+and only once for each recorded backup. The log names each restored or
+remaining entry. On Windows, the start does not check backups; look for
+`.aws-tui-backup-` entries beside the destination.
+
+### 4.5. What gets dumped on a crash
 If aws-tui hits an unhandled exception, it writes
 `<cache-dir>/crash/<ts>.txt`:
 

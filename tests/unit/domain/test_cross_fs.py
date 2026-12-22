@@ -3020,3 +3020,111 @@ async def test_a_failed_file_sync_refuses_the_move_and_keeps_the_source(
 
     assert (src_root / "a.txt").read_bytes() == b"payload"
     assert sorted(entry.name for entry in dst_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+async def test_local_overwrite_records_its_backup_before_moving_the_original_aside(
+    tmp_path: Path, kind: str
+) -> None:
+    """A killed overwrite left the original only in a hidden backup that nothing found again.
+
+    The overwrite now hands the backup's host path to ``before_backup`` before the original
+    is moved aside, so a later start can put it back.
+    """
+    from aws_tui.domain.cross_fs import OverwriteBackup
+
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    if kind == "file":
+        (src_root / "item").write_bytes(b"new")
+        (dst_root / "item").write_bytes(b"old")
+    else:
+        (src_root / "item").mkdir()
+        (src_root / "item" / "child.txt").write_bytes(b"new")
+        (dst_root / "item").mkdir()
+        (dst_root / "item" / "child.txt").write_bytes(b"old")
+    recorded: list[OverwriteBackup] = []
+
+    async def before_backup(backup: OverwriteBackup) -> None:
+        assert (dst_root / "item").exists(), "the original moved before its backup was recorded"
+        assert not backup.backup.exists()
+        recorded.append(backup)
+
+    await CrossFsCopy(
+        source=LocalFS(root=src_root),
+        destination=LocalFS(root=dst_root),
+        before_backup=before_backup,
+    ).copy(
+        PathRef.from_posix("/item"),
+        PathRef.from_posix("/item"),
+        on_conflict=ConflictResolution.OVERWRITE,
+    )
+
+    [backup] = recorded
+    real_root = dst_root.resolve()
+    assert backup.destination == real_root / "item"
+    assert backup.backup.parent == real_root
+    assert backup.backup.name.startswith(".aws-tui-backup-")
+    assert backup.stage is not None
+    assert backup.stage.parent == real_root
+    assert backup.stage.name.startswith(".aws-tui-stage-")
+    new = dst_root / "item" if kind == "file" else dst_root / "item" / "child.txt"
+    assert new.read_bytes() == b"new"
+    assert [entry.name for entry in dst_root.iterdir()] == ["item"]
+
+
+async def test_a_failed_backup_record_refuses_the_overwrite_and_keeps_the_original(
+    tmp_path: Path,
+) -> None:
+    from aws_tui.domain.cross_fs import OverwriteBackup
+
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    (src_root / "a.txt").write_bytes(b"new")
+    (dst_root / "a.txt").write_bytes(b"old")
+
+    async def before_backup(_backup: OverwriteBackup) -> None:
+        raise ProviderError("journal is full")
+
+    with pytest.raises(ProviderError, match="journal is full"):
+        await CrossFsMove(
+            source=LocalFS(root=src_root),
+            destination=LocalFS(root=dst_root),
+            before_backup=before_backup,
+        ).move(
+            PathRef.from_posix("/a.txt"),
+            PathRef.from_posix("/a.txt"),
+            on_conflict=ConflictResolution.OVERWRITE,
+        )
+
+    assert (dst_root / "a.txt").read_bytes() == b"old"
+    assert (src_root / "a.txt").read_bytes() == b"new"
+    assert [entry.name for entry in dst_root.iterdir()] == ["a.txt"]
+
+
+async def test_an_overwrite_without_host_paths_records_no_backup() -> None:
+    """An in-memory destination keeps nothing after a crash, so there is nothing to record."""
+    from aws_tui.domain.cross_fs import OverwriteBackup
+
+    src = InMemoryFS()
+    dst = InMemoryFS()
+    for fs, data in ((src, b"new"), (dst, b"old")):
+        await fs.mkdir(PathRef.from_posix("/tree"))
+        await _put_file(fs, PathRef.from_posix("/tree/a.txt"), data)
+    recorded: list[OverwriteBackup] = []
+
+    async def before_backup(backup: OverwriteBackup) -> None:
+        recorded.append(backup)
+
+    await CrossFsCopy(source=src, destination=dst, before_backup=before_backup).copy(
+        PathRef.from_posix("/tree"),
+        PathRef.from_posix("/tree"),
+        on_conflict=ConflictResolution.OVERWRITE,
+    )
+
+    assert recorded == []
+    assert await _read_file(dst, PathRef.from_posix("/tree/a.txt")) == b"new"

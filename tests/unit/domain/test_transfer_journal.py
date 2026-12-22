@@ -798,3 +798,78 @@ def test_a_part_stamped_before_the_begin_keeps_the_record_readable(tmp_path: Pat
 
     assert record is not None
     assert record.updated_at == started.started_at
+
+
+def test_a_recorded_overwrite_backup_keeps_the_journal_readable_and_settles(
+    tmp_path: Path,
+) -> None:
+    """Backup records must not turn a journal into unreadable metadata.
+
+    Recovery skips a journal with an unknown line, and the terminal summary needs the
+    journal to be readable, so both new line kinds are part of the current schema.
+    """
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    journal.mark_attempted(tid)
+    journal.mark_backup(
+        tid,
+        destination="/data/report.csv",
+        backup="/data/.aws-tui-backup-" + "0" * 32,
+        stage="/data/.aws-tui-stage-" + "1" * 32,
+    )
+
+    [record] = journal.load_history()
+    assert record.id == tid
+    assert record.publication == "possibly_published"
+    [backup] = journal.interrupted_backups()
+    assert backup.transfer_id == tid
+    assert backup.destination == Path("/data/report.csv")
+    assert backup.backup == Path("/data/.aws-tui-backup-" + "0" * 32)
+    assert backup.stage == Path("/data/.aws-tui-stage-" + "1" * 32)
+    assert backup.pid == os.getpid()
+
+    journal.mark_backup_checked(tid, backup="/data/.aws-tui-backup-" + "0" * 32, outcome="kept")
+
+    assert journal.interrupted_backups() == ()
+    [record] = journal.load_history()
+    assert record.id == tid
+    journal.mark_terminal(tid, status="failed")
+    assert journal.load_history()[0].status == "failed"
+
+
+def test_backup_records_of_a_legacy_journal_are_found_too(tmp_path: Path) -> None:
+    """Folder uploads and version transfers keep only a diagnostic journal; a backup matters there too."""
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = journal.begin(source_uri="s3://bucket/key", destination_uri="/data/key")
+    journal.mark_backup(tid, destination="/data/key", backup="/data/.aws-tui-backup-" + "a" * 32)
+
+    [backup] = journal.interrupted_backups()
+
+    assert backup.stage is None
+    assert journal.load_history() == ()
+
+
+def test_malformed_backup_records_are_skipped(tmp_path: Path) -> None:
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    for line in (
+        {"kind": "backup", "destination": "/d", "backup": 7, "pid": 1},
+        {"kind": "backup", "destination": "/d", "backup": "/b", "pid": "1"},
+        {"kind": "backup", "destination": "/d", "backup": "/b"},
+    ):
+        journal._append(tid, {**line, "ts": "2026-06-13T23:45:11+00:00"})
+    (tmp_path / "0123456789abcdef.jsonl").write_text("not json\n", encoding="utf-8")
+
+    assert journal.interrupted_backups() == ()
+
+
+def test_a_backup_record_refuses_to_exceed_the_metadata_bound(tmp_path: Path) -> None:
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    path = tmp_path / f"{tid}.jsonl"
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="metadata size limit"):
+        journal.mark_backup(tid, destination="/" + "d" * 70_000, backup="/b")
+
+    assert path.read_bytes() == before

@@ -7,6 +7,9 @@ Each transfer owns one append-only JSONL file at
   copy, move or delete with verified connections, a safe descriptor,
 - optional ``attempted`` and ``destination`` lines written before provider
   mutation,
+- a ``backup`` line before an overwrite moves the original destination aside,
+  with the host paths and the writer's process id, and a ``backup_checked``
+  line once a later start has dealt with it (see ``domain.overwrite_recovery``),
 - a terminal ``finished`` or ``aborted`` marker; current terminal operations
   purge the file immediately after the durable summary is saved.
 
@@ -30,7 +33,7 @@ import os
 import re
 import secrets
 import threading
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -68,6 +71,17 @@ def _ensure_private_dir(path: Path) -> None:
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+@dataclass(frozen=True, slots=True)
+class InterruptedBackup:
+    """An overwrite backup that a transfer recorded and no start has dealt with yet."""
+
+    transfer_id: str
+    destination: Path
+    backup: Path
+    stage: Path | None
+    pid: int
 
 
 class TransferJournal:
@@ -170,6 +184,54 @@ class TransferJournal:
             if len(existing) + len(encoded) > MAX_METADATA_BYTES:
                 raise ValueError("destination intent exceeds metadata size limit")
             self._append(transfer_id, intent)
+
+    def mark_backup(
+        self,
+        transfer_id: str,
+        *,
+        destination: str,
+        backup: str,
+        stage: str | None = None,
+    ) -> None:
+        """Durably record an overwrite's host paths before the original is moved aside.
+
+        Works for every journal, with or without a safe descriptor: the backup is the
+        user's original either way.
+        """
+        with self._lock:
+            self._append_within_bound(
+                transfer_id,
+                {
+                    "kind": "backup",
+                    "destination": destination,
+                    "backup": backup,
+                    "stage": stage,
+                    "pid": os.getpid(),
+                    "ts": _now_iso(),
+                },
+                "backup record exceeds metadata size limit",
+            )
+
+    def mark_backup_checked(self, transfer_id: str, *, backup: str, outcome: str) -> None:
+        """Record that a start dealt with ``backup``, so a later start leaves it alone."""
+        with self._lock:
+            self._append_within_bound(
+                transfer_id,
+                {"kind": "backup_checked", "backup": backup, "outcome": outcome, "ts": _now_iso()},
+                "backup outcome exceeds metadata size limit",
+            )
+
+    def interrupted_backups(self) -> tuple[InterruptedBackup, ...]:
+        """Return recorded overwrite backups that no start has dealt with yet.
+
+        A line that cannot be read is skipped on its own, so a torn final line does not
+        hide a backup recorded before it.
+        """
+        with self._lock:
+            found: list[InterruptedBackup] = []
+            for path in sorted(self._dir.glob("*.jsonl")):
+                found.extend(self._backups_in(path))
+            return tuple(found)
 
     def mark_terminal(
         self,
@@ -296,6 +358,9 @@ class TransferJournal:
                     destination_uri = replace(
                         descriptor, destination_uri=line["destination_uri"]
                     ).destination_uri
+                elif line.get("kind") in {"backup", "backup_checked"}:
+                    # Overwrite recovery data; it changes nothing in the summary.
+                    continue
                 elif line.get("kind") in {"finished", "aborted"} or line.get("kind") != "part":
                     return None
             return TransferHistoryRecord(
@@ -320,6 +385,35 @@ class TransferJournal:
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+
+    def _backups_in(self, path: Path) -> list[InterruptedBackup]:
+        try:
+            self._path_for(path.stem)
+            raw = read_metadata(path)
+        except (OSError, ValueError, UnicodeError):
+            return []
+        recorded: dict[str, InterruptedBackup] = {}
+        for text in raw.splitlines():
+            try:
+                line = parse_metadata_json(text)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            if not isinstance(line, dict):
+                continue
+            if line.get("kind") == "backup":
+                backup = _backup_from_line(path.stem, line)
+                if backup is not None:
+                    recorded[str(backup.backup)] = backup
+            elif line.get("kind") == "backup_checked" and isinstance(line.get("backup"), str):
+                recorded.pop(line["backup"], None)
+        return list(recorded.values())
+
+    def _append_within_bound(self, transfer_id: str, record: dict[str, Any], message: str) -> None:
+        existing = read_metadata(self._path_for(transfer_id)).encode("utf-8")
+        encoded = json.dumps(record, separators=(",", ":")).encode("utf-8") + b"\n"
+        if len(existing) + len(encoded) > MAX_METADATA_BYTES:
+            raise ValueError(message)
+        self._append(transfer_id, record)
 
     def _path_for(self, transfer_id: str) -> Path:
         if re.fullmatch(r"[0-9a-f]{16}", transfer_id) is None:
@@ -352,6 +446,29 @@ class TransferJournal:
             _fsync_directory(path.parent)
 
 
+def _backup_from_line(transfer_id: str, line: dict[str, Any]) -> InterruptedBackup | None:
+    destination, backup, stage, pid = (
+        line.get("destination"),
+        line.get("backup"),
+        line.get("stage"),
+        line.get("pid"),
+    )
+    if (
+        not isinstance(destination, str)
+        or not isinstance(backup, str)
+        or not (stage is None or isinstance(stage, str))
+        or type(pid) is not int
+    ):
+        return None
+    return InterruptedBackup(
+        transfer_id,
+        Path(destination),
+        Path(backup),
+        None if stage is None else Path(stage),
+        pid,
+    )
+
+
 def _private_append_opener(path: str, flags: int) -> int:
     return open_regular_metadata(Path(path), flags=flags | os.O_APPEND | os.O_WRONLY, create=True)
 
@@ -367,4 +484,4 @@ def _write_journal_line(fh: TextIO, line: str) -> None:
     os.fsync(fh.fileno())
 
 
-__all__ = ["TransferJournal"]
+__all__ = ["InterruptedBackup", "TransferJournal"]
