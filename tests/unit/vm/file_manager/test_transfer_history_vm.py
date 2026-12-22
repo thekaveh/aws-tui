@@ -1566,7 +1566,7 @@ async def test_a_history_retry_overwrite_records_its_backup(tmp_path, monkeypatc
 
 
 @pytest.mark.skipif(os.name != "posix", reason="owner liveness uses POSIX signals")
-async def test_loading_history_puts_back_the_original_of_a_killed_overwrite(tmp_path):
+async def test_loading_history_puts_back_the_original_of_a_killed_overwrite(tmp_path, caplog):
     """Startup loads history in a background worker; that pass restores the original."""
     import subprocess
     import sys
@@ -1590,11 +1590,31 @@ async def test_loading_history_puts_back_the_original_of_a_killed_overwrite(tmp_
         },
     )
     try:
-        await vm.load()
+        with caplog.at_level("WARNING", logger="aws_tui.vm.file_manager.transfer_history_vm"):
+            await vm.load()
 
         assert (destination / TRANSFER_NAME).read_bytes() == b"original"
         assert not (destination / backup).exists()
         assert [record.id for record in vm.records] == [tid]
+        assert any(
+            "Put back" in message and TRANSFER_NAME in message for message in caplog.messages
+        )
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+async def test_a_failing_overwrite_check_does_not_stop_history_from_loading(tmp_path, monkeypatch):
+    from aws_tui.vm.file_manager import transfer_history_vm
+
+    def broken(_journal):
+        raise RuntimeError("fixture")
+
+    monkeypatch.setattr(transfer_history_vm, "restore_interrupted_overwrites", broken)
+    vm, dual, tid, *_rest = await history_case(tmp_path, attempted=True)
+    try:
+        assert [record.id for record in vm.records] == [tid]
+        assert vm.load_state == "ready"
     finally:
         await vm.shutdown()
         dual.dispose()

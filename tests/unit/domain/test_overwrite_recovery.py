@@ -226,3 +226,20 @@ def test_a_symlink_in_place_of_the_backup_is_refused(tmp_path: Path) -> None:
     assert outcome.outcome == "refused"
     assert not (folder / "report.csv").exists()
     assert (folder / BACKUP).is_symlink()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
+def test_a_restore_that_fails_is_tried_again_at_the_next_start(tmp_path: Path) -> None:
+    journal, _tid, folder = _killed_overwrite(tmp_path, pid=_exited_pid())
+    folder.chmod(0o500)
+    try:
+        [outcome] = restore_interrupted_overwrites(journal)
+    finally:
+        folder.chmod(0o700)
+
+    assert outcome.outcome == "failed"
+    assert outcome.detail
+    assert (folder / BACKUP).read_bytes() == b"original"
+    [again] = restore_interrupted_overwrites(journal)
+    assert again.outcome == "restored"
+    assert (folder / "report.csv").read_bytes() == b"original"
