@@ -2038,3 +2038,64 @@ async def test_pane_listing_notice_shows_brackets_and_escapes_control_characters
             assert "\t" not in text
     finally:
         vm.dispose()
+
+
+# ── Layout without a Resize event (the #812 trap) ──────────────────────────
+
+
+@pytest.fixture
+def no_resize_reaches_the_pane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop every Resize event posted to a Pane.
+
+    Textual sends Resize only to widgets that a layout pass finds new or resized.
+    When its layout map was rebuilt between a widget's mount (or new size) and the
+    next pass, the widget gets its size but no Resize at all. That left the EMR
+    runs list in its wide layout under load (#812).
+    """
+    from textual import events
+
+    original = Pane.post_message
+
+    def post_message(self: Pane, message: Any) -> bool:
+        if isinstance(message, events.Resize):
+            return False
+        return original(self, message)
+
+    monkeypatch.setattr(Pane, "post_message", post_message)
+
+
+@pytest.mark.asyncio
+async def test_name_column_fits_the_pane_width_without_a_resize_event(
+    no_resize_reaches_the_pane: None,
+) -> None:
+    from aws_tui.ui.widgets.pane import _DEFAULT_NAME_WIDTH, _name_width_for
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=await _seed_n(5), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="p")
+    vm.construct()
+    await vm.setup()
+    try:
+        app = _single_pane_app(vm, hub)
+        async with app.run_test(size=(120, 30)) as pilot:
+            pane = app.query_one(Pane)
+            header = pane.query_one(".column-header", Static)
+
+            def fits() -> bool:
+                width = pane.outer_size.width
+                expected = _name_width_for(width)
+                return (
+                    width > 0
+                    and pane.name_column_width == expected
+                    and f"NAME{' ' * (expected - 4)} " in str(header.render())
+                )
+
+            await wait_until(lambda: pane.outer_size.width == 120, what="pane laid out")
+            assert _name_width_for(120) != _DEFAULT_NAME_WIDTH, "precondition: width matters"
+            await wait_until(fits, what="NAME column for the mounted width")
+
+            await pilot.resize_terminal(60, 30)
+            await wait_until(lambda: pane.outer_size.width == 60, what="pane resized")
+            await wait_until(fits, what="NAME column for the new width")
+    finally:
+        vm.dispose()
+        hub.dispose()

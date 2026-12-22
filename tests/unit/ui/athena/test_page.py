@@ -2679,3 +2679,49 @@ async def test_athena_page_follows_its_view_model_not_the_hub(
 
         await vm.select_view("history")
         await wait_until(lambda: "history" in refreshes, what="page refreshed from its VM")
+
+
+@pytest.fixture
+def no_resize_reaches_the_athena_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop every Resize event posted to the Athena page (the #812 trap)."""
+    from textual import events
+
+    original = AthenaPage.post_message
+
+    def post_message(self: AthenaPage, message: object) -> bool:
+        if isinstance(message, events.Resize):
+            return False
+        return original(self, message)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AthenaPage, "post_message", post_message)
+
+
+@pytest.mark.asyncio
+async def test_context_row_fits_the_page_width_without_a_resize_event(
+    no_resize_reaches_the_athena_page: None,
+) -> None:
+    """The context row narrows below its roomy minima and widens again, with no Resize."""
+    from tests.helpers import drain_workers
+
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+    async with app.run_test(size=(160, 40)) as pilot:
+        await drain_workers(app)
+        page = app.query_one(AthenaPage)
+        await wait_until(lambda: page.size.width == 159, what="page laid out wide")
+        await wait_until(
+            lambda: not page.has_class("-narrow-context"), what="roomy context row when wide"
+        )
+
+        await pilot.resize_terminal(61, 40)
+        await wait_until(lambda: page.size.width == 60, what="page resized narrow")
+        await wait_until(
+            lambda: page.has_class("-narrow-context"), what="narrow context row when narrow"
+        )
+
+        await pilot.resize_terminal(160, 40)
+        await wait_until(lambda: page.size.width == 159, what="page resized wide")
+        await wait_until(
+            lambda: not page.has_class("-narrow-context"), what="roomy context row again"
+        )

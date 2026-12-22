@@ -283,6 +283,18 @@ class AthenaPage(DeferredWorkerMixin, Widget):
     def on_resize(self, event: events.Resize) -> None:
         self._sync_context_width(event.size.width)
 
+    def watch_virtual_size(self) -> None:
+        # Textual can send this page no Resize for a new size: a layout map rebuilt
+        # between a resize and the next layout pass already holds the page at its new
+        # size, so that pass finds nothing resized. The virtual size still changes, so
+        # decide here as well, once the layout pass has finished (#812).
+        self.call_later(self._sync_context_width_from_layout)
+
+    def _sync_context_width_from_layout(self) -> None:
+        width = self.size.width
+        if width:
+            self._sync_context_width(width)
+
     def _sync_context_width(self, width: int) -> None:
         # Preserve the roomy selector minima whenever they fit, including
         # the three-column pagination buttons only while they are displayed.
