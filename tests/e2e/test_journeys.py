@@ -312,7 +312,7 @@ async def test_journey_5_delete_cancel(app_context: AppContext) -> None:
     decision = await caller_decides_no()
     assert decision is False
 
-    # The pane's delete_marked is NOT called because the caller (which would
+    # The delete is NOT called because the caller (which would
     # be a higher VM/widget) skipped delete on a cancelled decision.
     # We assert the provider was untouched.
     assert fs.delete_calls == []

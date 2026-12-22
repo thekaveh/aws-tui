@@ -43,9 +43,11 @@ async def _seed_right() -> InMemoryFS:
     return fs
 
 
-async def _make_dual(tmp_path: Path) -> tuple[DualPaneVM, MessageHub[Message]]:
+async def _make_dual(
+    tmp_path: Path, *, left_fs: InMemoryFS | None = None
+) -> tuple[DualPaneVM, MessageHub[Message]]:
     hub = new_hub()
-    left_fs = await _seed_left()
+    left_fs = left_fs or await _seed_left()
     right_fs = await _seed_right()
     left = PaneVM(provider=left_fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="left")
     right = PaneVM(provider=right_fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="right")
@@ -769,6 +771,79 @@ async def test_dual_delete_in_focused(tmp_path: Path) -> None:
     await dp.delete_in_focused()
     assert dp.left.entries == ()
     dp.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dual_delete_in_focused_ignores_a_manually_marked_parent_link(
+    tmp_path: Path,
+) -> None:
+    class _RecordingFS(InMemoryFS):
+        def __init__(self) -> None:
+            super().__init__()
+            self.deleted: list[PathRef] = []
+
+        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
+            self.deleted.append(path)
+            await super().delete(path, expected_etag=expected_etag)
+
+    fs = _RecordingFS()
+    await fs.mkdir(PathRef(("b",)))
+    await fs.write_stream(PathRef(("b", "nested.bin")), _astream(b"nested"))
+    dp, _ = await _make_dual(tmp_path, left_fs=fs)
+    try:
+        await dp.left.navigate_to(PathRef(("b",)))
+        assert dp.left.entries[0].is_parent_link
+        dp.left.entries[0].set_marked(True)
+
+        await dp.delete_in_focused()
+
+        assert fs.deleted == []
+        assert dp.left.entries[0].is_parent_link
+    finally:
+        dp.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dual_delete_in_focused_stays_in_the_directory_the_marks_came_from(
+    tmp_path: Path,
+) -> None:
+    """Navigating mid-delete must not redirect the batch.
+
+    The delete runs in a worker while the UI stays live. Resolving the pane's
+    path per item would send the remaining deletes into the newly entered
+    directory and destroy same-named files the user never marked.
+    """
+    fs = InMemoryFS()
+    await fs.mkdir(PathRef(("dirA",)))
+    await fs.mkdir(PathRef(("dirB",)))
+    for name in ("f1", "f2", "f3"):
+        await fs.write_stream(PathRef(("dirA", name)), _astream(b"x"))
+    for name in ("f2", "f3"):
+        await fs.write_stream(PathRef(("dirB", name)), _astream(b"y"))
+    dp, _ = await _make_dual(tmp_path, left_fs=fs)
+    deleted: list[str] = []
+    real_delete = fs.delete
+
+    async def spy(path: PathRef, **kwargs: object) -> None:
+        deleted.append(str(path))
+        if len(deleted) == 1:
+            await dp.left.navigate_to(PathRef(("dirB",)))
+        await real_delete(path, **kwargs)  # type: ignore[arg-type]
+
+    fs.delete = spy  # type: ignore[method-assign]
+    try:
+        await dp.left.navigate_to(PathRef(("dirA",)))
+        for index in range(len(dp.left.entries)):
+            dp.left.mark_at(index, marked=True)
+
+        await dp.delete_in_focused()
+
+        assert deleted == ["/dirA/f1", "/dirA/f2", "/dirA/f3"]
+        assert [entry.name for entry in await fs.list(PathRef(("dirA",)))] == []
+        # The unmarked files in the directory the pane moved to are untouched.
+        assert sorted(entry.name for entry in await fs.list(PathRef(("dirB",)))) == ["f2", "f3"]
+    finally:
+        dp.dispose()
 
 
 @pytest.mark.asyncio

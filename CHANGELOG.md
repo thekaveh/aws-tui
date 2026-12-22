@@ -29,6 +29,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
 - The transfer journal no longer contains code to record and replay multipart upload parts. Nothing in the app used it, and multipart resume stays unsupported.
 - Dead code in the file panes: a second hub subscription for transfer cancel requests (the transfer runtime already handles them) and a set of active transfer IDs that nothing read. Cancelling a transfer works as before.
+- `PaneVM.delete_marked`, a second delete path that nothing in the app called. The file panes delete through `DualPaneVM.delete_in_focused`, whose tests now also cover a marked `..` row and a navigation during the delete.
 
 ### Fixed
 
