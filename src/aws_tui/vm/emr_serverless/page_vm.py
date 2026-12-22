@@ -46,6 +46,17 @@ from aws_tui.vm.service_source_vm import (
     ServiceSourceContext,
 )
 
+# A re-read that ended in one of these states says why recovery failed. The
+# recovery guidance is typed by it, as the Glue page's recovery state is.
+_READ_FAILURE_STATES = frozenset(
+    {
+        PaneState.AUTH_REQUIRED,
+        PaneState.FORBIDDEN,
+        PaneState.UNREACHABLE,
+        PaneState.ERROR,
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class EmrCredentialRecoverySnapshot:
@@ -694,21 +705,28 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         self.job_runs.set_state_filter(snapshot.run_state_filter)
         await self.setup()
         if snapshot.application_id is not None:
+            # A failed re-read returns its own state, so the guidance names
+            # the cause. A bare ERROR is left for a target that is gone.
+            if self.applications.state in _READ_FAILURE_STATES:
+                return self.applications.state
             if not any(app.id == snapshot.application_id for app in self.applications.applications):
                 return PaneState.ERROR
             if self.applications.selected_id != snapshot.application_id:
                 await self.select_application(snapshot.application_id)
         if snapshot.job_run_id is not None:
+            if self.job_runs.state in _READ_FAILURE_STATES:
+                return self.job_runs.state
             # The snapshot's selection may be a run the state filter hides, so
             # search every loaded run rather than the filtered list.
             while not self.job_runs.has_loaded_run(snapshot.job_run_id) and self.job_runs.has_more:
                 # Stop when the page closed or the read failed; either way the
                 # loop would otherwise repeat without progress.
-                if (
-                    not await self._run(self.job_runs.load_more)
-                    or self.job_runs.state is PaneState.ERROR
-                ):
+                if not await self._run(self.job_runs.load_more):
                     return PaneState.ERROR
+                if self.job_runs.paging_failure_state is not None:
+                    return self.job_runs.paging_failure_state
+                if self.job_runs.state in _READ_FAILURE_STATES:
+                    return self.job_runs.state
             if not self.job_runs.has_loaded_run(snapshot.job_run_id):
                 return PaneState.ERROR
             if self.job_runs.selected_id != snapshot.job_run_id:
