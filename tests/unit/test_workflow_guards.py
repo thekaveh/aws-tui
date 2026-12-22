@@ -581,3 +581,28 @@ def test_project_and_workflows_require_patched_uv() -> None:
     assert project["tool"].get("uv", {}).get("required-version") == ">=0.13.4"
     for path in ("ci.yml", "pages.yml", "release.yml"):
         assert _workflow(f".github/workflows/{path}")["env"]["UV_VERSION"] == "0.13.4"
+
+
+def test_release_workflow_has_no_tag_push_branches() -> None:
+    """The release runs only from ``workflow_dispatch``; a ``push`` branch is dead code."""
+    workflow = _workflow(".github/workflows/release.yml")
+    for job in workflow["jobs"].values():
+        for step in job["steps"]:
+            run = step.get("run", "")
+            assert "event_name" not in run, step.get("name")
+            assert "EVENT_NAME" not in run, step.get("name")
+            assert "EVENT_NAME" not in step.get("env", {}), step.get("name")
+
+
+def test_each_gate_runs_the_layer_check_once() -> None:
+    """``pre-commit run --all-files`` already runs ``check-layers``; a separate step repeats it."""
+    hooks = yaml.safe_load((REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    hook_ids = {hook["id"] for repo in hooks["repos"] for hook in repo["hooks"]}
+    assert "check-layers" in hook_ids
+    for workflow_path in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+        workflow = _workflow(workflow_path)
+        for name, job in workflow["jobs"].items():
+            runs = [step.get("run", "") for step in job["steps"]]
+            if not any("pre-commit run --all-files" in run for run in runs):
+                continue
+            assert not any("check-layers.sh" in run for run in runs), (workflow_path, name)
