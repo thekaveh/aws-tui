@@ -246,7 +246,11 @@ async def test_transfer_rows_bind_to_their_own_transfer_and_never_to_the_hub() -
 
 @pytest.mark.asyncio
 async def test_overlay_binds_to_the_history_vm_and_never_to_the_hub(tmp_path) -> None:
+    """With no session transfers, only the history binding can show the overlay."""
+    from aws_tui.domain.local_fs import LocalFS
+    from aws_tui.domain.transfer_history import TransferHistoryDescriptor
     from aws_tui.domain.transfer_journal import TransferJournal
+    from aws_tui.vm.credential_recovery import connection_history_identity
 
     async def resolve(_identity: object) -> object:
         raise AssertionError("no endpoint is resolved")
@@ -254,9 +258,8 @@ async def test_overlay_binds_to_the_history_vm_and_never_to_the_hub(tmp_path) ->
     hub: MessageHub[Message] = MessageHub()
     vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
     vm.construct()
-    history = TransferHistoryVM(
-        TransferJournal(base_dir=tmp_path / "journal"), resolve, hub, NULL_DISPATCHER
-    )
+    journal = TransferJournal(base_dir=tmp_path / "journal")
+    history = TransferHistoryVM(journal, resolve, hub, NULL_DISPATCHER)
     before_mount = len(hub._subject.observers)
     try:
         app = _OverlayApp(vm, hub=hub, history_vm=history)
@@ -265,10 +268,28 @@ async def test_overlay_binds_to_the_history_vm_and_never_to_the_hub(tmp_path) ->
             await wait_until(lambda: overlay.has_class("-hidden"), what="empty overlay hidden")
             assert len(hub._subject.observers) == before_mount
             assert len(history._on_property_changed._subject.observers) == 1
-            hub.send(_queued(0))
-            await wait_until(
-                lambda: not overlay.has_class("-hidden"), what="overlay shown by its binding"
+            # An empty overlay that held the focus hands it back with one more
+            # rebuild; let that run so only the history binding can show it now.
+            await _after_queued_callbacks(overlay)
+            await _after_queued_callbacks(overlay)
+            assert not overlay._rebuild_scheduled
+
+            endpoints = [LocalFS(root=tmp_path), LocalFS(root=tmp_path / "journal")]
+            source, destination = (connection_history_identity(None, fs) for fs in endpoints)
+            journal.begin(
+                source_uri="/report.csv",
+                destination_uri="/report.csv",
+                bytes_total=7,
+                descriptor=TransferHistoryDescriptor(
+                    "copy", source, destination, "/report.csv", "/report.csv", 7
+                ),
             )
+            await history.load()
+            assert history.records, "precondition: the journal has a history record"
+            await wait_until(
+                lambda: not overlay.has_class("-hidden"), what="overlay shown by history"
+            )
+            assert not _rows(overlay), "no session transfer: the history binding showed it"
     finally:
         await history.shutdown()
         vm.dispose()
