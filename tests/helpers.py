@@ -30,6 +30,30 @@ if TYPE_CHECKING:
 
 DEFAULT_DRAIN_TIMEOUT_SECONDS = 30.0
 
+HOST_AWS_ENVIRONMENT_VARIABLES = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_SECURITY_TOKEN",
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_ROLE_ARN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_CREDENTIAL_FILE",
+)
+"""Host AWS variables that ``tests/conftest.py`` removes before every test.
+
+Credentials, profile and region all change what the app resolves, so a test
+that passes on one developer's machine could fail on another's.
+"""
+
 
 def new_hub() -> MessageHub[Message]:
     """Return a fresh message hub for one test."""

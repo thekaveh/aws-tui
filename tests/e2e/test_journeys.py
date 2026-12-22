@@ -44,15 +44,14 @@ from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.e2e.conftest import _AWS_CREDENTIAL_ENV_VARS
-from tests.helpers import drain_workers
+from tests.helpers import HOST_AWS_ENVIRONMENT_VARIABLES, drain_workers
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.e2e
 def test_e2e_environment_disables_host_aws_credentials() -> None:
-    assert set(_AWS_CREDENTIAL_ENV_VARS).isdisjoint(os.environ)
+    assert set(HOST_AWS_ENVIRONMENT_VARIABLES).isdisjoint(os.environ)
     assert os.environ["AWS_EC2_METADATA_DISABLED"] == "true"
     boto_config = Path(os.environ["BOTO_CONFIG"])
     assert boto_config.read_text(encoding="utf-8") == ""
