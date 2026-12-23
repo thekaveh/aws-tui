@@ -147,10 +147,13 @@ async def test_athena_views_have_complete_deterministic_focus_rings(
     )
     expected_ids = (*context_ids, *surface_ids, "nav-menu")
 
-    async with app.run_test() as pilot:
-        await pilot.pause()
+    async with app.run_test():
         page = app.query_one(AthenaPage)
-        assert _athena_target_ids(page) == expected_ids
+        # The page projects the view's controls from its view model in a later refresh.
+        await wait_until(
+            lambda: _athena_target_ids(page) == expected_ids,
+            what=f"{view} view focus ring is projected",
+        )
         assert _cycle_athena_target_ids(app, page, reverse=False) == expected_ids
         assert _cycle_athena_target_ids(app, page, reverse=True) == (
             *reversed(expected_ids[:-1]),
@@ -1648,9 +1651,13 @@ async def test_enabled_drafts_native_and_manual_focus(tmp_path) -> None:
             assert (FocusSlot.ATHENA_DRAFTS, button) in page._focus_targets()
             await focus_and_settle(page.query_one("#athena-editor", TextArea))
             page.query_one(AthenaQueryView).action_focus_next()
-            await pilot.pause()
-            assert app.focused is button
-            assert app.focus_coordinator.focused_slot is FocusSlot.ATHENA_DRAFTS
+            await wait_until(
+                lambda: (
+                    app.focused is button
+                    and app.focus_coordinator.focused_slot is FocusSlot.ATHENA_DRAFTS
+                ),
+                what="Drafts button and its focus slot take focus",
+            )
             button.disabled = True
             assert "athena-drafts" not in _athena_target_ids(page)
     finally:
@@ -2065,15 +2072,17 @@ async def test_results_refresh_when_activated_and_after_background_modal_changes
             what="Athena results populated after view activation",
         )
         assert table.row_count == 3
+        view = app.query_one(AthenaResultsView)
         modal = ModalScreen()
         app.push_screen(modal)
         await pilot.pause()
         vm.results.set_filter("tail")
-        await pilot.pause()
+        # The refresh this queues runs on the modal's screen, where the covered view
+        # must not rebuild. Textual drops it if the modal closes first.
+        await wait_until(lambda: not view._refresh_pending, what="refresh under the modal")
         assert table.row_count == 3
         modal.dismiss()
-        await pilot.pause()
-        assert table.row_count == 1
+        await wait_until(lambda: table.row_count == 1, what="results refreshed after the modal")
         assert vm.results.selection is None
         assert calls == [("controls", None)]
 
@@ -2090,10 +2099,9 @@ async def test_result_overlay_closes_when_results_view_is_hidden(overlay):
             view.action_inspect_cell()
         else:
             view.action_filter_results()
-        await pilot.pause()
+        await wait_until(lambda: len(app.screen_stack) == 2, what=f"{overlay} overlay shown")
         await vm.select_view("query")
-        await pilot.pause()
-        assert len(app.screen_stack) == 1
+        await wait_until(lambda: len(app.screen_stack) == 1, what=f"{overlay} overlay closed")
         assert not view.display
         assert app.focused is None or not isinstance(app.focused, DataTable)
 
@@ -2323,33 +2331,49 @@ async def test_explicit_first_result_cell_after_filter_and_reset_uses_original_o
         view = app.query_one(AthenaResultsView)
         await focus_and_settle(table)
         assert vm.results.selection is None
-        for filter_text, ordinal, expected in (("", 0, "null"), ("tail", 2, '"2"')):
+        # The table is rebuilt from the view model in a later refresh.
+        await wait_until(lambda: table.row_count == 3, what="all result rows shown")
+        for filter_text, ordinal, expected, rows in (("", 0, "null", 3), ("tail", 2, '"2"', 1)):
             vm.results.set_filter("no matching cells")
-            await pilot.pause()
-            assert table.row_count == 0
+            await wait_until(lambda: table.row_count == 0, what="no-match filter empties the table")
             await pilot.press("enter")
             assert vm.results.selection is None
             if filter_text:
                 vm.results.set_filter(filter_text)
             else:
                 view.action_reset_results()
-            await pilot.pause()
+            await wait_until(
+                lambda rows=rows: table.row_count == rows, what=f"{rows} result row(s) shown again"
+            )
             assert vm.results.selection is None
             assert (table.cursor_row, table.cursor_column) == (0, 0)
             if gesture == "enter":
                 await pilot.press("enter")
             else:
                 assert await pilot.click(table, offset=(2, 2))
-            await pilot.pause()
-            assert vm.results.selection == (ordinal, 0)
+            await wait_until(
+                lambda ordinal=ordinal: vm.results.selection == (ordinal, 0),
+                what="the first shown cell is selected",
+            )
             view.action_copy_cell()
             assert copies[-1] == expected
             view.action_inspect_cell()
-            await pilot.pause()
+            await wait_until(
+                lambda: len(app.screen_stack) == 2 and app.screen.is_mounted,
+                what="cell inspector shown",
+            )
             assert app.screen.query_one(TextArea).text == ("" if ordinal == 0 else "2")
+            # Opening the inspector queues a results refresh on the inspector's screen.
+            # Textual drops it if that screen closes first, and the view then never
+            # refreshes again, so close the inspector only after it has run.
+            await wait_until(
+                lambda: not view._refresh_pending, what="results refresh under the inspector"
+            )
             await pilot.press("escape")
-            await pilot.pause()
-            assert table.has_focus
+            await wait_until(
+                lambda: len(app.screen_stack) == 1 and table.has_focus,
+                what="cell inspector closed and the table has focus again",
+            )
             assert vm.results.selection == (ordinal, 0)
             assert (table.cursor_row, table.cursor_column) == (0, 0)
         assert calls == [("controls", None)]
@@ -2550,9 +2574,8 @@ async def test_programmatic_editor_projection_cannot_echo_over_newer_generated_s
             assert editor.text == ""
             newer = 'SELECT * FROM "other"."new_table" LIMIT 5'
             vm.query.set_sql(newer)
-            await pilot.pause()
+            await wait_until(lambda: editor.text == newer, what="newer generated SQL projected")
             assert vm.query.sql == newer
-            assert editor.text == newer
             assert client.start_calls == []
     finally:
         await vm.shutdown()
@@ -2657,24 +2680,30 @@ async def test_athena_page_follows_its_view_model_not_the_hub(
     """The page binds to ``AthenaPageVM.on_property_changed``, not to the shared hub."""
     from vmx import PropertyChangedMessage
 
-    from tests.helpers import drain_workers
+    from tests.helpers import drain_workers, wait_for_queued_callbacks
 
     vm, _client = _build_vm()
     await vm.setup()
+    tables_loaded = vm.tables.metadata_revision
     app = _AthenaApp(vm)
-    async with app.run_test(size=(140, 40)) as pilot:
-        await drain_workers(app)
-        await pilot.pause()
+    async with app.run_test(size=(140, 40)):
         page = app.query_one(AthenaPage)
+        # Mounting starts a table listing, and each change it publishes queues a page
+        # refresh. Let all of that finish before the refresh below is replaced.
+        await wait_until(
+            lambda: vm.tables.metadata_revision > tables_loaded, what="startup table listing"
+        )
+        await drain_workers(app)
+        await wait_for_queued_callbacks(page)
         refreshes: list[str] = []
         monkeypatch.setattr(page, "_refresh_page", lambda: refreshes.append(vm.active_view))
 
         vm._hub.send(PropertyChangedMessage.create(vm, vm.name, "active_view"))  # type: ignore[attr-defined]
-        await pilot.pause()
+        await wait_for_queued_callbacks(page)
         assert refreshes == [], "the page still filters the shared hub"
 
         vm._publish("has_more_workgroups")
-        await pilot.pause()
+        await wait_for_queued_callbacks(page)
         assert refreshes == [], "the page refreshed for a property it never listened to"
 
         await vm.select_view("history")

@@ -6,12 +6,24 @@ from html import unescape
 import pytest
 from textual.app import App
 from textual.containers import VerticalScroll
+from textual.screen import Screen
 from textual.widgets import Button, OptionList, Static
 
 from aws_tui.infra.athena_draft_store import DraftPermit
 from tests.athena_drafts_helpers import record, runtime_at
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
+
+
+async def manager_loaded(app: App[object], modal: Screen[object]) -> None:
+    """Wait until the pushed manager has mounted and its load worker has finished.
+
+    ``drain_workers`` straight after ``push_screen`` can run before the screen mounts
+    and starts that worker, and then it waits for nothing. The worker projects the
+    drafts into the controls when it finishes.
+    """
+    await wait_until(lambda: modal.is_mounted, what="drafts manager mounted")
+    await drain_workers(app)
 
 
 async def test_manager_selection_never_restores_and_escape_closes(tmp_path):
@@ -27,8 +39,7 @@ async def test_manager_selection_never_restores_and_escape_closes(tmp_path):
         async with app.run_test(size=(80, 24)) as pilot:
             modal = AthenaDraftsModal(page, hub=page._hub)
             app.push_screen(modal, results.append)
-            await drain_workers(app)
-            await pilot.pause()
+            await manager_loaded(app, modal)
             assert len(modal.query_one(OptionList)._options) == 1
             await pilot.press("enter", "down", "enter")
             assert page.query.sql == ""
@@ -65,8 +76,7 @@ async def test_long_metadata_keyboard_scroll_renders_saved_and_error(tmp_path):
         async with app.run_test(size=(80, 24)) as pilot:
             modal = AthenaDraftsModal(page, hub=page._hub)
             app.push_screen(modal)
-            await drain_workers(app)
-            await pilot.pause()
+            await manager_loaded(app, modal)
             detail = modal.query_one("#athena-drafts-detail-scroll", VerticalScroll)
             await focus_and_settle(detail)
             assert "Connection:" in unescape(app.export_screenshot())
@@ -154,8 +164,7 @@ async def test_manager_nonregular_warning_and_clear_preserve_targets(tmp_path):
         async with app.run_test(size=(80, 24)) as pilot:
             modal = AthenaDraftsModal(page, hub=page._hub)
             app.push_screen(modal)
-            await drain_workers(app)
-            await pilot.pause()
+            await manager_loaded(app, modal)
             assert "1 local draft record(s)" in str(
                 modal.query_one("#athena-drafts-warning", Static).content
             )
@@ -219,8 +228,7 @@ async def test_manager_deferred_refresh_during_partial_child_teardown(
         async with app.run_test() as pilot:
             modal = AthenaDraftsModal(page, hub=page._hub)
             app.push_screen(modal)
-            await drain_workers(app)
-            await pilot.pause()
+            await manager_loaded(app, modal)
             listing = modal.query_one(OptionList)
             highlighted = OptionList.OptionHighlighted(listing, listing.get_option_at_index(0), 0)
             await modal.query_one(f"#athena-drafts-{removed_id}").remove()
@@ -236,7 +244,8 @@ async def test_manager_deferred_refresh_during_partial_child_teardown(
                 if removed_id == "list":
                     modal.query_one("#athena-drafts-restore", Button).disabled = True
                 modal.call_after_refresh(modal._restore_action_focus, "athena-drafts-restore")
-            await pilot.pause()
+            # The premise is that the queued callback runs after the child is gone.
+            await wait_for_queued_callbacks(modal)
             assert len(runtime.items) == 1
             assert page.query.sql == ""
             await pilot.press("escape")
@@ -264,8 +273,7 @@ async def test_manager_main_refresh_requires_complete_projection(tmp_path, remov
         async with app.run_test() as pilot:
             modal = AthenaDraftsModal(page, hub=page._hub)
             app.push_screen(modal)
-            await drain_workers(app)
-            await pilot.pause()
+            await manager_loaded(app, modal)
             listing = modal.query_one(OptionList)
             warning = modal.query_one("#athena-drafts-warning", Static)
             buttons = [
@@ -345,8 +353,7 @@ async def test_manager_main_refresh_requires_complete_projection(tmp_path, remov
             await runtime.refresh()
             replacement = AthenaDraftsModal(page, hub=page._hub)
             app.push_screen(replacement)
-            await drain_workers(app)
-            await pilot.pause()
+            await manager_loaded(app, replacement)
             assert replacement.query_one(OptionList).option_count == 2
             assert replacement.query_one("#athena-drafts-warning", Static).display
             assert "Saved:" in str(replacement.query_one("#athena-drafts-detail", Static).content)
