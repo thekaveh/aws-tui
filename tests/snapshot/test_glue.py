@@ -302,7 +302,7 @@ def test_glue_iceberg_coverage_footer_content_guards() -> None:
 def test_iceberg_current_files_with_historical_snapshot_pinned(
     terminal_size, snap_compare, monkeypatch
 ):
-    from textual.widgets import TextArea
+    from textual.widgets import Button, TextArea
 
     from aws_tui.vm.file_manager.pane_vm import PaneState
     from aws_tui.vm.glue import iceberg_vm
@@ -339,5 +339,12 @@ def test_iceberg_current_files_with_historical_snapshot_pinned(
         assert "CURRENT observations: files" in text
         assert "Historical snapshot A: 41" in text
         assert "not files/partitions reconstructed for snapshot A" in text
+        # A clicked button keeps its pressed style for 0.2 s, and it shows through
+        # the dialog's backdrop: under load the capture caught it mid-animation.
+        base = app.screen_stack[0]
+        await wait_until(
+            lambda: not any(button.has_class("-active") for button in base.query(Button)),
+            what="button press animations finished",
+        )
 
     assert snap_compare(app, terminal_size=terminal_size, run_before=inspect_current)
