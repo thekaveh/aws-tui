@@ -577,8 +577,8 @@ class DualPaneVM(IsolatedComponentVM):
     ) -> list[tuple[EntryVM, str]]:
         if len(targets) > _MAX_TRANSFER_BATCH_ENTRIES:
             raise ProviderError(
-                "copy and move batches support at most "
-                f"{_MAX_TRANSFER_BATCH_ENTRIES} selected entries"
+                f"{'delete' if operation == 'delete' else 'copy and move'} batches support "
+                f"at most {_MAX_TRANSFER_BATCH_ENTRIES} selected entries"
             )
         # Snapshot original paths and identities before the first disk await.
         endpoints = [

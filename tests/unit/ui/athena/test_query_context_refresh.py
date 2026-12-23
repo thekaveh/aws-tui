@@ -42,9 +42,13 @@ async def test_mounted_refresh_reloads_healthy_catalogs_databases_and_keeps_quer
     )
     try:
         async with _AthenaApp(vm).run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            assert _option_ids(pilot.app, "#athena-catalog") == ["AwsDataCatalog", "federated"]
-            assert _option_ids(pilot.app, "#athena-database") == ["default", "obsolete"]
+            await wait_until(
+                lambda: (
+                    _option_ids(pilot.app, "#athena-catalog") == ["AwsDataCatalog", "federated"]
+                    and _option_ids(pilot.app, "#athena-database") == ["default", "obsolete"]
+                ),
+                what="pickers show the first catalogs and databases",
+            )
             client.catalogs["primary"] = [
                 client.catalogs["primary"][0],
                 AthenaCatalogSummary("new_catalog", "LAMBDA", None),
@@ -55,8 +59,13 @@ async def test_mounted_refresh_reloads_healthy_catalogs_databases_and_keeps_quer
             await drain_workers(pilot.app)
             await pilot.pause()
 
-            assert _option_ids(pilot.app, "#athena-catalog") == ["AwsDataCatalog", "new_catalog"]
-            assert _option_ids(pilot.app, "#athena-database") == ["default", "new_database"]
+            await wait_until(
+                lambda: (
+                    _option_ids(pilot.app, "#athena-catalog") == ["AwsDataCatalog", "new_catalog"]
+                    and _option_ids(pilot.app, "#athena-database") == ["default", "new_database"]
+                ),
+                what="pickers show the refreshed catalogs and databases",
+            )
             assert (
                 len(client.workgroup_detail_calls),
                 len(client.catalog_calls),
@@ -91,8 +100,15 @@ async def test_mounted_refresh_adopts_changed_workgroup_configuration(enforced):
             await pilot.pause()
 
             assert vm.workgroup_detail == updated
+            # The view repaints from the VM in a later refresh; one pause is not a wait.
+            await wait_until(
+                lambda: (
+                    "s3://updated-results/"
+                    in str(pilot.app.query_one("#athena-query-detail-text", Static).render())
+                ),
+                what="query detail shows the refreshed workgroup settings",
+            )
             detail = str(pilot.app.query_one("#athena-query-detail-text", Static).render())
-            assert "s3://updated-results/" in detail
             assert ("enforced" if enforced else "caller configurable") in detail
             assert client.start_calls == []
     finally:
@@ -120,9 +136,15 @@ async def test_partial_failure_is_local_to_its_control_and_preserves_query(faile
             state = getattr(vm, f"{failed if failed == 'workgroup_detail' else failed + 's'}_state")
             assert state is PaneState.FORBIDDEN
             if failed != "catalog":
-                assert "new_catalog" in _option_ids(pilot.app, "#athena-catalog")
+                await wait_until(
+                    lambda: "new_catalog" in _option_ids(pilot.app, "#athena-catalog"),
+                    what="catalog picker shows the refreshed catalogs",
+                )
             if failed != "database":
-                assert "new_database" in _option_ids(pilot.app, "#athena-database")
+                await wait_until(
+                    lambda: "new_database" in _option_ids(pilot.app, "#athena-database"),
+                    what="database picker shows the refreshed databases",
+                )
             if failed != "workgroup_detail":
                 assert vm.workgroup_detail_state is PaneState.IDLE
             else:
@@ -235,12 +257,20 @@ async def test_refresh_reloads_later_pages_even_when_first_page_is_unchanged():
             await pilot.app.query_one(AthenaPage).action_refresh_active()
             await drain_workers(pilot.app)
             await pilot.pause()
-            assert _option_ids(pilot.app, "#athena-catalog") == [
-                "AwsDataCatalog",
-                "federated",
-                "new_catalog",
-            ]
-            assert _option_ids(pilot.app, "#athena-database") == ["first", "remote", "new_database"]
+            await wait_until(
+                lambda: (
+                    _option_ids(pilot.app, "#athena-catalog")
+                    == ["AwsDataCatalog", "federated", "new_catalog"]
+                ),
+                what="catalog picker shows the refreshed catalogs",
+            )
+            await wait_until(
+                lambda: (
+                    _option_ids(pilot.app, "#athena-database")
+                    == ["first", "remote", "new_database"]
+                ),
+                what="database picker shows the refreshed later page",
+            )
             assert vm.query.export_snapshot() == before
     finally:
         await vm.shutdown()
@@ -476,7 +506,10 @@ async def test_mounted_refresh_preserves_real_durable_draft_provenance(tmp_path,
             await pilot.app.query_one(AthenaPage).action_refresh_active()
             await drain_workers(pilot.app)
             await pilot.pause()
-            assert "new_database" in _option_ids(pilot.app, "#athena-database")
+            await wait_until(
+                lambda: "new_database" in _option_ids(pilot.app, "#athena-database"),
+                what="database picker shows the refreshed databases",
+            )
             assert vm.query.export_editor_snapshot() == before
             assert vm.query.execute_command.can_execute() is not origin_mismatch
             records = store.list().records
@@ -557,7 +590,10 @@ async def test_mounted_refresh_preserves_selected_table_and_execution():
             await pilot.pause()
             assert vm.selected_table_ref == ref
             assert vm.query.export_snapshot() == before
-            assert pilot.app.query_one("#athena-table", ContextPicker).value == "events"
+            await wait_until(
+                lambda: pilot.app.query_one("#athena-table", ContextPicker).value == "events",
+                what="table picker keeps the selected table",
+            )
     finally:
         await vm.shutdown()
         vm.dispose()

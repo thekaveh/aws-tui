@@ -2,14 +2,13 @@
 
 > The current tree ships `s3`, `emr-serverless`, `glue`, and `athena`.
 > Glue and Athena are linked by immutable table-navigation messages.
-> EMR includes the read-only browser, job-run logs, and clone-job-run modal. This
-> doc is the pattern for the
-> next ones (EC2, IAM, Lambda, ...). For richer references than S3
-> (dedicated domain client + per-service VM subtree + per-service
-> UI widget tree + service-specific modal), read
-> `src/aws_tui/services/emr_serverless/`,
-> `src/aws_tui/services/glue/`, and `src/aws_tui/services/athena/` alongside
-> `s3/`.
+> EMR includes the read-only browser, job-run logs, and clone-job-run modal.
+> This page is the pattern for the next services (EC2, IAM, Lambda, ...).
+>
+> S3 is the simplest reference. The others add a domain client, a view-model
+> subtree, a widget tree and service-specific dialogs. Read
+> `src/aws_tui/services/emr_serverless/`, `src/aws_tui/services/glue/` and
+> `src/aws_tui/services/athena/` alongside `s3/`.
 
 aws-tui's service-plugin spine keeps service construction additive: a
 new folder under `src/aws_tui/services/<name>/` and one registration

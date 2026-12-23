@@ -325,7 +325,7 @@ names the problem: `unknown_action`, `keybinding_collision` or
 [§3](#3-action-ids) cannot have a key. An entry for one of them counts as an
 unknown action.
 
-A key with a modifier, such as `ctrl+l`, `alt+d` or `shift+up`, takes
+A key with a modifier, such as `ctrl+l` or `alt+d`, takes
 priority over text fields. So does a named key, such as `enter`, `escape` or
 `pageup`. While a text field has focus, aws-tui handles that key and the field
 does not receive it. A single printable character, such as `o` or `Y`, goes
@@ -333,7 +333,7 @@ to a focused text field first.
 
 These actions always let a focused text field have their key: `app.quit`,
 `athena.cancel`, `pane.exit_multiselect`, `pane.filter`, `pane.fuzzy_find`,
-`pane.modal_left` and `pane.modal_right`.
+`pane.mark_up`, `pane.mark_down`, `pane.modal_left` and `pane.modal_right`.
 
 Text fields use `ctrl+a`, `ctrl+c`, `ctrl+d`, `ctrl+e`, `ctrl+k`, `ctrl+u`,
 `ctrl+v`, `ctrl+w`, `ctrl+x`, `ctrl+y` and `ctrl+z` for editing. Do not move
