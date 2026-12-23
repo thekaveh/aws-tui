@@ -29,12 +29,13 @@ Partition and statistics rows show their own loading, access and error states.
 A zero count means the read succeeded with no items.
 Refresh retries these reads; successful schema and storage remain visible when a supplement fails.
 
-`y` copies the selected table as a fully quoted, source-aware `TableRef` into the VM-owned clipboard. It then hands the reference to the single app-level clipboard writer for the operating-system clipboard. That writer's toast names the channel that
+`y` copies the selected table as a fully quoted reference, together with its source, into the app's own clipboard. It then hands the reference to the single app-level clipboard writer for the operating-system clipboard. That writer's toast names the channel that
 actually accepted the text and never reports an unacknowledged OSC 52 write as
 a copy. The command palette can open a valid selected table location in S3
 under the same connection and region.
 
-Lists page through the Glue API 100 rows at a time (200 for job runs). A footer reading
+Lists page through the Glue API 100 rows at a time (200 for job runs).
+Partition pages use the page size that Glue chooses. A footer reading
 `N items · more available` means another page exists: press `l`, run **Load
 more Glue rows** from the command palette, or click the footer. Every list
 stops at 1,000 rows and then reads `safety limit`.
@@ -42,8 +43,9 @@ stops at 1,000 rows and then reads `safety limit`.
 ## 3. Iceberg metadata
 
 The table detail enables Iceberg controls only when normalized Glue metadata
-contains an exact Iceberg marker. Snapshots, History, Manifests, Files,
-Partitions, and References load on demand through bounded Athena metadata
+contains an exact Iceberg marker. The tabs **Snaps** (snapshots), **Hist**
+(history), **Mnfst** (manifests), **Files**, **Parts** (partitions) and
+**Refs** (references) load on demand through bounded Athena metadata
 queries. Each tab owns its own loading, failure, retry, paging, and selection
 state, so one failed query does not erase successful sibling tabs.
 
@@ -196,15 +198,12 @@ Each side's listing stops at 1,000 items, 64 page requests, repeated tokens or
 three consecutive empty pages. Closing invalidates pending work immediately;
 cleanup drains requests that resist cancellation without publishing stale data.
 
-## 6. Architecture and verification
+## 6. Further reading and demo
 
-`GlueService` composes `GluePageVM` from Catalog, Jobs, Crawlers, and Iceberg
-VMs. VMx token-paged compositions own AWS continuation tokens, and the app
-message hub carries typed cross-service requests. The service and VMs depend
-on domain protocols rather than Textual widgets.
+<a id="6-architecture-and-verification" name="6-architecture-and-verification"></a>
 
 Demo mode provides disjoint catalogs, jobs, crawlers, Iceberg metadata, and a
-scoped access-denied profile. Contract tests validate every consumed Glue and
-Athena operation against the locked botocore model. Unit, snapshot,
-integration, and end-to-end tests cover paging, stale-source rejection,
-partial failures, focus order, and all handoffs.
+scoped access-denied profile.
+
+Contributors can read the service composition and its tests in
+[Adding a New Service](../adding-a-service.md#53-aws-glue).

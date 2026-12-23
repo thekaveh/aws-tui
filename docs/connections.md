@@ -55,8 +55,9 @@ and config loader apply the same validation, so an invalid hand-edited entry
 fails with a configuration error before a client is created. A key or table that
 aws-tui does not know is also an error, so a misspelled `protected` cannot leave a
 connection unprotected. The setup screen and **Settings → S3-compatible connections**
-name the key. Use a `#` comment for your own notes. Every
-S3-compatible entry requires one of the credential specifications below;
+name the key. Use a `#` comment for your own notes.
+
+Every S3-compatible entry requires one of the credential specifications below;
 `static` also requires nonblank `access_key_id` and `secret_access_key`.
 
 ## 2. Credential sources for S3-compatible connections
@@ -89,13 +90,14 @@ Connection setup uses the same validated form and persistence owner as
 Settings; **Save and open** also explicitly selects the saved connection.
 
 ## 3. Auto-Discovery and SSO Cache Probe
-`ConnectionResolver.list()` reads current local sources whenever called. Launch
-and **Retry discovery** use those sources:
+aws-tui reads its connection sources again each time it lists connections,
+for example at launch, at **Retry discovery** and at each `Shift+S` press.
+The sources are:
 
 1. `[connections.*]` entries in `<config-dir>/config.toml`
 2. AWS profiles in `~/.aws/config` and `~/.aws/credentials` —
-   auto-promoted to `kind = "aws"`, `profile = "<name>"`,
-   `source = "auto-aws-profile"`.
+   auto-promoted to `kind = "aws"` with `profile = "<name>"`. Their source is
+   `auto-aws-profile`.
 
 Explicit entries win on name collision. The source picker does not mark
 auto-discovered entries. Their connection name is the profile name, so the
@@ -104,7 +106,13 @@ each connection under its name: `config` or `auto-aws-profile`.
 
 Set `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` to override the two
 shared AWS files; aws-tui expands `~` and environment variables in either
-path. At startup, aws-tui selects the first match in this order:
+path.
+
+At startup without `--profile` or `--connection`, aws-tui first reads
+`config.toml` and the two shared AWS files. If one of them cannot be read or
+parsed, aws-tui opens **Connection setup** ([§7](#7-first-run-flow)) and
+selects no connection. Fix the file, then choose **Retry discovery**.
+Otherwise aws-tui selects the first match in this order:
 
 1. `[defaults].connection`, if it names a known connection.
 2. The connection for the profile in `AWS_DEFAULT_PROFILE`, or in
@@ -116,6 +124,10 @@ path. At startup, aws-tui selects the first match in this order:
    `[connections.*]` entry — s3-compatible entries included — followed by
    auto-discovered AWS profiles, so an explicit connection wins the fallback
    over any profile.
+
+If the selected connection is S3-compatible and its credentials cannot be
+read, for example from a locked keychain, aws-tui also opens **Connection
+setup**. It does not try another connection.
 
 If access differs from your shell, compare the selected connection, profile
 and region. A known `[defaults].connection` wins over both environment profile
@@ -137,14 +149,13 @@ Auto-discovered profiles do not need an application configuration entry.
 Saving their protection setting in Settings creates one. For other persistent
 overrides, add a `[connections.<name>]` block using the schema in [section 1](#1-config-schema).
 
-For each SSO-backed AWS connection, `AwsSession.probe_token(conn)` performs a
-cheap freshness check **without calling AWS**:
+For each SSO-backed AWS connection, aws-tui checks the cached SSO token
+**without calling AWS**:
 
-- Resolve the SSO cache filename by mirroring the pinned
-  `botocore.tokens.SSOTokenLoader` cache-key contract.
-- Read `expiresAt`, compare against now-UTC with a 60-second skew
-  buffer.
-- Return `connected | expired | missing`.
+- It finds the SSO cache file the same way as the pinned botocore version.
+- It reads `expiresAt` and compares it with the current UTC time, with a
+  60-second margin.
+- The result is `connected`, `expired` or `missing`.
 
 For non-SSO AWS profiles with no `sso_session` / `sso_start_url`, the offline
 probe returns `connected`; live boto calls then validate shared credentials,
@@ -211,12 +222,11 @@ Why this is useful day-to-day:
   the new identity in the bottom border subtitle. No command palette,
   no modal, no re-launch.
 - **Multiple `s3-compatible` endpoints** — there's no fixed limit. Add
-  as many MinIO, Cloudflare R2, Backblaze B2, Wasabi, Ceph, SeaweedFS
-  endpoints as you want (in the in-app Settings nav page, or by hand
-  via additional `[connections.<name>]` blocks). Every new entry joins
-  the cycle automatically on next launch (or immediately if added
-  through Settings — the rail's `ConnectionListChangedMessage`
-  refreshes the candidate ring without a relaunch).
+  MinIO, Cloudflare R2, Backblaze B2, Wasabi, Ceph or SeaweedFS endpoints
+  in the in-app Settings nav page, or by hand as `[connections.<name>]`
+  blocks. A new entry joins the cycle at the next `Shift+S` press: each
+  press reads `config.toml` again. If the file is not valid, `Shift+S`
+  keeps the current source and a toast says so.
 - **Bounded launch fallback** — automatic startup attempts share one 90-second
   budget across the ordered connection list. Connections that do not fit in
   that launch budget remain available for explicit selection after the local
@@ -259,7 +269,7 @@ and Athena use a bordered picker to select an exact source, while `Shift+S`
 cycles the single-context service through resolver order.
 
 Single-context AWS
-services use the one active AWS connection owned by `RootVM`; selecting a
+services use the app's one active AWS connection; selecting a
 source rebuilds that service under the chosen profile and region. Single-context AWS services, including EMR Serverless and Glue,
 intentionally do not consult or mutate the S3 pane reachability set. Athena
 follows the same rule.
@@ -275,9 +285,9 @@ the connection name. EMR application selection plus Glue and Athena view/resourc
 Resolver order remains explicit `[connections.*]` entries first, followed by
 auto-discovered AWS profiles whose names do not collide. Source cycling follows
 that resolver order without alphabetical resorting. A Glue table's S3,
-Athena, or Iceberg handoff is stricter: its `TableRef` preserves catalog,
-database, table, connection name and region. The app resolves that exact
-`connection_name` and requires the resolved region to match.
+Athena, or Iceberg handoff is stricter. The handoff carries the catalog,
+database, table, connection name and region. The app opens that exact
+connection name and requires its region to match.
 
 If that named connection is gone or its region changed, aws-tui shows an advisory and stays on the current service. It never picks the next profile as a substitute.
 

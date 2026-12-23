@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
+from aws_tui.ui.widgets.glue.iceberg_view import _VIEW_LABELS as _ICEBERG_TAB_LABELS
 
 REPO_ROOT = Path(__file__).parents[2]
 
@@ -51,14 +52,8 @@ GLUE_BOTO_OPERATIONS = (
     "get_tags",
 )
 
-ICEBERG_VIEWS = (
-    "Snapshots",
-    "History",
-    "Manifests",
-    "Files",
-    "Partitions",
-    "References",
-)
+# The guides name the Iceberg tabs by the labels that the tab strip shows.
+ICEBERG_VIEWS = tuple(label for view, label in _ICEBERG_TAB_LABELS.items() if view != "preview")
 
 
 def _read(path: str) -> str:
@@ -660,7 +655,8 @@ def test_public_docs_cover_integrated_iceberg_workflow() -> None:
     assert "Glue → Athena" in cookbook
     assert "copy table reference" in _squash(cookbook).casefold()
     assert "insert copied table reference" in _squash(cookbook).casefold()
-    assert "ctrl+y" in keybindings
+    assert '"pane.copy" = "o"' in keybindings
+    assert '"pane.copy" = "ctrl+y"' not in keybindings
     assert 'pane.copy = "y"' not in f"{readme}\n{cookbook}\n{keybindings}\n{changelog}"
     assert "FOR VERSION AS OF" in cookbook
     assert "never executes generated queries automatically" in normalized_cookbook
@@ -671,8 +667,9 @@ def test_public_docs_cover_integrated_iceberg_workflow() -> None:
     assert "demo-dev" in cookbook
     assert "demo-prod" in cookbook
     assert "demo-shared" in cookbook
+    assert len(ICEBERG_VIEWS) == 6
     for view in ICEBERG_VIEWS:
-        assert view in cookbook
+        assert f"**{view}**" in cookbook
     for action in (
         "glue.query_in_athena",
         "glue.time_travel_in_athena",
