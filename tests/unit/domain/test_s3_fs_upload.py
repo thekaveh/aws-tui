@@ -11,6 +11,7 @@ import pytest
 
 from aws_tui.domain.filesystem import PathRef, ProviderError
 from aws_tui.domain.s3_fs import S3FS, _multipart_part_size
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 
@@ -177,7 +178,7 @@ async def test_cancelled_write_aborts_multipart_upload(
     monkeypatch.setattr(fs, "_client", client_context)
     monkeypatch.setattr(fs, "_upload_client", client_context)
     task = asyncio.create_task(fs.write_stream(PathRef.from_posix("/key"), _source(), total_size=7))
-    await asyncio.wait_for(client.upload_started.wait(), timeout=1)
+    await asyncio.wait_for(client.upload_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

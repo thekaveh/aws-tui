@@ -6,6 +6,7 @@ import pytest
 from aws_tui.domain.scoped_overview import OverviewEntry, OverviewPage, WatchScope
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.vm.scoped_overview_vm import ScopedOverviewVM
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 CONNECTION = Connection("dev", "aws", "eu-west-1", "config", profile="dev-profile")
 SCOPE = WatchScope("athena", "dev", "eu-west-1", "chosen")
@@ -66,7 +67,7 @@ async def test_retired_and_new_source_share_actual_reader_concurrency():
         old.add(SCOPE)
         old.add(WatchScope("glue-job", "dev", "eu-west-1", "job"))
         tasks.append(asyncio.create_task(old.refresh()))
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         old.close()
         new.add(SCOPE)
         tasks.append(asyncio.create_task(new.refresh()))
@@ -118,9 +119,9 @@ async def test_remove_readd_refresh_reads_new_incarnation_after_old_drain():
     try:
         vm.add(SCOPE)
         tasks.append(asyncio.create_task(vm.refresh(SCOPE)))
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         vm.remove(SCOPE)
-        await asyncio.wait_for(canceled.wait(), 1)
+        await asyncio.wait_for(canceled.wait(), EVENT_TIMEOUT_SECONDS)
         assert vm.add(SCOPE)
         tasks.append(asyncio.create_task(vm.refresh(SCOPE)))
         await asyncio.sleep(0)
@@ -172,9 +173,9 @@ async def test_repeated_public_cancel_and_shutdown_do_not_recancel_uncancelled_c
     try:
         vm.add(SCOPE)
         tasks.append(asyncio.create_task(vm.refresh(SCOPE)))
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         vm.cancel_refresh()
-        await asyncio.wait_for(cleanup_entered.wait(), 1)
+        await asyncio.wait_for(cleanup_entered.wait(), EVENT_TIMEOUT_SECONDS)
         tasks.append(asyncio.create_task(vm.shutdown()))
         await asyncio.sleep(0)
         await asyncio.sleep(0)
@@ -210,7 +211,7 @@ async def test_canceling_coalesced_noncreator_does_not_cancel_shared_read():
     try:
         vm.add(SCOPE)
         tasks.append(asyncio.create_task(vm.refresh(SCOPE)))
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         tasks.append(asyncio.create_task(vm.refresh(SCOPE)))
         await asyncio.sleep(0)
         tasks[1].cancel()

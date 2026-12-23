@@ -17,7 +17,7 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
-from tests.helpers import active_journals
+from tests.helpers import EVENT_TIMEOUT_SECONDS, active_journals
 from tests.unit.domain.test_upload_batch import Destination
 
 
@@ -116,7 +116,7 @@ async def test_late_cancel_retains_successful_publication_and_completed_journal(
     subscription = hub.messages.subscribe(events.append)
     task = asyncio.create_task(execute(plan, runtime))
     try:
-        await asyncio.wait_for(destination.committed.wait(), 2)
+        await asyncio.wait_for(destination.committed.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         hub.send(TransferCancelRequestedMessage(transfer_id=next(iter(runtime.owned_ids))))
         batch = await task
         assert batch.snapshot.status == UploadStatus.SUCCEEDED

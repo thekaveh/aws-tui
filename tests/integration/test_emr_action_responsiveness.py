@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from aws_tui.composition import build_app_context
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.integration.test_glue_athena_navigation import _open_service, _wait_for_service_setup
 from tests.integration.test_s3_action_responsiveness import _isolate_runtime_paths, _QuitObservedApp
 
@@ -46,12 +46,12 @@ async def test_emr_application_cycle_does_not_block_the_next_shortcut(
         second_press: asyncio.Task[None] | None = None
         handled_before_release = False
         try:
-            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert vm.applications.selected_id != initial
             second_press = asyncio.create_task(pilot.press(next_key))
             try:
                 if next_key == "q":
-                    await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
+                    await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 else:
                     await wait_until(
                         lambda: vm.applications.selected_id == initial,
@@ -59,7 +59,7 @@ async def test_emr_application_cycle_does_not_block_the_next_shortcut(
                         timeout=2.0,
                     )
                 handled_before_release = True
-                await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+                await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             except (TimeoutError, AssertionError):
                 pass
         finally:

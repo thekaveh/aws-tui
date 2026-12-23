@@ -10,7 +10,7 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.ui.widgets.transfer_history_modal import TransferHistoryModal
 from aws_tui.ui.widgets.transfers_overlay import TransferRowWidget, TransfersOverlay
 from aws_tui.vm.file_manager.transfer_vm import TransferModel, TransferState
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import drain_workers, resize_and_settle, wait_until
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import seeded
 from tests.integration.test_transfer_keyboard import open_controls
@@ -31,6 +31,23 @@ def _register(ctx, state, *, count=5):
         )
         for i in range(count)
     ]
+
+
+def _cards_laid_out(overlay, count):
+    """``count`` cards are mounted in the shown overlay and layout has sized them.
+
+    Cards mount from a refresh callback after the view model changes, and the
+    overlay fits its height in a later one, so a fixed number of pauses can
+    look at the screen before either has happened.
+    """
+    rows = list(overlay.query(TransferRowWidget))
+    title = overlay.query_one("#transfers-overlay-title")
+    return (
+        len(rows) == count
+        and not overlay.has_class("-hidden")
+        and title.content_region.height >= 1
+        and all(row.size.height > 0 for row in rows)
+    )
 
 
 def _chrome_is_visible(app, overlay):
@@ -55,17 +72,24 @@ async def test_every_card_is_inspectable_in_bounded_viewport(
     async with app.run_test(size=size) as pilot:
         await drain_workers(app)
         await pilot.pause()
-        transfers = _register(ctx, state)
-        await pilot.pause()
         overlay = app.query_one(TransfersOverlay)
         viewport = overlay.query_one("#transfers-overlay-inner")
+        assert not overlay.query(TransferRowWidget)
+        transfers = _register(ctx, state)
+        await wait_until(
+            lambda: _cards_laid_out(overlay, 5) and viewport.max_scroll_y > 0,
+            what="five transfer cards laid out in a scrollable list",
+        )
         rows = list(overlay.query(TransferRowWidget))
         assert len(rows) == 5
         assert viewport.max_scroll_y > 0
         _chrome_is_visible(app, overlay)
         for index, row in enumerate(rows):
             viewport.scroll_to_widget(row, animate=False, top=True, force=True)
-            await pilot.pause()
+            await wait_until(
+                lambda row=row: viewport.content_region.contains_region(row.region),
+                what=f"card {index} scrolled into the viewport",
+            )
             assert viewport.content_region.contains_region(row.region), (
                 index,
                 row.region,
@@ -141,8 +165,16 @@ async def test_resize_keeps_focused_fifth_transfer_and_scroll_position(
         assert viewport.content_region.contains_region(button.region)
         assert viewport.scroll_y > 0
         for size in [target, initial]:
-            await pilot.resize_terminal(*size)
-            await pilot.pause()
+            # The overlay keeps the same distance from the right edge at every size.
+            await resize_and_settle(
+                pilot,
+                *size,
+                edge=overlay,
+                settled=lambda: (
+                    viewport.content_region.contains_region(button.region) and viewport.scroll_y > 0
+                ),
+                what="focused fifth card kept in view",
+            )
             assert app.focused is button
             assert row.transfer_vm is transfers[4]
             assert viewport.content_region.contains_region(button.region)
@@ -175,9 +207,16 @@ async def test_single_card_keeps_compact_intrinsic_height(app_context_factory, s
                 state=TransferState.RUNNING,
             )
         )
-        await pilot.pause()
         overlay = app.query_one(TransfersOverlay)
         viewport = overlay.query_one("#transfers-overlay-inner")
+        await wait_until(
+            lambda: (
+                _cards_laid_out(overlay, 1)
+                and viewport.content_region.height
+                == overlay.query_one(TransferRowWidget).region.height
+            ),
+            what="the overlay fitted to its one card",
+        )
         row = overlay.query_one(TransferRowWidget)
         assert viewport.content_region.height == row.region.height
         assert viewport.max_scroll_y == 0
@@ -209,9 +248,12 @@ async def test_history_only_overlay_shrinks_after_last_card_expires(tmp_path, mo
             lambda: "finished" in overlay._expired_ids, what="finished transfer linger expires"
         )
         await wait_until(lambda: not overlay.query(TransferRowWidget), what="last card removed")
-        await pilot.pause()
-        assert not overlay.has_class("-hidden")
         viewport = overlay.query_one("#transfers-overlay-inner")
+        await wait_until(
+            lambda: viewport.content_region.height <= 1 and viewport.max_scroll_y == 0,
+            what="the overlay refitted to its history controls",
+        )
+        assert not overlay.has_class("-hidden")
         assert viewport.content_region.height <= 1
         assert viewport.max_scroll_y == 0
         _chrome_is_visible(app, overlay)
@@ -232,7 +274,10 @@ async def test_history_only_overlay_shrinks_after_last_card_expires(tmp_path, mo
                 state=TransferState.RUNNING,
             )
         )
-        await pilot.pause()
+        await wait_until(
+            lambda: _cards_laid_out(overlay, 1) and viewport.content_region.height == 5,
+            what="the overlay refitted to the new card",
+        )
         assert viewport.content_region.height == 5
         cancel = overlay.query_one(TransferRowWidget).query_one(Button)
         assert viewport.content_region.contains_region(cancel.region)
@@ -285,14 +330,21 @@ async def test_growing_and_expiring_batch_remeasures_after_rows_are_laid_out(
     async with app.run_test(size=size) as pilot:
         await drain_workers(app)
         await pilot.pause()
-        _register(ctx, TransferState.RUNNING, count=1)
-        await pilot.pause()
         overlay = app.query_one(TransfersOverlay)
         viewport = overlay.query_one("#transfers-overlay-inner")
+        _register(ctx, TransferState.RUNNING, count=1)
+        await wait_until(
+            lambda: _cards_laid_out(overlay, 1) and viewport.content_region.height == 5,
+            what="the overlay fitted to one card",
+        )
         assert viewport.content_region.height == 5
         transfers = _register(ctx, TransferState.RUNNING)
-        await pilot.pause()
-        await pilot.pause()
+        await wait_until(
+            lambda: (
+                _cards_laid_out(overlay, 5) and viewport.content_region.height == expected_height
+            ),
+            what="the overlay refitted to five cards",
+        )
         assert viewport.content_region.height == expected_height
         await open_controls(app, ctx, pilot)
         await pilot.press("tab", "tab", "tab", "tab")
@@ -317,7 +369,10 @@ async def test_growing_and_expiring_batch_remeasures_after_rows_are_laid_out(
         await wait_until(
             lambda: len(overlay.query(TransferRowWidget)) == 1, what="earlier cards expire"
         )
-        await pilot.pause()
+        await wait_until(
+            lambda: viewport.content_region.height == 5,
+            what="the overlay refitted to the remaining card",
+        )
         assert viewport.content_region.height == 5
         assert app.focused is button
         assert viewport.content_region.contains_region(button.region)

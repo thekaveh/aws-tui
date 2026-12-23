@@ -23,7 +23,12 @@ from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.pane import EntryRow, Pane
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
-from tests.helpers import WAIT_UNTIL_TIMEOUT_SECONDS, drain_workers, wait_until
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    WAIT_UNTIL_TIMEOUT_SECONDS,
+    drain_workers,
+    wait_until,
+)
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -130,7 +135,7 @@ async def test_copy_action_with_confirm_does_not_crash(
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await pilot.pause()
 
         # Make sure the panes mounted with entries.
@@ -321,12 +326,12 @@ async def test_switching_to_settings_cancels_active_copy_worker(
         await pilot.press("c" if operation == "copy" else "m")
         await pilot.pause()
         await pilot.press("enter")
-        await asyncio.wait_for(fs.read_started.wait(), timeout=2.0)
+        await asyncio.wait_for(fs.read_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         await pilot.press("comma")
         await pilot.pause()
 
-        await asyncio.wait_for(fs.read_cancelled.wait(), timeout=2.0)
+        await asyncio.wait_for(fs.read_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
 
 class _HoldAlphaFS(InMemoryFS):
@@ -404,7 +409,7 @@ async def test_a_second_operation_runs_beside_the_first_and_acts_on_its_own_row(
             await pilot.press("enter")
 
         await run(first, "alpha.txt")
-        await asyncio.wait_for(fs.started.wait(), timeout=2.0)
+        await asyncio.wait_for(fs.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert source.marked_entries == (), "a running operation is not the user's selection"
 
         await run(second, "beta.txt")
@@ -482,7 +487,7 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
         await pilot.press("c")
         await pilot.pause()
         await pilot.press("enter")
-        await asyncio.wait_for(fs.read_started.wait(), timeout=2.0)
+        await asyncio.wait_for(fs.read_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await pilot.pause()
         await wait_until(
             lambda: ("-marked" in target.classes) and ("*" in target.render_line(0).text),
@@ -505,7 +510,7 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
         # Cancel the in-flight worker so teardown is not racing it.
         await pilot.press("comma")
         await pilot.pause()
-        await asyncio.wait_for(fs.read_cancelled.wait(), timeout=2.0)
+        await asyncio.wait_for(fs.read_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert app._crash_report is None, (  # type: ignore[attr-defined]
             f"the mark flash crashed the app: {app._crash_report}"  # type: ignore[attr-defined]

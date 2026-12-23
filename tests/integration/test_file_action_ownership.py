@@ -13,7 +13,7 @@ from aws_tui.domain.filesystem import PathRef
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
 from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.toast import Toast
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import RecordingFS, _bytes, marks, seeded
 
@@ -104,7 +104,7 @@ async def test_delayed_descent_never_confirms_composite_stale_row(app_context_fa
         await pilot.pause()
         pane = app._focused_file_pane()
         await pilot.press("enter")
-        await asyncio.wait_for(fs.entered.wait(), 2)
+        await asyncio.wait_for(fs.entered.wait(), EVENT_TIMEOUT_SECONDS)
         try:
             assert pane.path == PathRef(("folder",))
             assert pane.selected_entry.name == "folder"  # retained old row
@@ -384,7 +384,7 @@ async def test_copy_admission_waits_for_destination_descent(app_context_factory)
         await gated.mkdir(PathRef(("folder",)))
         await destination.swap_provider(gated, identity_label="dest", path_protocol="")
         task = asyncio.create_task(destination.navigate_to(PathRef(("folder",))))
-        await asyncio.wait_for(gated.entered.wait(), 2)
+        await asyncio.wait_for(gated.entered.wait(), EVENT_TIMEOUT_SECONDS)
         try:
             origin = app._capture_discovery_origin()
             row = next(

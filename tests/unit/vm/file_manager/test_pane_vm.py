@@ -25,7 +25,7 @@ from aws_tui.domain.filesystem import (
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneSortField, PaneState, PaneVM
-from tests.helpers import new_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, new_hub
 
 
 async def _seed_fs() -> InMemoryFS:
@@ -186,7 +186,7 @@ async def test_the_current_entry_is_the_selected_entry(monkeypatch: pytest.Monke
         assert_current("a.txt")
         navigate = asyncio.create_task(pane.navigate_to(destination))
         try:
-            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert pane.state is PaneState.LOADING
             assert not navigate.done()
             assert_current("c.json")
@@ -287,7 +287,7 @@ async def test_stale_reload_cannot_publish_after_provider_swap() -> None:
     pane = PaneVM(provider=old, hub=new_hub(), dispatcher=NULL_DISPATCHER)
     pane.construct()
     stale = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await pane.swap_provider(new, identity_label="new")
     release.set()
@@ -1364,10 +1364,10 @@ async def test_superseded_reload_cancels_the_earlier_listing_call() -> None:
 
     fs.list = slow_list  # type: ignore[method-assign]
     first = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     fs.list = real_list  # type: ignore[method-assign]
     await pane.refresh()
-    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     await first
     assert pane.state is PaneState.IDLE
     assert pane.entries
@@ -1432,9 +1432,9 @@ async def test_cancelled_reload_waits_for_a_provider_that_ignores_cancellation()
 
     fs.list = stubborn_list  # type: ignore[method-assign]
     task = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     task.cancel()
-    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     for _ in range(5):
         await asyncio.sleep(0)
     assert not task.done()
@@ -1474,7 +1474,7 @@ async def test_superseded_reload_ends_normally_however_the_provider_unwinds(
 
     fs.list = slow_list  # type: ignore[method-assign]
     first = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     fs.list = real_list  # type: ignore[method-assign]
     await pane.refresh()
     await first

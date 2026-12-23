@@ -12,6 +12,7 @@ from aws_tui.infra.keychain import InMemoryKeychain
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
 from aws_tui.vm.settings.settings_vm import SettingsVM
 from tests.athena_drafts_helpers import runtime_at
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
 
 
@@ -237,13 +238,13 @@ async def test_cancelled_initial_source_check_cannot_adopt_remapped_baseline(tmp
     check = factory(connection)
     initial = asyncio.create_task(check())
     try:
-        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         initial.cancel()
         with pytest.raises(asyncio.CancelledError):
             await initial
         config.update_connection("analytics", replace(entry, credentials="env:OTHER_"))
         release.set()
-        await asyncio.wait_for(completed.wait(), timeout=2)
+        await asyncio.wait_for(completed.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert not await check()
         assert await factory(connection)()
     finally:

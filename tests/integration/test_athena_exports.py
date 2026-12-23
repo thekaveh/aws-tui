@@ -16,7 +16,7 @@ from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.widgets.athena.export_modal import AthenaExportModal
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.integration.test_athena_page import _mounted_athena_app
 from tests.integration.test_glue_page import open_service
 from tests.unit.vm.athena.test_page_vm import PageClient
@@ -344,12 +344,12 @@ async def test_cancel_or_leave_during_complete_export_never_publishes_partial_ou
         client.get_results_page = blocked
         await focus_and_settle(modal.query_one("#athena-export-write"))
         await pilot.press("enter")
-        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         if leave:
             ctx.root_vm.services_menu.switch_service_command.execute("s3")
         else:
             await pilot.press("escape")
-        await asyncio.wait_for(closed.wait(), 3)
+        await asyncio.wait_for(closed.wait(), EVENT_TIMEOUT_SECONDS)
         await wait_until(lambda: not page.exports.busy, what="export cancellation drained")
         assert not path.exists()
         assert not list(tmp_path.glob(".aws-tui-export-*"))

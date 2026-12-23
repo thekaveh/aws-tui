@@ -29,6 +29,7 @@ from aws_tui.vm.emr_serverless.job_run_logs_vm import LogsState
 from aws_tui.vm.emr_serverless.page_vm import EmrCredentialRecoverySnapshot, EmrServerlessPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.service_source_vm import SelectionScope, ServiceSelectionStore
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 def _make(
@@ -467,7 +468,7 @@ async def test_overlapping_run_selections_keep_latest_log_target(
 
     monkeypatch.setattr(fake, "get_job_run", delayed_get)
     first = asyncio.create_task(page.select_job_run("r1"))
-    await asyncio.wait_for(first_started.wait(), timeout=1)
+    await asyncio.wait_for(first_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     await page.select_job_run("r2")
     release_first.set()
     await first
@@ -495,7 +496,7 @@ async def test_shutdown_cancels_and_drains_owned_setup_operation(
 
     monkeypatch.setattr(fake, "list_applications", blocked_list)
     setup = asyncio.create_task(page.setup())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await page.shutdown()
     await setup
@@ -524,7 +525,7 @@ async def test_shutdown_cancels_and_drains_owned_detail_refresh(
 
     monkeypatch.setattr(fake, "get_job_run", blocked_get)
     refresh = asyncio.create_task(page.refresh_job_run_detail())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await page.shutdown()
     await refresh
@@ -552,7 +553,7 @@ async def test_shutdown_cancels_and_drains_owned_pagination(
 
     monkeypatch.setattr(page.job_runs, "load_more", blocked_load_more)
     load_more = asyncio.create_task(page.load_more_job_runs())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await page.shutdown()
     await load_more
@@ -1050,17 +1051,17 @@ async def test_shutdown_waits_for_the_detail_read_cleanup(
     refresh = asyncio.create_task(page.refresh_job_run_detail())
     shutdown = None
     try:
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if provider_cancels:
-            await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+            await asyncio.wait_for(cleanup_entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if retarget:
             page.job_run_detail.set_target("a1", "r2")
-            await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+            await asyncio.wait_for(cleanup_entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await asyncio.wait_for(asyncio.shield(refresh), timeout=1)
             assert not done.is_set()
 
         shutdown = asyncio.create_task(page.shutdown())
-        await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+        await asyncio.wait_for(cleanup_entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         completed, _ = await asyncio.wait((shutdown,), timeout=0.05)
         assert not completed, "shutdown returned before detail read cleanup finished"
         assert not done.is_set()
@@ -1074,7 +1075,7 @@ async def test_shutdown_waits_for_the_detail_read_cleanup(
         if shutdown is None:
             shutdown = asyncio.create_task(page.shutdown())
         await asyncio.gather(shutdown, refresh, return_exceptions=True)
-        await asyncio.wait_for(finished.wait(), timeout=1)
+        await asyncio.wait_for(finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         page.dispose()
         fake.dispose()
 

@@ -19,6 +19,7 @@ from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.vm.athena.page_vm import AthenaPageVM
 from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.integration.test_athena_page import _settle_page
 from tests.integration.test_glue_page import open_service
 from tests.unit.vm.athena.test_page_vm import PageClient
 
@@ -70,7 +71,7 @@ async def mounted_tables(tmp_path):
 
 @pytest.mark.asyncio
 async def test_same_context_snapshot_restore_reloads_visible_tables_without_changing_sql(tmp_path):
-    async with mounted_tables(tmp_path) as (app, _page, vm, client, pilot):
+    async with mounted_tables(tmp_path) as (app, page, vm, client, pilot):
         await vm.select_table("first_table")
         await pilot.pause()
         snapshot = vm.export_snapshot()
@@ -79,9 +80,8 @@ async def test_same_context_snapshot_restore_reloads_visible_tables_without_chan
         previous_ref = vm.selected_table_ref
 
         await vm.restore_snapshot(snapshot)
-        await pilot.pause()
-        await drain_workers(app)
-        await pilot.pause()
+        # The restore reloads the tables in a worker; the page paints them afterwards.
+        await _settle_page(app, page)
 
         assert vm.active_view == "query"
         assert vm.context == snapshot.context

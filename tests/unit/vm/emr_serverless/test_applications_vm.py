@@ -13,7 +13,7 @@ from aws_tui.domain.emr_serverless import ApplicationState, ApplicationSummary
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.emr_serverless.applications_vm import ApplicationsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
-from tests.helpers import record_properties
+from tests.helpers import EVENT_TIMEOUT_SECONDS, record_properties
 
 
 def _make() -> tuple[ApplicationsVM, _InMemoryEmr]:
@@ -537,7 +537,7 @@ async def test_concurrent_refreshes_commit_in_request_order() -> None:
     vm = ApplicationsVM(client=client, hub=hub, dispatcher=NULL_DISPATCHER)
     vm.construct()
     first_refresh = asyncio.create_task(vm.refresh())
-    await asyncio.wait_for(first_started.wait(), timeout=1)
+    await asyncio.wait_for(first_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     second_refresh = asyncio.create_task(vm.refresh())
     await asyncio.sleep(0)
 

@@ -30,7 +30,12 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
-from tests.helpers import active_journals, local_transfer_filename, wait_until
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    active_journals,
+    local_transfer_filename,
+    wait_until,
+)
 
 TRANSFER_NAME = local_transfer_filename()
 
@@ -844,7 +849,7 @@ async def test_shutdown_cancels_retry_waiting_for_decision(tmp_path):
         await asyncio.Event().wait()
 
     task = asyncio.create_task(vm.retry(tid, decide))
-    await asyncio.wait_for(deciding.wait(), 2)
+    await asyncio.wait_for(deciding.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     await asyncio.wait_for(vm.shutdown(), 2)
     assert task.done()
     with pytest.raises(asyncio.CancelledError):
@@ -956,7 +961,7 @@ async def test_repeated_cancellation_settles_every_unconsumed_pending_row(tmp_pa
 
     monkeypatch.setattr(journal, "mark_terminal", blocked_terminal)
     transfer = asyncio.create_task(dual.copy_across())
-    await asyncio.wait_for(provider_started.wait(), 2)
+    await asyncio.wait_for(provider_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     transfer.cancel()
     assert await asyncio.to_thread(entered.wait, 2)
     transfer.cancel()
@@ -996,10 +1001,10 @@ async def test_cancelled_display_row_stays_owned_until_provider_cleanup_drains(
 
     monkeypatch.setattr(dual.left.provider, "read_stream", read)
     transfer = asyncio.create_task(dual.copy_across())
-    await asyncio.wait_for(started.wait(), 2)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     tid = transfers.transfers[0].id
     transfers.cancel(tid)
-    await asyncio.wait_for(draining.wait(), 2)
+    await asyncio.wait_for(draining.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     assert transfers.transfers[0].state == TransferState.CANCELLED
     assert tid in dual.transfer_runtime.owned_ids
     await vm.load()
@@ -1244,7 +1249,7 @@ async def test_recursive_partial_history_has_aggregate_bytes_and_unknown_total(
         )
     try:
         if outcome == "cancelled":
-            await asyncio.wait_for(second_started.wait(), 2)
+            await asyncio.wait_for(second_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             transfer.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await transfer
@@ -1707,6 +1712,8 @@ async def test_a_failing_overwrite_check_does_not_stop_history_from_loading(tmp_
     finally:
         await vm.shutdown()
         dual.dispose()
+
+
 async def test_history_shutdown_and_dispose_complete_its_observable(tmp_path):
     vm, dual, _tid, _, _, _, _ = await history_case(tmp_path)
     completed: list[bool] = []

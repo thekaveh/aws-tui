@@ -44,15 +44,14 @@ from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.e2e.conftest import _AWS_CREDENTIAL_ENV_VARS
-from tests.helpers import drain_workers
+from tests.helpers import HOST_AWS_ENVIRONMENT_VARIABLES, drain_workers
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.e2e
 def test_e2e_environment_disables_host_aws_credentials() -> None:
-    assert set(_AWS_CREDENTIAL_ENV_VARS).isdisjoint(os.environ)
+    assert set(HOST_AWS_ENVIRONMENT_VARIABLES).isdisjoint(os.environ)
     assert os.environ["AWS_EC2_METADATA_DISABLED"] == "true"
     boto_config = Path(os.environ["BOTO_CONFIG"])
     assert boto_config.read_text(encoding="utf-8") == ""
@@ -357,7 +356,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -384,7 +383,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
 
 
 async def _await_service_mount(pilot: object, app: AwsTuiApp) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task
     if setup_task is not None and not setup_task.done():
         await setup_task

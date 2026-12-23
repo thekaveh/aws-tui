@@ -56,7 +56,7 @@ async def _open_service(ctx: AppContext, pilot, service_id: str) -> None:  # typ
     """Swap the content host to ``service_id`` and settle its mount.
 
     The mount worker spawns further workers, so the wait has to cover the
-    descendants too: ``wait_for_complete(list(app.workers._workers))``
+    descendants too: ``wait_for_complete`` over a copy of the worker list
     snapshots the set once and lets them escape (Constraint 27). The
     bounded-and-diagnostic ``drain_workers`` is the repo's replacement, and
     the shape here mirrors ``test_glue_athena_navigation._wait_for_service_setup``.

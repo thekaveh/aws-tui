@@ -16,6 +16,7 @@ from aws_tui.domain.filesystem import (
     ValidationError,
 )
 from aws_tui.infra.crash_dump import CrashDump
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.domain.test_athena import _athena_client, _client_error, _query_execution
 
 
@@ -171,7 +172,7 @@ async def test_cancelled_artifact_read_closes_stream_without_starting_query():
     body.block = True
     task = asyncio.create_task(collect(client, detail))
     try:
-        await asyncio.wait_for(body.started.wait(), 1)
+        await asyncio.wait_for(body.started.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

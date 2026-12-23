@@ -10,7 +10,7 @@ from aws_tui.domain.filesystem import NotFoundError, PathRef
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.pane import EntryRow, Pane
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.s3_versions_support import VersionsFS
 
 
@@ -204,7 +204,7 @@ async def test_keyboard_cancel_drains_accepted_transfer_and_preserves_published_
         await pilot.press("enter")
         await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="confirmation")
         await pilot.press("enter")
-        await asyncio.wait_for(gate.entered.wait(), 2)
+        await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
         assert modal.vm.state == "closed"
         assert len(app.screen_stack) == 1
         transfer = next(
@@ -214,7 +214,7 @@ async def test_keyboard_cancel_drains_accepted_transfer_and_preserves_published_
         )
         await open_controls(app, ctx, pilot)
         await pilot.press("enter")
-        await asyncio.wait_for(gate.cancelled.wait(), 2)
+        await asyncio.wait_for(gate.cancelled.wait(), EVENT_TIMEOUT_SECONDS)
         await drain_workers(app)
         assert transfer.state is TransferState.CANCELLED
         assert fs.stream_closed == 1

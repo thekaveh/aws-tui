@@ -16,7 +16,7 @@ from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.ui.widgets.service_tab_strip import ServiceTabStrip
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 from tests.integration.test_glue_athena_navigation import _wait_for_service_setup
 from tests.unit.vm.glue._fake_glue import InMemoryGlue, seeded_glue
 
@@ -47,7 +47,7 @@ async def _mounted_glue_app(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             ctx.root_vm.services_menu.switch_service_command.execute("glue")
             await _wait_for_service_setup(ctx, app, pilot)
             vm = ctx.root_vm.content_host.current
@@ -142,7 +142,7 @@ async def test_production_router_navigates_glue_lists_and_filters(app_context_fa
 
         await pilot.press("down")
         await pilot.press("enter")
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await wait_until(
             lambda: (
                 (run_filter.value == "RUNNING")
@@ -161,7 +161,7 @@ async def test_production_router_refreshes_active_glue_view(app_context_factory)
         app.query_one("#glue-databases-pane-options", OptionList).focus()
 
         await pilot.press("r")
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await wait_until(
             lambda: (
                 (len(fake.database_tokens) == before + 1)

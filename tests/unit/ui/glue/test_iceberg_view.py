@@ -22,7 +22,7 @@ from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.unit.vm.glue._fake_glue import InMemoryGlue
 from tests.unit.vm.glue.test_iceberg_vm import ICEBERG_REF, OTHER_REF, RecordingInspector
 
@@ -284,7 +284,7 @@ async def test_time_travel_async_dispatch_is_created_and_completed_by_its_worker
         await pilot.click("#glue-iceberg-tab-snapshots")
         await pilot.pause()
         await pilot.click("#glue-iceberg-time-travel")
-        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         release.set()
         await pilot.app.workers.wait_for_complete()
@@ -346,11 +346,11 @@ async def test_replaced_time_travel_async_dispatch_cancels_only_the_superseded_w
         await pilot.pause()
         view = pilot.app.query_one(GlueIcebergView)
         view._time_travel_selected()
-        await asyncio.wait_for(first_started.wait(), timeout=2)
+        await asyncio.wait_for(first_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         view._time_travel_selected()
-        await asyncio.wait_for(first_cancelled.wait(), timeout=2)
-        await asyncio.wait_for(second_started.wait(), timeout=2)
+        await asyncio.wait_for(first_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        await asyncio.wait_for(second_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         release_second.set()
         await wait_until(

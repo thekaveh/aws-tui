@@ -9,7 +9,7 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.domain.filesystem import PathRef
 from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import RecordingFS, seeded
 
@@ -457,7 +457,7 @@ async def test_new_folder_does_not_cancel_an_active_move(app_context_factory):
         await pilot.click("#file-operation-move")
         import asyncio
 
-        await asyncio.wait_for(fs.read_started.wait(), 2)
+        await asyncio.wait_for(fs.read_started.wait(), EVENT_TIMEOUT_SECONDS)
         try:
             await final_review(app, pilot, ctx, "new")
             await pilot.press("enter")
@@ -468,4 +468,4 @@ async def test_new_folder_does_not_cancel_an_active_move(app_context_factory):
             assert not fs.read_cancelled.is_set()
         finally:
             await pilot.press("comma")
-            await asyncio.wait_for(fs.read_cancelled.wait(), 2)
+            await asyncio.wait_for(fs.read_cancelled.wait(), EVENT_TIMEOUT_SECONDS)

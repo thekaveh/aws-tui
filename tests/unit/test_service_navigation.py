@@ -14,6 +14,7 @@ from aws_tui.service_navigation import ServiceMountPorts, ServiceNavigation
 from aws_tui.vm.messages import ConnectionChangedMessage
 from aws_tui.vm.nav_menu_vm import NavMenuVM
 from aws_tui.vm.services_protocol import ServiceDescriptor, ServiceRegistry
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 def connection(name="dev", region="us-east-1"):
@@ -355,7 +356,7 @@ async def test_overlapping_service_and_source_mounts_publish_only_latest_owner()
 
     first = nav.supersede()
     old = asyncio.create_task(request("athena", connection(), first))
-    await asyncio.wait_for(entered.wait(), timeout=2)
+    await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     latest = nav.supersede()
     target = connection("prod", "eu-west-1")
     new = asyncio.create_task(request("glue", target, latest))

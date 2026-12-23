@@ -32,6 +32,7 @@ from aws_tui.domain.local_fs import (
     _windows_path_is_contained,
     _windows_path_ref,
 )
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 
@@ -1415,9 +1416,9 @@ async def test_cancelled_stream_closes_descriptor_before_queued_file_io_starts(
                 LocalFS(root=tmp_path).write_stream(PathRef(("payload.txt",)), source())
             )
         try:
-            await asyncio.wait_for(queued.wait(), timeout=1)
+            await asyncio.wait_for(queued.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             task.cancel()
-            await asyncio.wait_for(close_queued.wait(), timeout=1)
+            await asyncio.wait_for(close_queued.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             task.cancel()
             await asyncio.sleep(0)
             assert not task.done(), "cancellation must drain the owned close"

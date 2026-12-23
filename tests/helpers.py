@@ -30,6 +30,30 @@ if TYPE_CHECKING:
 
 DEFAULT_DRAIN_TIMEOUT_SECONDS = 30.0
 
+HOST_AWS_ENVIRONMENT_VARIABLES = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_SECURITY_TOKEN",
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_ROLE_ARN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_CREDENTIAL_FILE",
+)
+"""Host AWS variables that ``tests/conftest.py`` removes before every test.
+
+Credentials, profile and region all change what the app resolves, so a test
+that passes on one developer's machine could fail on another's.
+"""
+
 
 def new_hub() -> MessageHub[Message]:
     """Return a fresh message hub for one test."""
@@ -140,6 +164,19 @@ three-Python matrix. 15s is three times that, and -- unlike the 30s
 waits still fit inside pytest's own 60s per-test kill (``timeout = 60`` in
 pyproject), so this helper's named diagnostic wins the race instead of losing
 it to a bare ``Failed: Timeout``.
+"""
+
+EVENT_TIMEOUT_SECONDS = WAIT_UNTIL_TIMEOUT_SECONDS
+"""Bound for ``asyncio.wait_for`` on an event that the test expects to be set.
+
+Such an event (``started``, ``entered``, ``cancelled`` ...) is normally set
+within milliseconds. The bound only turns a missing event into a named
+``TimeoutError`` instead of a hang, so it can be generous: one to three
+seconds was too short on a loaded machine. It is the :func:`wait_until` bound
+for the same reason -- two failed waits still fit in pytest's 60s limit.
+
+Do not use it where the test proves that something does NOT happen. There the
+timeout is how long the test watches, and it stays a short literal.
 """
 
 

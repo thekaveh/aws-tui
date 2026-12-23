@@ -47,6 +47,7 @@ from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
 from aws_tui.infra.crash_dump import CrashDump
 from aws_tui.vm.athena._errors import map_provider_error
 from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 
@@ -514,10 +515,10 @@ async def test_runner_repeated_cancellation_during_poll_stop_stays_owned() -> No
         )
     )
     try:
-        await asyncio.wait_for(client.poll_started.wait(), timeout=1)
+        await asyncio.wait_for(client.poll_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         task.cancel()
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         task.cancel()
         for _ in range(3):
             await asyncio.sleep(0)
@@ -556,7 +557,7 @@ async def test_runner_cancellation_during_nonterminal_exit_cleanup_stays_observa
         )
     )
     try:
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         task.cancel()
         task.cancel()
@@ -592,13 +593,13 @@ async def test_runner_repeated_cancellation_during_submission_cleanup_stays_owne
         )
     )
     try:
-        await asyncio.wait_for(client.accepted.wait(), timeout=1)
+        await asyncio.wait_for(client.accepted.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         task.cancel()
         await asyncio.sleep(0)
         task.cancel()
         client.release.set()
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         task.cancel()
         await asyncio.sleep(0)
 
@@ -639,9 +640,9 @@ async def test_cleanup_recovers_waiter_cancelled_before_its_first_step() -> None
     draining = asyncio.create_task(drain_cleanup(cleanup))
 
     try:
-        await asyncio.wait_for(client.accepted.wait(), timeout=1)
+        await asyncio.wait_for(client.accepted.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         client.release.set()
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert not draining.done()
         assert len(client.start_calls) == 1
@@ -674,14 +675,14 @@ async def test_cleanup_recovers_waiter_cancelled_after_it_starts() -> None:
     draining = asyncio.create_task(drain_cleanup(cleanup))
 
     try:
-        await asyncio.wait_for(client.accepted.wait(), timeout=1)
+        await asyncio.wait_for(client.accepted.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await asyncio.sleep(0)
         assert cleanup.waiter_task is not None
         started_waiter = cleanup.waiter_task
         started_waiter.cancel()
         await asyncio.sleep(0)
         client.release.set()
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert not draining.done()
         assert len(client.start_calls) == 1
@@ -713,9 +714,9 @@ async def test_cleanup_stop_wrapper_cancellation_drains_one_provider_stop() -> N
     draining = asyncio.create_task(drain_cleanup(cleanup))
 
     try:
-        await asyncio.wait_for(client.accepted.wait(), timeout=1)
+        await asyncio.wait_for(client.accepted.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         client.release.set()
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert cleanup.stop_task is not None
         cleanup.stop_task.cancel()
         await asyncio.sleep(0)
@@ -767,9 +768,9 @@ async def test_cleanup_replaces_stop_request_cancelled_before_first_step(
     draining = asyncio.create_task(runner._drain_cleanup(cleanup))
 
     try:
-        await asyncio.wait_for(client.accepted.wait(), timeout=1)
+        await asyncio.wait_for(client.accepted.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         client.release.set()
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert cancelled_before_start
         assert not draining.done()

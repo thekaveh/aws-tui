@@ -10,7 +10,7 @@ import pytest
 from aws_tui.composition import build_app_context
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.integration.test_glue_athena_navigation import (
     _activate_handoff,
     _athena_client,
@@ -70,12 +70,12 @@ async def test_pending_service_read_does_not_block_quit(
         quit_press: asyncio.Task[None] | None = None
         handled_before_release = False
         try:
-            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             quit_press = asyncio.create_task(pilot.press("q"))
             try:
-                await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
+                await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 handled_before_release = True
-                await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+                await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             except TimeoutError:
                 pass
         finally:
@@ -124,13 +124,20 @@ async def test_new_view_choice_cancels_a_pending_first_view_read(
                 await pilot.press("2")
             else:
                 assert await pilot.click(f"#{service}-tab-{first}")
-            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             if interaction == "keyboard":
                 await pilot.press("3")
             else:
+                # The first view's paint reflows the page (Athena hides its table row),
+                # and a click aims at the position the tab has when it is sent.
+                first_tab = app.query_one(f"#{service}-tab-{first}")
+                await wait_until(
+                    lambda: first_tab.has_class("-active"), what="the first view's tab is active"
+                )
+                await first_tab.wait_for_refresh()
                 assert await pilot.click(f"#{service}-tab-{latest}")
             await wait_until(lambda: vm.active_view == latest, what="latest view owns the page")
-            await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+            await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         finally:
             release.set()
         await _wait_for_service_setup(ctx, app, pilot)
@@ -165,9 +172,9 @@ async def test_default_result_location_palette_action_keeps_quit_responsive(
         monkeypatch.setattr(vm._client, "get_query_execution", gated)
         try:
             await _activate_handoff(pilot, key=None, label="Open Athena result in S3")
-            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await pilot.press("q")
-            await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
-            await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+            await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+            await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         finally:
             release.set()
