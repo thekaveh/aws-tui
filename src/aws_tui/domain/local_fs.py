@@ -50,7 +50,7 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.preview_limits import PreviewBudget, PreviewRequestKind
 from aws_tui.domain.recursive_upload import UploadSourceChangedError
-from aws_tui.fsync import fsync_directory_descriptor, full_fsync
+from aws_tui.fsync import fsync_directory_descriptor
 
 # Default streaming chunk size. 8 MiB matches S3 multipart minimum-friendly
 # blocks and keeps memory bounded on slow disks.
@@ -977,10 +977,12 @@ class LocalFS:
                                 bytes_total=total_size,
                             )
                         )
-                # The data must reach stable storage before anything can treat the write as
-                # done: a move deletes its source, and an overwrite its backup, right after.
+                # The data must reach the drive before anything can treat the write as done:
+                # a move deletes its source, and an overwrite its backup, right after. The
+                # publish then flushes the drive's cache once (``F_FULLFSYNC`` on macOS) for
+                # all of its files; doing that per file made a 200-file copy 4x slower.
                 await fh.flush()
-                await _run_drained(full_fsync, fd)
+                await _run_drained(_fsync_file, fd)
                 if stage_claim is not None:
                     stage_claim(_open_file_revision(fd, str(host)))
         except FileExistsError as exc:
@@ -1002,6 +1004,11 @@ class LocalFS:
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
+
+
+def _fsync_file(fd: int) -> None:
+    """Hand a written file's data to the drive (see ``write_stream``)."""
+    os.fsync(fd)
 
 
 async def _run_drained(function: Callable[[int], None], fd: int) -> None:
@@ -2689,7 +2696,8 @@ def _rooted_sync_stage_directories(parent_fd: int, name: str) -> None:
         for child in os.listdir(directory_fd):  # noqa: PTH208 - descriptor-relative API
             if stat.S_ISDIR(os.stat(child, dir_fd=directory_fd, follow_symlinks=False).st_mode):
                 _rooted_sync_stage_directories(directory_fd, child)
-        fsync_directory_descriptor(directory_fd)
+        # The publish's full flush of the destination folder makes this durable.
+        fsync_directory_descriptor(directory_fd, full=False)
     finally:
         os.close(directory_fd)
 
@@ -2716,7 +2724,7 @@ def _unrooted_sync_stage_directories(path: Path) -> None:
     except OSError:
         return
     try:
-        fsync_directory_descriptor(directory_fd)
+        fsync_directory_descriptor(directory_fd, full=False)
     finally:
         os.close(directory_fd)
 

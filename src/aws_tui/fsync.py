@@ -32,8 +32,12 @@ def full_fsync(fd: int) -> None:
     os.fsync(fd)
 
 
-def fsync_directory_descriptor(fd: int) -> None:
+def fsync_directory_descriptor(fd: int, *, full: bool = True) -> None:
     """Flush an open directory so a rename into it survives a crash; POSIX only, best effort.
+
+    ``full`` also flushes the drive's cache (see :func:`full_fsync`), which makes every
+    write handed to the drive before it durable. It costs a few milliseconds, so the local
+    file system does it once per publish, and only fsyncs the files and staged folders.
 
     A failure is ignored, as in :func:`fsync_directory`: the rename before it has already
     happened, and some network file systems refuse a directory flush every time.
@@ -41,7 +45,10 @@ def fsync_directory_descriptor(fd: int) -> None:
     if os.name != "posix":
         return
     with contextlib.suppress(OSError):
-        full_fsync(fd)
+        if full:
+            full_fsync(fd)
+        else:
+            os.fsync(fd)
 
 
 def fsync_directory(path: Path) -> None:

@@ -2176,7 +2176,7 @@ async def test_a_cancelled_write_waits_for_its_file_flush_before_closing_the_fil
         release.wait(10)
         observed.append(os.fstat(fd).st_size)
 
-    monkeypatch.setattr(local_fs, "full_fsync", blocking_sync)
+    monkeypatch.setattr(local_fs, "_fsync_file", blocking_sync)
     write = asyncio.create_task(
         LocalFS(root=tmp_path).write_stream(PathRef.from_posix("/file"), _agen([b"data"]))
     )

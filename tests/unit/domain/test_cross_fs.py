@@ -2989,6 +2989,54 @@ async def test_folder_move_to_local_disk_syncs_every_new_file_and_folder_before_
     assert ("dir-sync", dst_root.stat().st_ino, True) in events[:first_delete], events
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or not hasattr(fcntl, "F_FULLFSYNC"),
+    reason="F_FULLFSYNC exists on macOS only",
+)
+async def test_a_folder_move_flushes_the_drive_cache_once_per_publish_not_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drive-cache flush costs about 5 ms; one per file made a 200-file copy 4x slower.
+
+    Each file is fsynced to the drive; one ``F_FULLFSYNC`` after the publishing rename
+    then makes all of it durable before the move deletes its source.
+    """
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    (src_root / "tree" / "sub").mkdir(parents=True)
+    for index in range(10):
+        (src_root / "tree" / f"f{index}.txt").write_bytes(b"x")
+    (src_root / "tree" / "sub" / "leaf.txt").write_bytes(b"leaf")
+    dst_root.mkdir()
+    source = LocalFS(root=src_root)
+    full_flushes: list[tuple[int, bool]] = []
+    real_fcntl = fcntl.fcntl
+
+    def recording_fcntl(fd: int, cmd: int, *args: object) -> object:
+        if cmd == fcntl.F_FULLFSYNC:
+            full_flushes.append((os.fstat(fd).st_ino, (dst_root / "tree").exists()))
+        return real_fcntl(fd, cmd, *args)
+
+    monkeypatch.setattr(fcntl, "fcntl", recording_fcntl)
+    deletes_after: list[int] = []
+    real_delete = source.delete
+
+    async def recording_delete(path: PathRef, *, expected_etag: str | None = None) -> None:
+        deletes_after.append(len(full_flushes))
+        await real_delete(path, expected_etag=expected_etag)
+
+    monkeypatch.setattr(source, "delete", recording_delete)
+
+    moved = await CrossFsMove(source=source, destination=LocalFS(root=dst_root)).move(
+        PathRef.from_posix("/tree"), PathRef.from_posix("/tree")
+    )
+
+    assert moved is True
+    assert full_flushes == [(dst_root.stat().st_ino, True)], full_flushes
+    assert deletes_after
+    assert deletes_after[0] == 1
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX errno semantics")
 async def test_a_failed_file_sync_refuses_the_move_and_keeps_the_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
