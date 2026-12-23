@@ -35,6 +35,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- A delete of more than 1,000 selected entries now says that delete batches support at most 1,000 entries. Before, the message named copy and move batches.
 - Scrollbars now use the theme's colours everywhere: the track takes `$bg-elev` and the thumb `$text-dim`. Before, most scroll areas, such as the Help dialog, Settings and the Athena and Glue pages, showed Textual's own dark blue scrollbar, also in the light themes. The few dialogs that had theme scrollbars used `$rule-dim` for the thumb, which is invisible in gruvbox-dark.
 - In **Find loaded entry** (`Ctrl+P`), Up and Down now move the result highlight while you type. Before, they did nothing until you moved the focus to the result list with `Tab`.
 - `Shift+Up` and `Shift+Down` now select text in the Athena SQL editor and in text fields of dialogs. Before, the app took the keys to mark file rows, so you could not select lines with the keyboard.

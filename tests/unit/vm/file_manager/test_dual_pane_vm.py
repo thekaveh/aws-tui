@@ -268,6 +268,26 @@ async def test_dual_copy_rejects_oversized_batch_before_journaling(
 
 
 @pytest.mark.asyncio
+async def test_dual_delete_names_delete_when_it_rejects_an_oversized_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The limit message said "copy and move batches" for a delete too."""
+    from aws_tui.vm.file_manager import dual_pane_vm
+
+    dp, _ = await _make_dual(tmp_path)
+    monkeypatch.setattr(dual_pane_vm, "_MAX_TRANSFER_BATCH_ENTRIES", 1)
+    dp.left.enter_multiselect_command.execute()
+    dp.left.select_all_command.execute()
+
+    with pytest.raises(ProviderError, match=r"^delete batches support at most 1 selected entries$"):
+        await dp.delete_in_focused()
+
+    assert active_journals(dp._journal) == []  # type: ignore[attr-defined]
+    dp.dispose()
+
+
+@pytest.mark.asyncio
 async def test_dual_queued_cancel_marks_journal_aborted_immediately(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

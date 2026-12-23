@@ -269,3 +269,27 @@ def test_quick_look_formats_controls_and_budgets_documented() -> None:
         assert needle in cookbook
     assert "hard native-memory limit" in cookbook
     assert "without another file read" in cookbook
+
+
+def test_keybindings_guide_lists_every_remappable_action_that_yields_to_text_fields() -> None:
+    """The guide's list must follow ``_NON_PRIORITY_ACTIONS``; it missed Shift+Up/Down."""
+    import re
+
+    from aws_tui.infra.keymap_store import KeymapStore
+    from aws_tui.ui.bindings import _NON_PRIORITY_ACTIONS
+
+    text = _text("docs/keybindings.md")
+    marker = "These actions always let a focused text field have their key:"
+    sentence = text.split(marker, 1)[1].split("Text fields use", 1)[0]
+    listed = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", sentence))
+    remappable = {
+        action for action in _NON_PRIORITY_ACTIONS if action in KeymapStore.DEFAULT_BINDINGS
+    }
+    assert listed == remappable
+
+
+def test_keybindings_guide_gives_no_non_priority_key_as_a_priority_example() -> None:
+    text = _text("docs/keybindings.md")
+    example = text.split("A key with a modifier, such as", 1)[1].split("takes priority", 1)[0]
+    assert "shift+up" not in example
+    assert "shift+down" not in example
