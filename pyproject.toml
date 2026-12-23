@@ -47,7 +47,7 @@ dependencies = [
   "textual==8.2.8",
   "aioboto3>=15.5,<16",
   "botocore>=1.40.61,<2",
-  "reactivex>=4,<6",
+  "reactivex>=4,<7",
   "rich>=14,<16",
   # Native search deadlines contain user-supplied log filter patterns.
   "regex==2026.12.19",
