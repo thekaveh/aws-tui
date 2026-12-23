@@ -2008,16 +2008,20 @@ async def test_pane_listing_notice_with_placeholder_shows_both() -> None:
     vm, _hub = await _mount_browse_pane(fs, holder)
     app = holder[0]
     try:
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(120, 30)):
             await wait_until(
                 lambda: vm.viewmodel.placeholder_text is not None,
                 what="empty placeholder shown",
             )
-            await pilot.pause()
             body = app.query_one("#pane-body", VerticalScroll)
-            texts = [str(child.render()) for child in body.children]
-            assert any("Hidden: 1 prefix" in text for text in texts)
-            assert any("pane-placeholder" in child.classes for child in body.children)
+            # The pane body repaints from the view model in a later refresh.
+            await wait_until(
+                lambda: (
+                    any("Hidden: 1 prefix" in str(child.render()) for child in body.children)
+                    and any("pane-placeholder" in child.classes for child in body.children)
+                ),
+                what="pane body shows the listing notice and the placeholder",
+            )
     finally:
         vm.dispose()
 
