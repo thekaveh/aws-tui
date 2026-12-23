@@ -30,6 +30,7 @@ from aws_tui.domain.iceberg import (
 )
 from aws_tui.domain.iceberg_interpretation import content_label
 from aws_tui.ui.actions import ActionDispatcher
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.glue.detail_rows import display_time, display_value, state_placeholder
 from aws_tui.ui.widgets.glue.iceberg_info import (
@@ -249,6 +250,9 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
         # never filtered from the shared hub, never pushed in by the parent.
         self._preview_sub = self._vm.preview.on_property_changed.subscribe(
             on_next=self._on_preview_changed
+        )
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._refresh_pending, self._flush_refresh
         )
 
     def on_unmount(self) -> None:

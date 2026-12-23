@@ -38,6 +38,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._row_window import row_window
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.entry_vm import EntryVM
@@ -521,6 +522,9 @@ class Pane(Widget):
         # only this VM's changes, so membership is the only test left.
         self._vm_sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
         self.call_after_refresh(self._refresh_all)
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._body_refresh_pending, self._refresh_all
+        )
 
     def on_unmount(self) -> None:
         # The binding must be released here and nowhere else: Textual gives a

@@ -615,3 +615,22 @@ async def test_log_append_preserves_horizontal_scroll_after_width_worker() -> No
     finally:
         await vm.shutdown()
         vm.dispose()
+
+
+async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later refresh of the log body.
+    """
+    from textual.screen import ModalScreen
+
+    vm, hub, _fake = _make_vm()
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunLogsPane)
+        await wait_until(lambda: not pane._body_refresh_pending, what="first body refresh")
+        pane._body_refresh_pending = True  # its queued callback was lost
+
+        pilot.app.push_screen(ModalScreen[None]())
+        pilot.app.pop_screen()
+
+        await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")
