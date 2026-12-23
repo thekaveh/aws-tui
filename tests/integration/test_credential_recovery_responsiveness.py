@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from aws_tui.infra.aws_session import TokenProbeResult, TokenState
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.integration.conftest import AppContextBuilder
 from tests.integration.test_credential_recovery import _await_local_fallback
 from tests.integration.test_s3_action_responsiveness import (
@@ -38,12 +39,14 @@ async def test_keyboard_credential_retry_does_not_block_quit(
         quit_press: asyncio.Task[None] | None = None
         handled_before_release = False
         try:
-            await asyncio.wait_for(provider.list_started.wait(), timeout=2.0)
+            await asyncio.wait_for(provider.list_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             quit_press = asyncio.create_task(pilot.press("q"))
             try:
-                await asyncio.wait_for(app.quit_requested.wait(), timeout=2.0)
+                await asyncio.wait_for(app.quit_requested.wait(), timeout=EVENT_TIMEOUT_SECONDS)
                 handled_before_release = True
-                await asyncio.wait_for(provider.list_cancelled.wait(), timeout=2.0)
+                await asyncio.wait_for(
+                    provider.list_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS
+                )
             except TimeoutError:
                 pass
         finally:

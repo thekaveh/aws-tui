@@ -463,11 +463,13 @@ exit 1
 
 
 def test_check_layers_uses_current_uv_runner(tmp_path: Path) -> None:
+    """The check is standard-library Python: uv must not sync the dev environment for it."""
     _fake_uv(
         tmp_path,
         version="0.13.4",
-        body=f"""if [ "$1" = "run" ] && [ "$2" = "python" ]; then
-  shift 2
+        body=f"""if [ "$1" = "run" ] && [ "$2" = "--no-project" ] && [ "$3" = "--python" ] \\
+  && [ "$4" = ">=3.11" ] && [ "$5" = "python" ]; then
+  shift 5
   exec {sys.executable} "$@"
 fi
 exit 2
@@ -508,3 +510,68 @@ def test_check_layers_resolves_relative_imports_from_package_init(tmp_path: Path
 
     assert result.returncode == 1
     assert "resolved aws_tui.ui" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from aws_tui.infra import aws_session\n",
+        "from ..infra import connection_resolver as resolver\n",
+    ],
+)
+def test_check_layers_rejects_a_banned_module_imported_by_name(tmp_path: Path, source: str) -> None:
+    """``from pkg import module`` reaches a banned module as surely as ``import pkg.module``."""
+    repo = tmp_path / "repo"
+    scripts = repo / "scripts"
+    package = repo / "src" / "aws_tui" / "ui"
+    scripts.mkdir(parents=True)
+    package.mkdir(parents=True)
+    (scripts / "check-layers.sh").write_bytes(
+        (REPO_ROOT / "scripts" / "check-layers.sh").read_bytes()
+    )
+    (package / "view.py").write_text(source, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+
+    result = subprocess.run(
+        ["/bin/bash", str(scripts / "check-layers.sh")],
+        cwd=repo,
+        env={**os.environ, "PATH": f"{bin_dir}:{BASE_PATH}"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "View layer rule violation" in result.stdout
+
+
+def test_check_layers_accepts_a_sibling_whose_name_only_starts_like_a_banned_one(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    scripts = repo / "scripts"
+    package = repo / "src" / "aws_tui" / "ui"
+    scripts.mkdir(parents=True)
+    package.mkdir(parents=True)
+    (scripts / "check-layers.sh").write_bytes(
+        (REPO_ROOT / "scripts" / "check-layers.sh").read_bytes()
+    )
+    (package / "view.py").write_text(
+        "from aws_tui.infra import aws_session_names, keymap_store\n", encoding="utf-8"
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+
+    result = subprocess.run(
+        ["/bin/bash", str(scripts / "check-layers.sh")],
+        cwd=repo,
+        env={**os.environ, "PATH": f"{bin_dir}:{BASE_PATH}"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr

@@ -15,7 +15,7 @@ from textual.widgets import OptionList, Static
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.context_picker import ContextOption, ContextPicker
 from aws_tui.ui.widgets.overlay_option_list import OverlayOptionList, PickerOpenIntent
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 
 _OPTIONS = (
     ContextOption("primary", "primary"),
@@ -109,7 +109,7 @@ def _track_picker_focus(
 
 
 async def _wait_for_picker_focus(focused: asyncio.Event) -> None:
-    await asyncio.wait_for(focused.wait(), timeout=2)
+    await asyncio.wait_for(focused.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
 
 @pytest.mark.asyncio

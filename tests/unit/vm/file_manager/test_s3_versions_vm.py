@@ -8,6 +8,7 @@ from vmx import NULL_DISPATCHER, ComponentVM, ConstructionStatus, MessageHub
 
 from aws_tui.domain.filesystem import ConflictError, PathRef
 from aws_tui.vm.file_manager.pane_vm import PaneVM
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.s3_versions_support import ReadGate, VersionsFS
 
 
@@ -82,7 +83,7 @@ async def test_key_change_retires_a_cancellation_resistant_listing(context):
     fs, _, vm = browser(context)
     gate = fs.list_gate = ReadGate(resistant=True)
     task = asyncio.create_task(vm.load())
-    await asyncio.wait_for(gate.entered.wait(), 1)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     vm.set_key("another")
     gate.release.set()
     await task
@@ -97,7 +98,7 @@ async def test_selection_change_retires_late_detail(context):
     vm.select_version(1)
     gate = fs.detail_gate = ReadGate(resistant=True)
     task = asyncio.create_task(vm.inspect())
-    await asyncio.wait_for(gate.entered.wait(), 1)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     vm.select_version(0)
     gate.release.set()
     await task
@@ -109,7 +110,7 @@ async def test_prefix_change_closes_browser_and_drains_held_read(context):
     fs, pane, vm = browser(context)
     gate = fs.list_gate = ReadGate(resistant=True)
     task = asyncio.create_task(vm.load())
-    await asyncio.wait_for(gate.entered.wait(), 1)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     await pane.navigate_to(PathRef(("bucket",)))
     gate.release.set()
     await task
@@ -175,7 +176,7 @@ async def test_cancelled_read_releases_controls_without_closing_browser(context,
         fs.detail_gate = gate
         work = vm.inspect() if operation == "inspect" else vm.prepare_recovery("new-key")
     task = asyncio.create_task(work)
-    await asyncio.wait_for(gate.entered.wait(), 1)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

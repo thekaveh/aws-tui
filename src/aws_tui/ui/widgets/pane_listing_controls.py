@@ -126,6 +126,21 @@ class FilterPaneModal(ListingModal):
             self.pane.set_filter_command.execute("")
 
 
+class _FindInput(Input):
+    """Search field whose Up and Down move the result highlight.
+
+    The App's priority Up/Down reach a focused field in a dialog as
+    ``action_cursor_up`` / ``action_cursor_down``. A plain ``Input`` has
+    neither, so the keys did nothing while the user typed a search.
+    """
+
+    def action_cursor_up(self) -> None:
+        self.screen.query_one("#find-results", OptionList).action_cursor_up()
+
+    def action_cursor_down(self) -> None:
+        self.screen.query_one("#find-results", OptionList).action_cursor_down()
+
+
 class FindPaneModal(ListingModal):
     def __init__(self, pane: PaneVM) -> None:
         super().__init__(pane)
@@ -134,7 +149,7 @@ class FindPaneModal(ListingModal):
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Static("Find loaded entry", classes="listing-title")
-            yield Input(id="listing-input")
+            yield _FindInput(id="listing-input")
             yield Static(
                 "Choosing a hidden result clears the filter and reactivates retained marks.",
                 classes="listing-status",

@@ -17,6 +17,7 @@ from aws_tui.domain.upload_batch import UploadStatus
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.file_manager.sync_vm import SyncVM
 from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.s3_versions_support import ReadGate
 from tests.unit.vm.file_manager.test_recursive_upload_vm import UploadFS
 
@@ -197,7 +198,7 @@ async def test_navigation_retires_a_resistant_plan_without_installing_sync_rows(
     vm, _, target, destination, _ = context
     gate = destination.read_gate = ReadGate(resistant=True)
     task = asyncio.create_task(vm.load())
-    await asyncio.wait_for(gate.entered.wait(), 3)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     await target.navigate_to(PathRef(("bucket",)))
     gate.release.set()
     await task

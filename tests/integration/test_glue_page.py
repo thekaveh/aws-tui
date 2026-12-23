@@ -9,12 +9,12 @@ from textual.widgets import OptionList
 from aws_tui.app import AwsTuiApp
 from aws_tui.composition import AppContext, build_app_context
 from aws_tui.ui.widgets.glue.page import GluePage
-from tests.helpers import wait_until
+from tests.helpers import drain_workers, wait_until
 
 
 async def wait_for_service_setup(ctx: AppContext, pilot: object) -> None:
     app = pilot.app  # type: ignore[attr-defined]
-    await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+    await drain_workers(app)
     setup_task = ctx.root_vm.content_host._setup_task  # type: ignore[attr-defined]
     if setup_task is not None and not setup_task.done():
         await setup_task
@@ -23,7 +23,7 @@ async def wait_for_service_setup(ctx: AppContext, pilot: object) -> None:
 
 async def open_service(ctx: AppContext, pilot: object, service_id: str) -> None:
     app = pilot.app  # type: ignore[attr-defined]
-    await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+    await drain_workers(app)
     await pilot.pause()  # type: ignore[attr-defined]
     ctx.root_vm.services_menu.switch_service_command.execute(service_id)
     await wait_for_service_setup(ctx, pilot)

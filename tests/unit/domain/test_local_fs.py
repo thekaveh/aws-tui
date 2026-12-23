@@ -32,6 +32,7 @@ from aws_tui.domain.local_fs import (
     _windows_path_is_contained,
     _windows_path_ref,
 )
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.unit
 
@@ -1415,9 +1416,9 @@ async def test_cancelled_stream_closes_descriptor_before_queued_file_io_starts(
                 LocalFS(root=tmp_path).write_stream(PathRef(("payload.txt",)), source())
             )
         try:
-            await asyncio.wait_for(queued.wait(), timeout=1)
+            await asyncio.wait_for(queued.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             task.cancel()
-            await asyncio.wait_for(close_queued.wait(), timeout=1)
+            await asyncio.wait_for(close_queued.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             task.cancel()
             await asyncio.sleep(0)
             assert not task.done(), "cancellation must drain the owned close"
@@ -2152,3 +2153,41 @@ def test_backslash_is_an_ordinary_name_character_on_posix() -> None:
     local_fs._validate_relative(PathRef.from_posix("/a\\b.txt"))
     with pytest.raises(ProviderError):
         local_fs._validate_relative(PathRef.from_posix("/a/../b"))
+
+
+async def test_a_cancelled_write_waits_for_its_file_flush_before_closing_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flush runs on a worker thread; a cancel must not close the file under it.
+
+    A closed descriptor number can be reused by the next open, so an abandoned flush
+    could fail with EBADF or flush an unrelated file.
+    """
+    import asyncio
+    import threading
+
+    from aws_tui.domain import local_fs
+
+    entered = threading.Event()
+    release = threading.Event()
+    observed: list[int] = []
+
+    def blocking_sync(fd: int) -> None:
+        entered.set()
+        release.wait(10)
+        observed.append(os.fstat(fd).st_size)
+
+    monkeypatch.setattr(local_fs, "_fsync_file", blocking_sync)
+    write = asyncio.create_task(
+        LocalFS(root=tmp_path).write_stream(PathRef.from_posix("/file"), _agen([b"data"]))
+    )
+    assert await asyncio.to_thread(entered.wait, 10)
+    write.cancel()
+
+    done, _ = await asyncio.wait({write}, timeout=0.5)
+    release.set()
+
+    assert not done, "the cancelled write closed its file while the flush was running"
+    with pytest.raises(asyncio.CancelledError):
+        await write
+    assert observed == [4]

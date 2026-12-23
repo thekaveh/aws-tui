@@ -34,6 +34,7 @@ from aws_tui.domain.filesystem import (
     PathRef,
 )
 from aws_tui.domain.local_fs import LocalFS
+from aws_tui.domain.transfer_history import TransferConnectionIdentity, TransferHistoryDescriptor
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.athena.service import AthenaService
@@ -43,15 +44,14 @@ from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.e2e.conftest import _AWS_CREDENTIAL_ENV_VARS
-from tests.helpers import drain_workers
+from tests.helpers import HOST_AWS_ENVIRONMENT_VARIABLES, drain_workers
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.e2e
 def test_e2e_environment_disables_host_aws_credentials() -> None:
-    assert set(_AWS_CREDENTIAL_ENV_VARS).isdisjoint(os.environ)
+    assert set(HOST_AWS_ENVIRONMENT_VARIABLES).isdisjoint(os.environ)
     assert os.environ["AWS_EC2_METADATA_DISABLED"] == "true"
     boto_config = Path(os.environ["BOTO_CONFIG"])
     assert boto_config.read_text(encoding="utf-8") == ""
@@ -231,13 +231,27 @@ async def test_journey_4_detect_interrupted_journal(
 ) -> None:
     """Write a half-finished journal entry, scan, assert it's detected."""
     journal = app_context.transfer_journal
+    descriptor = TransferHistoryDescriptor(
+        operation="copy",
+        source_connection=TransferConnectionIdentity("aws", "default", "a" * 64),
+        destination_connection=TransferConnectionIdentity("local", "Local", "b" * 64),
+        source_uri="s3://bucket/key",
+        destination_uri="/tmp/key",
+        bytes_total=1024,
+    )
     # Start a new transfer
-    tid = journal.begin(source_uri="s3://bucket/key", destination_uri="/tmp/key", bytes_total=1024)
-    journal.record_part(tid, part_index=1, etag="abc", bytes_written=512)
+    tid = journal.begin(
+        source_uri="s3://bucket/key",
+        destination_uri="/tmp/key",
+        bytes_total=1024,
+        descriptor=descriptor,
+    )
+    journal.mark_attempted(tid)
     # Deliberately do NOT mark finished; this simulates a crash mid-transfer.
 
-    unfinished = list(journal.find_unfinished())
-    assert any(rec.transfer_id == tid for rec in unfinished)
+    [interrupted] = [record for record in journal.load_history() if record.id == tid]
+    assert interrupted.status == "outcome_unknown"
+    assert interrupted.publication == "possibly_published"
 
 
 # ── Journey 5: delete cancel -> no provider.delete call ─────────────────────
@@ -297,7 +311,7 @@ async def test_journey_5_delete_cancel(app_context: AppContext) -> None:
     decision = await caller_decides_no()
     assert decision is False
 
-    # The pane's delete_marked is NOT called because the caller (which would
+    # The delete is NOT called because the caller (which would
     # be a higher VM/widget) skipped delete on a cancelled decision.
     # We assert the provider was untouched.
     assert fs.delete_calls == []
@@ -342,7 +356,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -369,7 +383,7 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
 
 
 async def _await_service_mount(pilot: object, app: AwsTuiApp) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task
     if setup_task is not None and not setup_task.done():
         await setup_task

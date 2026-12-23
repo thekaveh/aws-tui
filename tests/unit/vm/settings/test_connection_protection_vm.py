@@ -86,3 +86,59 @@ def test_credential_edit_preserves_separately_managed_protection(tmp_path):
         "objects", replace(original, endpoint_url="https://other.example.test", protected=False)
     )
     assert store.load().connections["objects"].protected is True
+
+
+async def test_cancelled_protection_write_still_publishes_the_change_that_landed(tmp_path):
+    """A worker thread cannot be stopped, so a cancelled caller lets the write land.
+
+    Before, the cancellation skipped the publish, so protection stayed stale in
+    the panes. Now the VM waits for the write, publishes it, then passes the
+    cancellation on.
+    """
+    import asyncio
+    import threading
+
+    from aws_tui.vm.messages import ConnectionProtectionChangedMessage
+    from aws_tui.vm.settings.connection_protection_vm import ConnectionProtectionVM
+    from tests.helpers import wait_until
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class _GatedStore(ConfigStore):
+        gated = False
+
+        def update_connection(self, name, entry):
+            if self.gated:
+                started.set()
+                assert release.wait(10), "the test never released the write"
+            super().update_connection(name, entry)
+
+    store = _GatedStore(path=tmp_path / "config.toml")
+    store.add_connection(ConnectionEntry(name="saved", kind="aws", region="us-east-1"))
+    resolver = ConnectionResolver(
+        config_store=store,
+        aws_config_path=tmp_path / "absent",
+        aws_credentials_path=tmp_path / "absent",
+    )
+    hub = MessageHub()
+    published = []
+    hub.messages.subscribe(published.append)
+    vm = ConnectionProtectionVM(config=store, resolver=resolver, hub=hub)
+    row = (await vm.rows())[0]
+    store.gated = True
+    try:
+        task = asyncio.create_task(vm.set_protected(row, True))
+        await wait_until(started.is_set, what="the config write started")
+
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        changes = [m for m in published if isinstance(m, ConnectionProtectionChangedMessage)]
+        assert [(m.connection.name, m.connection.protected) for m in changes] == [("saved", True)]
+        assert store.load().connections["saved"].protected is True
+    finally:
+        release.set()

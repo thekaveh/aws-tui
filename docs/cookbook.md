@@ -155,7 +155,7 @@ Continue to §1.5; do not also complete the Settings route.
 For multiple endpoints, use a different `[connections.<name>]` table for each
 connection; see §1.7. Region is optional in hand-edited S3-compatible entries.
 Set the signing region required by the provider.
-The pane title shows the connection name and endpoint.
+The pane's bottom border shows the connection name and endpoint.
 
 ### 1.5. Use it
 
@@ -188,8 +188,8 @@ auto-discovered connection → wrap. AWS profiles auto-discovered
 from `~/.aws/credentials` show up as
 `aws s3 · {profile} · {region}`; TOML `s3-compatible` entries
 show up as `s3-compatible · {name} · {endpoint}`. Tap
-`Shift+S` until the pane title reads
-`s3-compatible · s3mock-local · {endpoint}` — the bucket list
+`Shift+S` until the pane's bottom border reads
+`s3-compatible · s3mock-local · localhost:9000` — the bucket list
 should populate immediately.
 
 > `:` opens the command palette. Its `Switch source` command invokes
@@ -400,34 +400,43 @@ focus styling that built-in themes receive automatically. See
 [theming.md](theming.md#32-full-custom-themes) for the full token table.
 
 ### 2.4. Tweak just one or two colors
-Drop `<config-dir>/theme.tcss` and override what you need; the
-overlay layers on top of the active built-in:
+Drop `<config-dir>/theme.tcss` and add the rules you want to change. aws-tui
+appends it after the active theme. The overlay overrides rules, not tokens:
+redefining `$accent` there changes nothing. An overlay rule wins only when its
+selector is at least as specific as the theme's rule, so copy the selector
+from the theme file:
 
 ```tcss
 /* <config-dir>/theme.tcss */
-.modal-title { color: #ff3df8; }
-Footer { background: #050505; }
+ConfirmModal > Container > .modal-title { color: #ff3df8; }
+HintLegend .hint-key { color: #ff3df8; }
 ```
+
+See [theming.md](theming.md#31-overlay-rules) for the `Screen` background rule
+that every dialog also matches.
 
 ---
 
 ## 3. Customize a keybinding
 
-> **Runtime status:** The composition root installs handled overrides
-> on the live Textual keymap through `BindingResolver`. It validates
-> action ids through `KeymapStore` and logs/falls back to defaults when
-> an overlay is invalid. Handlerless deferred actions remain unbound.
+aws-tui reads `[keybindings]` at startup. Restart aws-tui after you edit it.
 
-Rebind copy (`pane.copy`) from `c` to `Ctrl+Y`:
+Rebind copy (`pane.copy`) from `c` to `o`:
 
 ```toml
 # <config-dir>/config.toml
 [keybindings]
-"pane.copy" = "ctrl+y"
+"pane.copy" = "o"
 ```
 
 Bare `y` is reserved by `glue.copy_table_ref` for copying a selected Glue
 table reference.
+
+A single character such as `o` goes to a focused text field first. A key with
+a modifier, such as `ctrl+l` or `alt+d`, takes priority over text fields: the
+field does not receive it. Do not move an action to a key that text fields use
+for editing, such as `ctrl+e` or `ctrl+y`. See
+[Keybindings](keybindings.md#2-customizing) for the full list.
 
 For a fallback list (try `Ctrl+K` first, fall back to `:`):
 
@@ -449,17 +458,20 @@ keybinding until you edit the config back.
 
 ### 3.2. See the active map
 The full list of action IDs lives in
-[`docs/keybindings.md`](keybindings.md#3-action-ids) and is the same set
-declared in `src/aws_tui/infra/keymap_store.py:DEFAULT_BINDINGS`. There
+[`docs/keybindings.md`](keybindings.md#3-action-ids). The remappable actions
+are the set declared in `src/aws_tui/infra/keymap_store.py:DEFAULT_BINDINGS`. There
 is no `--print-bindings` CLI flag in v0.9; the launch path enters the
 TUI directly.
 
 ### 3.3. Unknown action IDs fall back to defaults
-If you overlay an action id that isn't in `KeymapStore.DEFAULT_BINDINGS`
-(e.g. typo `pane.cpy`), startup logs the `UnknownAction` and falls back
-to the default keymap. That's deliberate: a bad override should not make
-the TUI unlaunchable, and the log still gives maintainers the exact
-action id to fix.
+If `[keybindings]` names an action that cannot be remapped, aws-tui ignores
+the whole table. Examples are a typo such as `pane.cpy` and a palette-only
+action such as `app.workspaces`. Every action then keeps its default key,
+including the actions that you remapped correctly.
+
+aws-tui still starts and writes a warning to its log. Run `aws-tui doctor`:
+its `keymap` line reads `unknown_action`. Fix or remove the entry, then
+restart aws-tui.
 
 ---
 
@@ -540,7 +552,28 @@ For S3 uploads interrupted outside aws-tui's normal cancel path, the
 [1-day MPU abort lifecycle rule](connections.md#6-recommended-1-day-mpu-abort-lifecycle-rule)
 is the server-side backstop. Recovery does not clean up endpoint artifacts.
 
-### 4.4. What gets dumped on a crash
+### 4.4. An overwrite that stopped halfway
+An **Overwrite** to a local folder first moves the existing file or folder
+to a hidden `.aws-tui-backup-<id>` entry beside it. Then it publishes the
+new content from a hidden `.aws-tui-stage-<id>` folder and deletes the
+backup. Before the first move, the transfer journal records both paths.
+
+If aws-tui stops between these steps, for example after a power loss, the
+original can be only in the backup. The next start checks the recorded
+paths in its background history scan:
+
+- If the destination is missing, aws-tui moves the backup back to its
+  original name. It never replaces an entry that exists.
+- If the destination exists, aws-tui changes nothing. The backup and the
+  stage folder stay, so you can compare them and delete the one that you
+  do not need.
+
+aws-tui acts only when the process that started the overwrite has exited,
+and only once for each recorded backup. The log names each restored or
+remaining entry. On Windows, the start does not check backups; look for
+`.aws-tui-backup-` entries beside the destination.
+
+### 4.5. What gets dumped on a crash
 If aws-tui hits an unhandled exception, it writes
 `<cache-dir>/crash/<ts>.txt`:
 
@@ -552,10 +585,16 @@ exception: TypeError: unsupported operand type(s) for +: ...
 == traceback ==
   ...
 
+== last user actions ==
+2026-06-14T11:59:58.120000+00:00 pane.copy
+... (up to the last 100 actions)
+
 == log tail ==
 ... (last 1000 lines of aws-tui.log)
 ```
 
+The file name is the UTC time with microseconds, for example
+`2026-06-14T12-00-00-000000.txt`. aws-tui applies its log redaction to every section.
 The writer reads backward across the active log and numbered rotations. It retains up to 1,000 lines while reading at most 1 MiB in total. Thus, producing a crash report does not load every retained log into memory.
 
 The crash dump writer is live in v0.9.x. The interactive crash modal
@@ -566,7 +605,7 @@ exception path yet:
 unexpected error
   TypeError: ...
 
-  <cache-dir>/crash/2026-06-14T12-00-00.txt
+  <cache-dir>/crash/2026-06-14T12-00-00-000000.txt
 
   [view trace]  [continue]  [quit]
 ```
@@ -770,7 +809,11 @@ modes:
 - **Athena managed results.** Managed results do not create a customer S3
     result artifact. They remain available through Athena for 24 hours and
     managed results do not support result reuse. aws-tui continues to page rows
-    with `GetQueryResults`; no S3 output location is required. If the workgroup uses a customer managed KMS key, both the query principal and the managed results key policy need the documented KMS access. This includes `kms:Decrypt`, `kms:GenerateDataKey`, and `kms:DescribeKey`. See
+    with `GetQueryResults`; no S3 output location is required.
+
+    If the workgroup uses a customer managed KMS key, both the query principal
+    and the managed results key policy need the documented KMS access. This
+    includes `kms:Decrypt`, `kms:GenerateDataKey`, and `kms:DescribeKey`. See
     [Managed query results](https://docs.aws.amazon.com/athena/latest/ug/managed-results.html).
 
 The Query view labels the workgroup mode as managed results or S3 output. If
@@ -914,7 +957,9 @@ CALL system.runtime.kill_query()
 /* /* */ DROP TABLE t -- */ DESCRIBE x
 ```
 
-Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. Text that reads as a different statement when block comments nest, as in the last example, is also rejected. So are dollar-quoted text such as `$$a$$`, escape strings such as `E'a'`, `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE`. The Athena engines read these forms differently. This happens before any `start_query_execution` call. The editor retains the rejection as validation
+Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. Text that reads as a different statement when block comments nest, as in the last example, is also rejected.
+
+Dollar-quoted text such as `$$a$$`, escape strings such as `E'a'`, `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE` are rejected too. The Athena engines read these forms differently. This happens before any `start_query_execution` call. The editor retains the rejection as validation
 feedback and does not dispatch the SQL. IAM, Lake Formation, workgroup, S3,
 bucket, and KMS policies remain the authorization boundary.
 
@@ -1089,17 +1134,17 @@ metadata.
 
 The tabs are:
 
-- **Snapshots** — commit time, snapshot/parent IDs, operation, manifest list,
-  and summary; bounded to 100 rows.
-- **History** — current-snapshot ancestry; bounded to 100 rows.
-- **Manifests** — manifest paths, lengths, partition-spec IDs, and file
-  counts; bounded to 500 rows.
+- **Snaps** (snapshots) — commit time, snapshot/parent IDs, operation,
+  manifest list, and summary; bounded to 100 rows.
+- **Hist** (history) — current-snapshot ancestry; bounded to 100 rows.
+- **Mnfst** (manifests) — manifest paths, lengths, partition-spec IDs, and
+  file counts; bounded to 500 rows.
 - **Files** — data/delete file paths, format, partition, record count, and
   bytes; bounded to 1,000 rows.
-- **Partitions** — partition values and aggregate file/record/delete metrics;
-  bounded to 500 rows.
-- **References** — branches/tags, snapshot IDs, and retention fields; bounded
-  to 100 rows.
+- **Parts** (partitions) — partition values and aggregate file/record/delete
+  metrics; bounded to 500 rows.
+- **Refs** (references) — branches/tags, snapshot IDs, and retention fields;
+  bounded to 100 rows.
 
 Each tab loads on demand through `IcebergInspector`, which submits a bounded
 read-only query to Athena metadata tables such as
@@ -1132,7 +1177,7 @@ diagnostic logs.
 
 ### 7.2. Snapshot time travel
 
-In **Snapshots**, highlight a visible snapshot and press `Shift+V`, click the
+On **Snaps**, highlight a visible snapshot and press `Shift+V`, click the
 time-travel control, or choose **Query Iceberg snapshot in Athena**. The
 destination editor receives:
 

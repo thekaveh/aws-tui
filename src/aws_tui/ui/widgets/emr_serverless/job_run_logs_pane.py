@@ -35,6 +35,7 @@ from textual.widgets import Log, Static
 
 from aws_tui.domain.emr_logs import LogFile, LogFileKind
 from aws_tui.infra.keymap_store import KeymapStore
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogSource, LogsState
 
 _MAX_DISPLAY_LINE_CHARACTERS: Final[int] = 4096
@@ -257,6 +258,9 @@ class JobRunLogsPane(Widget, can_focus=True):
         # per-instance Observable instead of filtering the shared
         # hub by sender_object.
         self._sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._body_refresh_pending, self._flush_body_refresh
+        )
 
     def on_unmount(self) -> None:
         if self._sub is not None:

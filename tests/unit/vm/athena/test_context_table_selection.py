@@ -10,6 +10,7 @@ from aws_tui.domain.data_catalog import TableRef, TableSummary
 from aws_tui.domain.filesystem import ProviderError
 from aws_tui.domain.sql_policy import select_starter_sql
 from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
 
 
@@ -179,7 +180,7 @@ async def test_delayed_table_listing_cannot_overwrite_newer_input(newer):
         await page.setup()
         client.block_database = 'other"db'
         pending = asyncio.create_task(page.select_database('other"db'))
-        await asyncio.wait_for(client.entered.wait(), 1)
+        await asyncio.wait_for(client.entered.wait(), EVENT_TIMEOUT_SECONDS)
         if newer == "edit":
             page.query.set_sql("SELECT 99 -- newer")
         else:
@@ -264,7 +265,7 @@ async def test_parent_confirmation_cannot_authorize_a_later_edit_or_choice(newer
         await page.setup()
         page.query.set_sql("SELECT 42")
         pending = asyncio.create_task(page.select_database('other"db', confirm=confirm))
-        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         if newer == "edit":
             page.query.set_sql("SELECT 43")
         else:
@@ -379,7 +380,7 @@ async def test_queued_view_refresh_cannot_replace_explicit_context_listing(monke
         assert len(queued) == 1
         client.block_database = 'other"db'
         pending = asyncio.create_task(page.select_database('other"db'))
-        await asyncio.wait_for(client.entered.wait(), 1)
+        await asyncio.wait_for(client.entered.wait(), EVENT_TIMEOUT_SECONDS)
         # This request was queued by the old view before the parent choice.
         await queued[0]()
         client.release.set()

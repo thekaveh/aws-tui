@@ -18,23 +18,34 @@ from aws_tui.ui.widgets.emr_serverless.log_filter_modal import LogFilterModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.nav_row import NavRow
 from aws_tui.vm.emr_serverless.job_run_logs_vm import LogsState
-from tests.helpers import focus_and_settle, wait_until
-
-
-async def _drain(app):
-    async with asyncio.timeout(5):
-        while app.workers._workers:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    focus_and_settle,
+    resize_and_settle,
+    wait_until,
+)
 
 
 async def _open_demo(tmp_path, monkeypatch, pilot, app):
-    await _drain(app)
+    await drain_workers(app)
     await pilot.pause()
     row = next(row for row in app.query(NavRow) if row.descriptor_id == "emr-serverless")
     await pilot.click(row)
-    await _drain(app)
-    await pilot.pause()
-    page = app.app_ctx.root_vm.content_host.current
+    await drain_workers(app)
+    host = app.app_ctx.root_vm.content_host
+    # The page lists its runs in the content host's setup task, not in a worker.
+    await wait_until(
+        lambda: (
+            isinstance(host.current, EmrServerlessPageVM)
+            and any(
+                run.job_run_id.endswith("cloudwatch-only") for run in host.current.job_runs.runs
+            )
+        ),
+        what="the EMR demo page listed its job runs",
+    )
+    page = host.current
     target = next(
         run.job_run_id for run in page.job_runs.runs if run.job_run_id.endswith("cloudwatch-only")
     )
@@ -44,10 +55,10 @@ async def _open_demo(tmp_path, monkeypatch, pilot, app):
         if page.job_runs.selected_id == target:
             break
         await pilot.press("down")
-        await _drain(app)
+        await drain_workers(app)
         await pilot.pause()
     assert page.job_runs.selected_id == target
-    await _drain(app)
+    await drain_workers(app)
     logs = page.job_run_logs
     fake = app.app_ctx.demo_emrs["demo-dev"]
     now = [logs._run_created_at_ms + 100_000]
@@ -78,7 +89,7 @@ async def test_compact_real_demo_load_attempt_filter_follow_stop(tmp_path: Path,
         async with app.run_test(size=(80, 24)) as pilot:
             _page, logs, fake, now = await _open_demo(tmp_path, monkeypatch, pilot, app)
             await pilot.press("enter")
-            await _drain(app)
+            await drain_workers(app)
             await pilot.pause()
             assert logs.state is LogsState.READY
             assert logs.lines == ("ERROR CloudWatch demo failure",)
@@ -100,7 +111,7 @@ async def test_compact_real_demo_load_attempt_filter_follow_stop(tmp_path: Path,
                 if logs.current_stream.attempt == 2:
                     break
                 await pilot.press("right")
-                await _drain(app)
+                await drain_workers(app)
                 await pilot.pause()
             assert logs.current_stream.attempt == 2
             assert "/attempts/2/" in logs.current_stream.name
@@ -115,7 +126,7 @@ async def test_compact_real_demo_load_attempt_filter_follow_stop(tmp_path: Path,
                     if button.button_id == "apply"
                 )
             )
-            await _drain(app)
+            await drain_workers(app)
             await pilot.pause()
             assert logs.filter.patterns == ("ERROR",)
             assert len(fake.calls) == calls
@@ -163,7 +174,7 @@ async def test_compact_real_demo_load_attempt_filter_follow_stop(tmp_path: Path,
             assert logs.lines.count("ERROR appended once") == 1
             assert logs.last_successful_read_at_ms == now[0]
             await pilot.press("alt+ctrl+l")
-            await _drain(app)
+            await drain_workers(app)
             assert not logs.following
             assert not logs._operations.tasks
             assert logs.lines.count("ERROR appended once") == 1
@@ -200,7 +211,7 @@ async def test_leaving_service_waits_for_blocked_follow_cleanup(tmp_path: Path, 
             blocked_client = BlockedClientRead()
             monkeypatch.setattr(fake, "read_cloudwatch_events", blocked_client)
             await pilot.press("alt+ctrl+l")
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
             assert old_logs.following
             rows = {
                 r.id: r for r in app._project_discovery_actions(app._capture_discovery_origin())
@@ -210,10 +221,10 @@ async def test_leaving_service_waits_for_blocked_follow_cleanup(tmp_path: Path, 
             # Navigate away while cleanup deliberately awaits an event.
             row = next(row for row in app.query(NavRow) if row.descriptor_id == "s3")
             await pilot.click(row)
-            await asyncio.wait_for(cleanup_started.wait(), 2)
+            await asyncio.wait_for(cleanup_started.wait(), EVENT_TIMEOUT_SECONDS)
             assert not closed.is_set()
             release.set()
-            await _drain(app)
+            await drain_workers(app)
             await pilot.pause()
             assert not old_logs.following
             assert not old_logs._operations.tasks
@@ -270,7 +281,7 @@ async def test_log_commands_actual_keys_palette_hints_and_focus(tmp_path, monkey
             assert not rows["emr.logs.follow"].available
             assert rows["emr.logs.follow"].availability_reason == "selection_required"
             await pilot.press("ctrl+g" if rebound else "ctrl+s")
-            await _drain(app)
+            await drain_workers(app)
             await pilot.pause()
             assert logs.selected_source is LogSource.CLOUDWATCH
             rows = {
@@ -300,7 +311,7 @@ async def test_log_commands_actual_keys_palette_hints_and_focus(tmp_path, monkey
             assert app.screen.vm.filtered_entries[0].id == "emr.logs.follow"
             await pilot.press("enter")
             await wait_until(lambda: not logs.following, what="palette stop follow")
-            await _drain(app)
+            await drain_workers(app)
             await focus_and_settle(app.query_one(JobRunsPane))
             rows = {
                 r.id: r for r in app._project_discovery_actions(app._capture_discovery_origin())
@@ -315,26 +326,46 @@ async def test_log_commands_actual_keys_palette_hints_and_focus(tmp_path, monkey
             await wait_until(lambda: logs.following, what="mouse follow control")
             await pilot.click("#logs-status")
             await wait_until(lambda: not logs.following, what="mouse stop control")
-            await _drain(app)
+            await drain_workers(app)
             # The resolved Commands hint invokes the same registered follow action.
-            await pilot.resize_terminal(240, 40)
-            await pilot.pause()
-            from aws_tui.ui.widgets.hint_legend import _HintChip
+            from aws_tui.ui.widgets.hint_legend import HintLegend, _HintChip
 
-            chips = [
-                chip
-                for chip in app.query(_HintChip)
-                if chip.action.action_id == "emr.logs.follow" and chip.display
-            ]
+            def follow_chips():
+                return [
+                    chip
+                    for chip in app.query(_HintChip)
+                    if chip.action.action_id == "emr.logs.follow" and chip.display
+                ]
+
+            legend = app.query_one(HintLegend)
+
+            def follow_chip_clickable():
+                chips = follow_chips()
+                if len(chips) != 1 or not chips[0].region.width or legend._rebuild_scheduled:
+                    return False
+                hit = app.get_widget_at(*chips[0].region.offset)[0]
+                return chips[0] in hit.ancestors_with_self
+
+            # The legend rebuilds its chips for the new width after the resize, and a
+            # chip it replaces ignores clicks, so wait for the rebuilt, laid-out chip.
+            await resize_and_settle(
+                pilot,
+                240,
+                40,
+                edge=legend,
+                settled=follow_chip_clickable,
+                what="the Commands legend shows a clickable follow hint",
+            )
+            chips = follow_chips()
             assert len(chips) == 1
             assert chips[0].action.enabled
             await pilot.click(chips[0])
             await wait_until(lambda: logs.following, what="Commands mouse hint starts follow")
             await pilot.press("ctrl+h" if rebound else "alt+ctrl+l")
             await wait_until(lambda: not logs.following, what="bound key stops hint follow")
-            await _drain(app)
+            await drain_workers(app)
             await pilot.click(next(r for r in app.query(NavRow) if r.descriptor_id == "s3"))
-            await _drain(app)
+            await drain_workers(app)
             await pilot.press("ctrl+h" if rebound else "alt+ctrl+l")
             assert not logs.following
     finally:

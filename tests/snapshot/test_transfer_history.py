@@ -13,7 +13,7 @@ import pytest
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.toast import Toast
 from aws_tui.vm.chrome.toast_vm import ToastLevel, ToastModel
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
 from tests.snapshot.apps.transfer_history import snapshot_history_app
 from tests.transfer_history_helpers import NAME
 
@@ -66,7 +66,7 @@ async def test_history_snapshot_settles_only_its_success(tmp_path, monkeypatch, 
     app._try_connection = held_connect
     async with app.run_test(size=(120, 40)) as pilot:
         try:
-            await asyncio.wait_for(entered.wait(), timeout=3)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             stack = app.app_ctx.root_vm.chrome.toast_stack
             connection = app.app_ctx.root_vm.active_connection
             assert connection is not None

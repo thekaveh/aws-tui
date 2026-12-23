@@ -27,7 +27,6 @@ from aws_tui.infra.config_store import ConfigStore
         ("history-read", "rb"),
         ("history-save", "wb"),
         ("journal-append", "a"),
-        ("journal-read", "r"),
         ("draft-save", "wb"),
     ],
 )
@@ -135,7 +134,5 @@ def _invoke(
     if operation == "history-save":
         return history.save(record)
     if operation == "journal-append":
-        return journal.record_part(transfer_id, part_index=1, etag="fixture", bytes_written=1)
-    if operation == "journal-read":
-        return journal.find_unfinished()
+        return journal.mark_aborted(transfer_id)
     return drafts.save(draft, permit=DraftPermit())

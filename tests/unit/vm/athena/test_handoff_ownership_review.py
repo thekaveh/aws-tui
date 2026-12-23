@@ -15,7 +15,7 @@ from aws_tui.domain.data_catalog import TableRef
 from aws_tui.domain.filesystem import PermissionDeniedError
 from aws_tui.vm.athena.page_vm import AthenaPageVM
 from aws_tui.vm.messages import OpenAthenaTableRequest
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.integration.test_athena_handoff_races import _gated_app
 from tests.integration.test_glue_athena_direct_selection import _seed_nondefault_glue_table
 from tests.integration.test_glue_athena_navigation import _athena_client, _open_service
@@ -54,7 +54,7 @@ async def test_newer_database_choice_supersedes_pending_discovery_failure() -> N
     page.query.set_sql("SELECT 1")
     pending = asyncio.create_task(page.open_table(_target(), confirm=_accept_replace))
     try:
-        await asyncio.wait_for(client.entered.wait(), timeout=1)
+        await asyncio.wait_for(client.entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await page.select_database("newer_choice")
         page.query.set_sql("SELECT 2 -- newer editor choice")
         client.release.set()
@@ -79,7 +79,7 @@ async def test_cancelled_direct_handoff_preserves_newer_context_and_editor() -> 
     page.query.set_sql("SELECT 1")
     pending = asyncio.create_task(page.open_table(_target(), confirm=_accept_replace))
     try:
-        await asyncio.wait_for(client.entered.wait(), timeout=1)
+        await asyncio.wait_for(client.entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await page.select_database("newer_choice")
         page.query.set_sql("SELECT 2 -- newer editor choice")
         pending.cancel()
@@ -103,7 +103,7 @@ async def test_cancelled_old_handoff_does_not_end_new_same_table_prime() -> None
     await page.setup()
     pending = asyncio.create_task(page.open_table(_target(), confirm=_accept_replace))
     try:
-        await asyncio.wait_for(client.entered.wait(), timeout=1)
+        await asyncio.wait_for(client.entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         page.prime_table_query(_target())
         pending.cancel()
         with suppress(asyncio.CancelledError):

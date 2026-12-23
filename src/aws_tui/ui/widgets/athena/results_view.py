@@ -264,6 +264,10 @@ class AthenaResultsView(DeferredWorkerMixin, Widget):
         self._on_vm_changed("visible")
 
     def _on_screen_change(self, _screen: object) -> None:
+        # A refresh queued while another screen was active can be lost with that
+        # screen (see ``ui.widgets._deferred_refresh``); queue it again.
+        if self._refresh_pending:
+            self.call_after_refresh(self._flush_refresh)
         self._on_vm_changed("screen")
 
     def on_data_table_cell_highlighted(self, event: DataTable.CellHighlighted) -> None:

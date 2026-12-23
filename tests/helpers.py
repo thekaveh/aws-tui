@@ -26,7 +26,33 @@ if TYPE_CHECKING:
     from textual.widget import Widget
     from textual.widgets import TextArea
 
+    from aws_tui.domain.transfer_journal import TransferJournal
+
 DEFAULT_DRAIN_TIMEOUT_SECONDS = 30.0
+
+HOST_AWS_ENVIRONMENT_VARIABLES = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_SECURITY_TOKEN",
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_ROLE_ARN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_CREDENTIAL_FILE",
+)
+"""Host AWS variables that ``tests/conftest.py`` removes before every test.
+
+Credentials, profile and region all change what the app resolves, so a test
+that passes on one developer's machine could fail on another's.
+"""
 
 
 def new_hub() -> MessageHub[Message]:
@@ -60,6 +86,15 @@ def record_properties(vm: HasPropertyChanged) -> Iterator[list[str]]:
         yield seen
     finally:
         subscription.dispose()
+
+
+def active_journals(journal: TransferJournal) -> list[Path]:
+    """Return the journal files of transfers that have not settled.
+
+    A settled transfer saves its summary and removes its journal, so an empty
+    list means every transfer reached a terminal record.
+    """
+    return sorted(journal._dir.glob("*.jsonl"))
 
 
 def local_transfer_filename(*, platform: str = sys.platform) -> str:
@@ -131,6 +166,19 @@ pyproject), so this helper's named diagnostic wins the race instead of losing
 it to a bare ``Failed: Timeout``.
 """
 
+EVENT_TIMEOUT_SECONDS = WAIT_UNTIL_TIMEOUT_SECONDS
+"""Bound for ``asyncio.wait_for`` on an event that the test expects to be set.
+
+Such an event (``started``, ``entered``, ``cancelled`` ...) is normally set
+within milliseconds. The bound only turns a missing event into a named
+``TimeoutError`` instead of a hang, so it can be generous: one to three
+seconds was too short on a loaded machine. It is the :func:`wait_until` bound
+for the same reason -- two failed waits still fit in pytest's 60s limit.
+
+Do not use it where the test proves that something does NOT happen. There the
+timeout is how long the test watches, and it stays a short literal.
+"""
+
 
 async def wait_until(
     predicate: Callable[[], bool],
@@ -153,6 +201,24 @@ async def wait_until(
         if asyncio.get_running_loop().time() >= deadline:
             raise AssertionError(f"never settled within {timeout}s: {what}")
         await asyncio.sleep(0.01)
+
+
+async def wait_for_queued_callbacks(
+    widget: Widget,
+    *,
+    timeout: float = EVENT_TIMEOUT_SECONDS,
+) -> None:
+    """Return after the callbacks that ``widget`` queued with ``call_after_refresh`` have run.
+
+    Textual runs one widget's after-refresh callbacks in the order the widget queued
+    them, so this queues one more and waits for it. Use it where a test proves what a
+    queued refresh does, or that it does nothing: ``pilot.pause()`` does not wait for
+    such a refresh. The new callback goes through the widget's message queue, so the
+    messages already posted to that widget are handled first as well. Callbacks that
+    other widgets queued are not covered, and neither are callbacks queued while a
+    different screen was active.
+    """
+    await asyncio.wait_for(widget.wait_for_refresh(), timeout=timeout)
 
 
 async def focus_and_settle(

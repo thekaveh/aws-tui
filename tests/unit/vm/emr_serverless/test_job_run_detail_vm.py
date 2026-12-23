@@ -12,6 +12,7 @@ from aws_tui.domain.emr_serverless import JobRunState
 from aws_tui.domain.filesystem import ProviderError
 from aws_tui.vm.emr_serverless.job_run_detail_vm import JobRunDetailVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 def _make() -> tuple[JobRunDetailVM, _InMemoryEmr]:
@@ -79,7 +80,7 @@ async def test_newer_run_read_drops_its_older_inflight_response(
     vm.set_target("a1", "r1")
     pending = asyncio.create_task(vm.refresh())
     try:
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if switch_target:
             vm.set_target("a1", "r2")
             vm.set_target("a1", "r1")
@@ -172,7 +173,7 @@ async def test_a_target_switch_mid_flight_drops_the_previous_runs_error(
     vm.set_target("a1", "r1")
     refresh_task = asyncio.create_task(vm.refresh())
 
-    await asyncio.wait_for(started.wait(), timeout=2)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     vm.set_target("a1", "r2")  # user navigates away while r1 is still in flight
     released.set()
     await asyncio.wait_for(refresh_task, timeout=2)
@@ -264,7 +265,7 @@ async def test_retarget_during_a_reload_clears_the_detail(
     with capture_service_diagnostics() as diagnostics:
         reload_task = asyncio.create_task(vm.refresh())
         try:
-            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert vm.state is PaneState.LOADING
             assert vm.detail is original
             assert vm.is_terminal_state()
@@ -280,7 +281,7 @@ async def test_retarget_during_a_reload_clears_the_detail(
             assert not finished.is_set()
 
             release.set()
-            await asyncio.wait_for(finished.wait(), timeout=1)
+            await asyncio.wait_for(finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await asyncio.wait_for(reload_task, timeout=1)
             assert vm.detail is current
             assert vm.state is PaneState.IDLE
@@ -288,7 +289,7 @@ async def test_retarget_during_a_reload_clears_the_detail(
             assert diagnostics == []
         finally:
             release.set()
-            await asyncio.wait_for(finished.wait(), timeout=1)
+            await asyncio.wait_for(finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await asyncio.wait_for(reload_task, timeout=1)
             vm.dispose()
 
@@ -332,7 +333,7 @@ async def test_unexpected_failure_reports_once_after_a_cancelled_retry(
         monkeypatch.setattr(fake, "get_job_run", retry)
         retry_task = asyncio.create_task(vm.refresh())
         try:
-            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert vm.state is PaneState.LOADING
             assert vm.error_text is None
             retry_task.cancel()
@@ -347,7 +348,7 @@ async def test_unexpected_failure_reports_once_after_a_cancelled_retry(
                 retry_task.cancel()
             release.set()
             await asyncio.gather(retry_task, return_exceptions=True)
-            await asyncio.wait_for(finished.wait(), timeout=1)
+            await asyncio.wait_for(finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             vm.dispose()
 
 
@@ -518,18 +519,18 @@ async def test_provider_self_cancel_in_a_superseded_read_leaves_the_new_read_loa
     previous = asyncio.create_task(vm.refresh())
     latest = None
     try:
-        await asyncio.wait_for(old_started.wait(), timeout=1)
+        await asyncio.wait_for(old_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if already_cancelling:
-            await asyncio.wait_for(old_cleaning.wait(), timeout=1)
+            await asyncio.wait_for(old_cleaning.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         monkeypatch.setattr(fake, "get_job_run", new_read)
         latest = asyncio.create_task(vm.refresh())
-        await asyncio.wait_for(new_started.wait(), timeout=1)
+        await asyncio.wait_for(new_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert old_cleaning.is_set()
         await asyncio.wait_for(asyncio.shield(previous), timeout=1)
         assert not old_finished.is_set()
 
         old_release.set()
-        await asyncio.wait_for(old_finished.wait(), timeout=1)
+        await asyncio.wait_for(old_finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert old_cleaned.is_set()
         assert vm.state is PaneState.LOADING
         assert vm.detail is None
@@ -545,5 +546,5 @@ async def test_provider_self_cancel_in_a_superseded_read_leaves_the_new_read_loa
         await asyncio.gather(
             previous, *([latest] if latest is not None else []), return_exceptions=True
         )
-        await asyncio.wait_for(old_finished.wait(), timeout=1)
+        await asyncio.wait_for(old_finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         vm.dispose()

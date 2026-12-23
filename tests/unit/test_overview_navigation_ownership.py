@@ -6,6 +6,7 @@ import pytest
 import aws_tui.overview_navigation as navigation
 from aws_tui.overview_navigation import prepare_overview_entry
 from aws_tui.workspace_restore import retire_workspace_candidate
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.test_overview_navigation import route
 
 
@@ -87,9 +88,9 @@ async def test_repeated_outer_cancel_drains_actual_provider_cleanup():
     fake.get_crawler = read
     owner = asyncio.create_task(prepare_overview_entry(entry, connection, registry))
     try:
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
         owner.cancel()
-        await asyncio.wait_for(canceled.wait(), 1)
+        await asyncio.wait_for(canceled.wait(), EVENT_TIMEOUT_SECONDS)
         owner.cancel()
         await asyncio.sleep(0)
         assert not owner.done()

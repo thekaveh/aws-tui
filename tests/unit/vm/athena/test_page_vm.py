@@ -17,6 +17,7 @@ from aws_tui.domain.athena import (
 )
 from aws_tui.domain.data_catalog import DatabaseRef, DatabaseSummary, TableRef, TableSummary
 from aws_tui.domain.filesystem import (
+    AuthRequiredError,
     PermissionDeniedError,
     ProviderError,
     ProviderUnreachableError,
@@ -48,7 +49,7 @@ from aws_tui.vm.athena.saved_vm import SavedQueryKind
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.messages import OpenGlueTableRequest, ServiceOperationFailedMessage
 from aws_tui.vm.service_source_vm import SelectionScope, ServiceSelectionStore
-from tests.helpers import record_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, record_hub
 
 _STATS = QueryStatistics(1, 1, 1, 1, 0, False)
 _COLUMN = ResultColumn("value", "integer", "NULLABLE")
@@ -1358,7 +1359,7 @@ async def test_table_resolution_owns_unresolved_source_editor_decision(monkeypat
             monkeypatch.setattr(candidate, "_ensure_catalog_loaded", gated_catalog)
         task = asyncio.create_task(candidate.open_table(missing, confirm=_accept_sql_replacement))
         if outcome == "cancelled":
-            await asyncio.wait_for(entered.wait(), timeout=2)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -2032,6 +2033,52 @@ async def test_a_workgroup_that_changed_after_it_was_listed_can_be_saved() -> No
     assert state.workgroup_detail.summary.description == "edited"
     assert [row.name for row in state.workgroups] == [row.name for row in client.workgroups]
     assert state.workgroup_detail.summary in state.workgroups
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (AuthRequiredError("expired"), PaneState.AUTH_REQUIRED),
+        (PermissionDeniedError("denied"), PaneState.FORBIDDEN),
+        (ProviderUnreachableError("transport"), PaneState.UNREACHABLE),
+        (ProviderError("outage"), PaneState.ERROR),
+    ],
+    ids=["auth", "forbidden", "unreachable", "error"],
+)
+async def test_same_context_restore_keeps_a_failed_workgroup_detail_refresh(
+    error: ProviderError, state: PaneState
+) -> None:
+    """The restore put the saved workgroup settings back as current after AWS refused them.
+
+    The page then allowed queries with settings that the last read could not confirm.
+    """
+    client = PageClient()
+    page = make_page_vm(client)
+    try:
+        await page.setup()
+        page.query.set_sql("SELECT 1")
+        snapshot = page.export_snapshot()
+        client.workgroup_detail_error = error
+        await page.refresh_query_context()
+        assert page.workgroup_detail_state is state
+        error_text = page.workgroup_detail_error_text
+        assert error_text is not None
+
+        await page.restore_snapshot(snapshot)
+
+        assert page.context == snapshot.context
+        assert page.workgroup_detail is None
+        assert page.workgroup_detail_state is state
+        assert page.workgroup_detail_error_text == error_text
+        assert not page.query.execute_command.can_execute()
+
+        client.workgroup_detail_error = None
+        await page.refresh_query_context()
+        assert page.workgroup_detail_state is PaneState.IDLE
+        assert page.query.execute_command.can_execute()
+    finally:
+        await page.shutdown()
 
 
 @pytest.mark.asyncio
@@ -2729,7 +2776,7 @@ async def test_context_change_during_history_result_load_cannot_switch_to_result
     await client.results_started.wait()
     await page.select_workgroup("analysts")
     try:
-        await asyncio.wait_for(client.results_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(client.results_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     finally:
         client.release_results.set()
         await opening
@@ -2800,7 +2847,7 @@ async def test_cancelled_history_result_load_cannot_switch_to_results() -> None:
     await client.results_started.wait()
     opening.cancel()
     try:
-        await asyncio.wait_for(client.results_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(client.results_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     finally:
         client.release_results.set()
         await asyncio.gather(opening, return_exceptions=True)
@@ -2833,7 +2880,9 @@ async def test_late_prepared_selection_after_page_termination_preserves_page_and
     else:
         terminal = asyncio.create_task(page.shutdown())
     try:
-        await asyncio.wait_for(client.prepared_detail_cancelled.wait(), timeout=1)
+        await asyncio.wait_for(
+            client.prepared_detail_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS
+        )
         snapshot = (
             page.context,
             page.active_view,

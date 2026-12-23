@@ -25,7 +25,7 @@ from aws_tui.domain.filesystem import (
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneSortField, PaneState, PaneVM
-from tests.helpers import new_hub
+from tests.helpers import EVENT_TIMEOUT_SECONDS, new_hub
 
 
 async def _seed_fs() -> InMemoryFS:
@@ -186,7 +186,7 @@ async def test_the_current_entry_is_the_selected_entry(monkeypatch: pytest.Monke
         assert_current("a.txt")
         navigate = asyncio.create_task(pane.navigate_to(destination))
         try:
-            await asyncio.wait_for(started.wait(), timeout=1)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert pane.state is PaneState.LOADING
             assert not navigate.done()
             assert_current("c.json")
@@ -287,7 +287,7 @@ async def test_stale_reload_cannot_publish_after_provider_swap() -> None:
     pane = PaneVM(provider=old, hub=new_hub(), dispatcher=NULL_DISPATCHER)
     pane.construct()
     stale = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await pane.swap_provider(new, identity_label="new")
     release.set()
@@ -574,120 +574,6 @@ async def test_pane_enter_exit_multiselect() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pane_delete_marked() -> None:
-    fs = await _seed_fs()
-    pane = await _make_pane(fs)
-    pane.enter_multiselect_command.execute()
-    # mark a.txt
-    pane.move_cursor_command.execute(1)
-    pane.toggle_select_command.execute()
-    await pane.delete_marked()
-    names = [e.entry.name for e in pane.entries]
-    assert "a.txt" not in names
-    pane.dispose()
-
-
-@pytest.mark.asyncio
-async def test_pane_delete_marked_ignores_manually_marked_parent_link() -> None:
-    class _RecordingFS(InMemoryFS):
-        def __init__(self) -> None:
-            super().__init__()
-            self.deleted: list[PathRef] = []
-
-        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
-            self.deleted.append(path)
-            await super().delete(path, expected_etag=expected_etag)
-
-    fs = _RecordingFS()
-    await fs.mkdir(PathRef(("b",)))
-    await fs.write_stream(PathRef(("b", "nested.bin")), _astream(b"nested"))
-    pane = await _make_pane(fs)
-    await pane.navigate_to(PathRef(("b",)))
-    assert pane.entries[0].is_parent_link
-    pane.entries[0].set_marked(True)
-
-    await pane.delete_marked()
-
-    assert fs.deleted == []
-    assert pane.entries[0].is_parent_link
-    pane.dispose()
-
-
-@pytest.mark.asyncio
-async def test_pane_delete_marked_partial_failure_aggregates_and_reloads() -> None:
-    """Pin the post-Pass-1 ``delete_marked`` contract: a mid-batch
-    failure (one of multiple marked entries can't be deleted) must
-    NOT silently abort the rest of the batch AND must still reload
-    the pane so the user sees the post-delete truth. Without the
-    fix, the loop bailed on the first error, the surviving deletes
-    never ran, and the UI showed all M entries as still-marked even
-    though the first N-1 were already gone."""
-
-    class _FailOnAlpha(InMemoryFS):
-        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
-            # Refuse to delete ``a.txt`` specifically; the other
-            # marked entries still complete.
-            if path.name == "a.txt":
-                raise PermissionDeniedError("forbidden a.txt")
-            await super().delete(path, expected_etag=expected_etag)
-
-    fs = _FailOnAlpha()
-    await fs.mkdir(PathRef(("b",)))
-    await fs.write_stream(PathRef(("a.txt",)), _astream(b"alpha"))
-    await fs.write_stream(PathRef(("c.json",)), _astream(b'{"k":1}'))
-    pane = await _make_pane(fs)
-    pane.enter_multiselect_command.execute()
-    pane.move_cursor_command.execute(1)
-    pane.toggle_select_command.execute()
-    pane.move_cursor_command.execute(1)
-    pane.toggle_select_command.execute()
-    assert {e.entry.name for e in pane.marked_entries} == {"a.txt", "c.json"}
-
-    with pytest.raises(PermissionDeniedError):
-        await pane.delete_marked()
-
-    # ``c.json`` succeeded; ``a.txt`` survived. The reload in
-    # ``finally`` means the pane sees the post-delete truth.
-    names = [e.entry.name for e in pane.entries]
-    assert "c.json" not in names
-    assert "a.txt" in names
-    pane.dispose()
-
-
-@pytest.mark.asyncio
-async def test_delete_marked_cancellation_drains_final_reload() -> None:
-    class _BlockingReloadFS(InMemoryFS):
-        def __init__(self) -> None:
-            super().__init__()
-            self.list_calls = 0
-            self.reload_started = asyncio.Event()
-            self.release_reload = asyncio.Event()
-
-        async def list(self, path: PathRef) -> list[FileEntry]:
-            self.list_calls += 1
-            if self.list_calls == 2:
-                self.reload_started.set()
-                await self.release_reload.wait()
-            return await super().list(path)
-
-    fs = _BlockingReloadFS()
-    await fs.write_stream(PathRef(("delete-me.txt",)), _astream(b"payload"))
-    pane = await _make_pane(fs)
-    pane.toggle_select_command.execute()
-    deletion = asyncio.create_task(pane.delete_marked())
-    await asyncio.wait_for(fs.reload_started.wait(), timeout=1)
-
-    deletion.cancel()
-    fs.release_reload.set()
-    with pytest.raises(asyncio.CancelledError):
-        await deletion
-
-    assert pane.state is PaneState.EMPTY
-    assert pane.entries == ()
-    pane.dispose()
-
-
-@pytest.mark.asyncio
 async def test_pane_navigate_to_changes_breadcrumb() -> None:
     fs = await _seed_fs()
     pane = await _make_pane(fs)
@@ -893,46 +779,6 @@ async def test_pane_emits_property_changed_on_state() -> None:
     assert "state" in received
     assert "entries" in received
     pane.dispose()
-
-
-@pytest.mark.asyncio
-async def test_delete_marked_stays_in_the_directory_the_marks_came_from() -> None:
-    """Navigating mid-delete must not redirect the batch.
-
-    ``delete_marked`` runs in a worker while the UI stays live. Resolving the
-    pane's path per iteration let a navigation between two awaits send the
-    remaining deletes into the newly-entered directory, destroying same-named
-    files the user never marked — silently, with no error raised.
-    """
-    fs = InMemoryFS()
-    await fs.mkdir(PathRef(("dirA",)))
-    await fs.mkdir(PathRef(("dirB",)))
-    for name in ("f1", "f2", "f3"):
-        await fs.write_stream(PathRef(("dirA", name)), _astream(b"x"))
-    for name in ("f2", "f3"):
-        await fs.write_stream(PathRef(("dirB", name)), _astream(b"y"))
-
-    deleted: list[str] = []
-    real_delete = fs.delete
-    pane = await _make_pane(fs)
-
-    async def spy(path: PathRef, **kwargs: object) -> None:
-        deleted.append(str(path))
-        if len(deleted) == 1:
-            await pane.navigate_to(PathRef(("dirB",)))
-        await real_delete(path, **kwargs)  # type: ignore[arg-type]
-
-    fs.delete = spy  # type: ignore[method-assign]
-    await pane.navigate_to(PathRef(("dirA",)))
-    for index in range(len(pane.entries)):
-        pane.mark_at(index, marked=True)
-
-    await pane.delete_marked()
-
-    assert deleted == ["/dirA/f1", "/dirA/f2", "/dirA/f3"]
-    assert [entry.name for entry in await fs.list(PathRef(("dirA",)))] == []
-    # The unmarked files in the directory the pane moved to are untouched.
-    assert sorted(entry.name for entry in await fs.list(PathRef(("dirB",)))) == ["f2", "f3"]
 
 
 @pytest.mark.asyncio
@@ -1500,31 +1346,6 @@ async def test_listing_notice_with_empty_folder_keeps_the_placeholder() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pane_delete_failure_message_redacts_provider_text() -> None:
-    """The single-pane multi-entry delete message carried the raw provider text.
-
-    A provider error can carry a credential. The message now redacts it, as the dual-pane path does.
-    """
-
-    class _RefusingFS(InMemoryFS):
-        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
-            raise PermissionDeniedError("refused, password=[ab]SECRETTAIL")
-
-    fs = _RefusingFS()
-    await fs.write_stream(PathRef(("a.txt",)), _astream(b"a"))
-    await fs.write_stream(PathRef(("b.txt",)), _astream(b"b"))
-    pane = await _make_pane(fs)
-    for entry in pane.entries:
-        entry.set_marked(True)
-
-    with pytest.raises(ProviderError, match="failed to delete") as caught:
-        await pane.delete_marked()
-
-    assert "SECRETTAIL" not in str(caught.value)
-    pane.dispose()
-
-
-@pytest.mark.asyncio
 async def test_superseded_reload_cancels_the_earlier_listing_call() -> None:
     fs = await _seed_fs()
     pane = await _make_pane(fs)
@@ -1543,10 +1364,10 @@ async def test_superseded_reload_cancels_the_earlier_listing_call() -> None:
 
     fs.list = slow_list  # type: ignore[method-assign]
     first = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     fs.list = real_list  # type: ignore[method-assign]
     await pane.refresh()
-    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     await first
     assert pane.state is PaneState.IDLE
     assert pane.entries
@@ -1611,9 +1432,9 @@ async def test_cancelled_reload_waits_for_a_provider_that_ignores_cancellation()
 
     fs.list = stubborn_list  # type: ignore[method-assign]
     task = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     task.cancel()
-    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    await asyncio.wait_for(cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     for _ in range(5):
         await asyncio.sleep(0)
     assert not task.done()
@@ -1653,7 +1474,7 @@ async def test_superseded_reload_ends_normally_however_the_provider_unwinds(
 
     fs.list = slow_list  # type: ignore[method-assign]
     first = asyncio.create_task(pane.refresh())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     fs.list = real_list  # type: ignore[method-assign]
     await pane.refresh()
     await first

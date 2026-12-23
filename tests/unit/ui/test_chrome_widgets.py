@@ -30,7 +30,7 @@ from aws_tui.vm.chrome.toast_stack_vm import ToastStackVM
 from aws_tui.vm.chrome.toast_vm import ToastLevel, ToastModel
 from aws_tui.vm.nav_menu_vm import NavMenuVM as ServicesMenuVM
 from aws_tui.vm.services_protocol import ServiceDescriptor, ServiceRegistry
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 
 
 class _S3Stub:
@@ -126,6 +126,32 @@ class _HintApp(App[None]):
         self.dispatched_actions.append(action_id)
 
 
+@pytest.mark.asyncio
+async def test_hint_legend_follows_its_view_model_not_the_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The legend binds to ``HintLegendVM.on_property_changed``, not to the shared hub."""
+    from vmx import PropertyChangedMessage
+
+    vm, hub = _athena_hint_vm()
+    try:
+        async with _HintApp(vm, hub).run_test(size=(120, 24)) as pilot:
+            legend = pilot.app.query_one(HintLegend)
+            await wait_until(lambda: legend._initialized, what="legend initialized")
+            requests: list[None] = []
+            monkeypatch.setattr(legend, "_request_rebuild", lambda: requests.append(None))
+
+            hub.send(PropertyChangedMessage.create(vm, vm.name, "actions"))
+            await pilot.pause()
+            assert requests == [], "the legend still filters the shared hub"
+
+            vm.set_current_service("s3")
+            assert requests == [None]
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
 def _assert_hint_row_centered(legend: HintLegend) -> None:
     chips = list(legend.query(".hint-chip"))
     assert chips
@@ -219,7 +245,7 @@ async def test_hint_legend_initializes_before_test_driver_control(
         assert not scheduled_after_refresh
 
         release_mount.set()
-        await asyncio.wait_for(driver_control.wait(), timeout=2)
+        await asyncio.wait_for(driver_control.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert observed_ids == expected_ids
         assert observed_ids
@@ -477,10 +503,14 @@ async def test_hint_legend_rebuild_is_never_observably_empty_or_duplicated(
                     release_removal,
                 )
                 try:
-                    await asyncio.wait_for(mount_boundary_reached.wait(), timeout=2)
+                    await asyncio.wait_for(
+                        mount_boundary_reached.wait(), timeout=EVENT_TIMEOUT_SECONDS
+                    )
                     assert_exact_state()
                     release_mount.set()
-                    await asyncio.wait_for(removal_boundary_reached.wait(), timeout=2)
+                    await asyncio.wait_for(
+                        removal_boundary_reached.wait(), timeout=EVENT_TIMEOUT_SECONDS
+                    )
                     assert_exact_state()
                 finally:
                     release_mount.set()
@@ -562,7 +592,7 @@ async def test_hint_legend_holds_compositor_frame_until_replacement_finishes(
             monkeypatch.setattr(Horizontal, "mount", mount_with_boundary)
 
             vm.set_current_service("settings")
-            await asyncio.wait_for(mount_boundary_reached.wait(), timeout=2)
+            await asyncio.wait_for(mount_boundary_reached.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             try:
                 app.refresh(layout=True)
                 # Textual exposes refresh scheduling publicly, but its Pilot
@@ -671,7 +701,7 @@ async def test_hint_legend_stale_rebuild_cannot_replace_newer_vm_state(
     monkeypatch.setattr(Horizontal, "remove_children", remove_children_with_newer_state)
     try:
         async with _HintApp(vm, hub).run_test(size=(80, 24)) as pilot:
-            await asyncio.wait_for(latest_rebuild_complete.wait(), timeout=2)
+            await asyncio.wait_for(latest_rebuild_complete.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             legend = pilot.app.query_one(HintLegend)
 
             assert changed_during_removal
@@ -752,7 +782,7 @@ async def test_hint_legend_yields_between_reentrant_rebuilds(
     monkeypatch.setattr(Horizontal, "mount", mount_with_churn)
     try:
         async with _HintApp(vm, hub).run_test(size=(80, 24)) as pilot:
-            await asyncio.wait_for(settled.wait(), timeout=2)
+            await asyncio.wait_for(settled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await pilot.pause()
             legend = pilot.app.query_one(HintLegend)
 

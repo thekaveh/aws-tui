@@ -10,7 +10,13 @@ from typing import Any, TypeVar
 
 from vmx import Message, MessageHub, PropertyChangedMessage
 
-from aws_tui.domain.cross_fs import BeforePublication, ConflictResolution, FileProgressTransform
+from aws_tui.domain.cross_fs import (
+    BeforeBackup,
+    BeforePublication,
+    ConflictResolution,
+    FileProgressTransform,
+    OverwriteBackup,
+)
 from aws_tui.domain.filesystem import (
     ConflictError,
     NotFoundError,
@@ -345,6 +351,30 @@ class TransferRuntime:
 
         return before_publication, file_progress
 
+    def backup_hook(self, tid: str) -> BeforeBackup:
+        """Durably journal an overwrite's backup before the original is moved aside.
+
+        A later start reads it to put the original back if this process dies before the
+        overwrite ends. A failed record refuses the overwrite.
+        """
+
+        async def before_backup(backup: OverwriteBackup) -> None:
+            try:
+                await self.disk.call(
+                    self.journal.mark_backup,
+                    tid,
+                    destination=str(backup.destination),
+                    backup=str(backup.backup),
+                    stage=None if backup.stage is None else str(backup.stage),
+                )
+            except _DiskCancelled:
+                raise
+            except Exception:
+                self._feedback()
+                raise HistoryWriteError("Transfer history could not be saved.") from None
+
+        return before_backup
+
     async def run_one(
         self,
         *,
@@ -461,8 +491,20 @@ class TransferRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await cancel_task
 
-    async def settle_batch(self, entries: list[tuple[str, int | None]], consumed: set[str]) -> None:
-        """Drain all queued terminal writes despite repeated worker cancellation."""
+    async def settle_batch(
+        self,
+        entries: list[tuple[str, int | None]],
+        consumed: set[str],
+        *,
+        interrupted: bool = False,
+    ) -> None:
+        """Drain all queued terminal writes despite repeated worker cancellation.
+
+        An entry the batch never reached is recorded as cancelled. With
+        ``interrupted``, a failure stopped the batch, not the user, so the
+        record gives ``interrupted`` as the reason.
+        """
+        reason: FailureReason | None = "interrupted" if interrupted else None
 
         async def settle() -> None:
             for tid, total in entries:
@@ -471,7 +513,7 @@ class TransferRuntime:
                     if cleanup is not None:
                         await cleanup
                     if tid not in consumed:
-                        await self.finish(tid, "cancelled", 0, total)
+                        await self.finish(tid, "cancelled", 0, total, reason)
                         self.progress(tid, TransferState.CANCELLED, 0, total)
                 finally:
                     self.release(tid)

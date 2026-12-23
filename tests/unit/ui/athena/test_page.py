@@ -147,10 +147,13 @@ async def test_athena_views_have_complete_deterministic_focus_rings(
     )
     expected_ids = (*context_ids, *surface_ids, "nav-menu")
 
-    async with app.run_test() as pilot:
-        await pilot.pause()
+    async with app.run_test():
         page = app.query_one(AthenaPage)
-        assert _athena_target_ids(page) == expected_ids
+        # The page projects the view's controls from its view model in a later refresh.
+        await wait_until(
+            lambda: _athena_target_ids(page) == expected_ids,
+            what=f"{view} view focus ring is projected",
+        )
         assert _cycle_athena_target_ids(app, page, reverse=False) == expected_ids
         assert _cycle_athena_target_ids(app, page, reverse=True) == (
             *reversed(expected_ids[:-1]),
@@ -1122,6 +1125,51 @@ async def test_editor_and_execute_button_drive_the_query_vm() -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_is_enabled_again_when_the_view_repaints_before_the_command_settles() -> None:
+    """The VM publishes ``is_executing`` before the Run command clears its own flag.
+
+    A view refresh that runs between the two found the command still busy and
+    disabled Run. Only the command announced the later change, and the view did not
+    listen to it, so Run stayed disabled. This test runs every queued refresh at
+    once, so the last one lands at exactly that moment.
+    """
+
+    class PollFailureClient(PageClient):
+        async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+            if execution_id == "q-app-1":
+                raise ProviderUnreachableError("controlled polling failure")
+            return await super().get_query_execution(execution_id)
+
+    vm, _client = _build_vm(PollFailureClient())
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled for the seeded SQL")
+            view = app.query_one(AthenaQueryView)
+            # Every refresh the view queues during the run executes at once: the
+            # last one then lands while the command is still settling.
+            queue_refresh = view.call_after_refresh
+            view.call_after_refresh = lambda callback, *a, **k: callback(*a, **k) or True  # type: ignore[method-assign,func-returns-value]
+            try:
+                await vm.query.execute_command.execute_async()
+            finally:
+                view.call_after_refresh = queue_refresh  # type: ignore[method-assign]
+
+            assert vm.query.error_text
+            assert vm.query.execute_command.can_execute()
+            # Checked before anything else can repaint the view: a later, unrelated
+            # change used to hide the stuck button.
+            assert not run.disabled
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("recovery", ["stop", "rerun"])
 async def test_query_buttons_recover_owned_query_after_poll_failure(recovery: str) -> None:
     class PollFailureClient(PageClient):
@@ -1138,9 +1186,11 @@ async def test_query_buttons_recover_owned_query_after_poll_failure(recovery: st
         async with app.run_test(size=(120, 40)) as pilot:
             editor = app.query_one("#athena-editor", TextArea)
             await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
-            await pilot.click("#athena-execute")
             stop = app.query_one("#athena-cancel", Button)
             run = app.query_one("#athena-execute", Button)
+            # The view enables Run for the seeded SQL in a later refresh.
+            await wait_until(lambda: not run.disabled, what="Run enabled for the seeded SQL")
+            await pilot.click("#athena-execute")
             await wait_until(
                 lambda: (
                     bool(vm.query.error_text)
@@ -1648,9 +1698,13 @@ async def test_enabled_drafts_native_and_manual_focus(tmp_path) -> None:
             assert (FocusSlot.ATHENA_DRAFTS, button) in page._focus_targets()
             await focus_and_settle(page.query_one("#athena-editor", TextArea))
             page.query_one(AthenaQueryView).action_focus_next()
-            await pilot.pause()
-            assert app.focused is button
-            assert app.focus_coordinator.focused_slot is FocusSlot.ATHENA_DRAFTS
+            await wait_until(
+                lambda: (
+                    app.focused is button
+                    and app.focus_coordinator.focused_slot is FocusSlot.ATHENA_DRAFTS
+                ),
+                what="Drafts button and its focus slot take focus",
+            )
             button.disabled = True
             assert "athena-drafts" not in _athena_target_ids(page)
     finally:
@@ -2065,17 +2119,55 @@ async def test_results_refresh_when_activated_and_after_background_modal_changes
             what="Athena results populated after view activation",
         )
         assert table.row_count == 3
+        view = app.query_one(AthenaResultsView)
         modal = ModalScreen()
         app.push_screen(modal)
         await pilot.pause()
         vm.results.set_filter("tail")
-        await pilot.pause()
+        # The refresh this queues runs on the modal's screen, where the covered view
+        # must not rebuild. Textual drops it if the modal closes first.
+        await wait_until(lambda: not view._refresh_pending, what="refresh under the modal")
         assert table.row_count == 3
         modal.dismiss()
-        await pilot.pause()
-        assert table.row_count == 1
+        await wait_until(lambda: table.row_count == 1, what="results refreshed after the modal")
         assert vm.results.selection is None
         assert calls == [("controls", None)]
+
+
+async def test_results_refresh_survives_a_dialog_that_closes_before_its_refresh_runs():
+    """A refresh queued under a dialog can go to that dialog's screen.
+
+    Textual drops a screen's queued callbacks when the screen closes first. The view
+    kept its pending flag set, so it never scheduled another refresh: the table
+    stopped repainting for good. This test drops every refresh the view queues
+    while the dialog is up, which is what Textual does to them in that case.
+    """
+    from textual.screen import ModalScreen
+
+    vm, _calls = await _loaded_result_controls_vm()
+    app = _AthenaApp(vm)
+    async with app.run_test() as pilot:
+        await vm.select_view("results")
+        table = app.query_one(DataTable)
+        await wait_until(lambda: table.row_count == 3, what="results populated")
+        view = app.query_one(AthenaResultsView)
+        await wait_until(lambda: not view._refresh_pending, what="first refresh ran")
+        dropped: list[object] = []
+        queue_refresh = view.call_after_refresh
+        view.call_after_refresh = lambda callback, *_a, **_k: dropped.append(callback) or True  # type: ignore[method-assign,func-returns-value]
+        modal = ModalScreen[None]()
+        app.push_screen(modal)
+        await wait_until(lambda: app.screen is modal, what="dialog shown")
+        vm.results.set_filter("tail")
+        await wait_until(lambda: bool(dropped), what="refresh queued under the dialog")
+        view.call_after_refresh = queue_refresh  # type: ignore[method-assign]
+
+        app.pop_screen()
+
+        await wait_until(lambda: table.row_count == 1, what="results repaint after the dialog")
+        vm.results.set_filter("")
+        await wait_until(lambda: table.row_count == 3, what="later changes still repaint")
+        await pilot.pause()
 
 
 @pytest.mark.parametrize("overlay", ["inspect", "filter"])
@@ -2090,10 +2182,9 @@ async def test_result_overlay_closes_when_results_view_is_hidden(overlay):
             view.action_inspect_cell()
         else:
             view.action_filter_results()
-        await pilot.pause()
+        await wait_until(lambda: len(app.screen_stack) == 2, what=f"{overlay} overlay shown")
         await vm.select_view("query")
-        await pilot.pause()
-        assert len(app.screen_stack) == 1
+        await wait_until(lambda: len(app.screen_stack) == 1, what=f"{overlay} overlay closed")
         assert not view.display
         assert app.focused is None or not isinstance(app.focused, DataTable)
 
@@ -2323,33 +2414,49 @@ async def test_explicit_first_result_cell_after_filter_and_reset_uses_original_o
         view = app.query_one(AthenaResultsView)
         await focus_and_settle(table)
         assert vm.results.selection is None
-        for filter_text, ordinal, expected in (("", 0, "null"), ("tail", 2, '"2"')):
+        # The table is rebuilt from the view model in a later refresh.
+        await wait_until(lambda: table.row_count == 3, what="all result rows shown")
+        for filter_text, ordinal, expected, rows in (("", 0, "null", 3), ("tail", 2, '"2"', 1)):
             vm.results.set_filter("no matching cells")
-            await pilot.pause()
-            assert table.row_count == 0
+            await wait_until(lambda: table.row_count == 0, what="no-match filter empties the table")
             await pilot.press("enter")
             assert vm.results.selection is None
             if filter_text:
                 vm.results.set_filter(filter_text)
             else:
                 view.action_reset_results()
-            await pilot.pause()
+            await wait_until(
+                lambda rows=rows: table.row_count == rows, what=f"{rows} result row(s) shown again"
+            )
             assert vm.results.selection is None
             assert (table.cursor_row, table.cursor_column) == (0, 0)
             if gesture == "enter":
                 await pilot.press("enter")
             else:
                 assert await pilot.click(table, offset=(2, 2))
-            await pilot.pause()
-            assert vm.results.selection == (ordinal, 0)
+            await wait_until(
+                lambda ordinal=ordinal: vm.results.selection == (ordinal, 0),
+                what="the first shown cell is selected",
+            )
             view.action_copy_cell()
             assert copies[-1] == expected
             view.action_inspect_cell()
-            await pilot.pause()
+            await wait_until(
+                lambda: len(app.screen_stack) == 2 and app.screen.is_mounted,
+                what="cell inspector shown",
+            )
             assert app.screen.query_one(TextArea).text == ("" if ordinal == 0 else "2")
+            # Opening the inspector queues a results refresh on the inspector's screen.
+            # Textual drops it if that screen closes first, and the view then never
+            # refreshes again, so close the inspector only after it has run.
+            await wait_until(
+                lambda: not view._refresh_pending, what="results refresh under the inspector"
+            )
             await pilot.press("escape")
-            await pilot.pause()
-            assert table.has_focus
+            await wait_until(
+                lambda: len(app.screen_stack) == 1 and table.has_focus,
+                what="cell inspector closed and the table has focus again",
+            )
             assert vm.results.selection == (ordinal, 0)
             assert (table.cursor_row, table.cursor_column) == (0, 0)
         assert calls == [("controls", None)]
@@ -2550,9 +2657,8 @@ async def test_programmatic_editor_projection_cannot_echo_over_newer_generated_s
             assert editor.text == ""
             newer = 'SELECT * FROM "other"."new_table" LIMIT 5'
             vm.query.set_sql(newer)
-            await pilot.pause()
+            await wait_until(lambda: editor.text == newer, what="newer generated SQL projected")
             assert vm.query.sql == newer
-            assert editor.text == newer
             assert client.start_calls == []
     finally:
         await vm.shutdown()
@@ -2648,3 +2754,86 @@ async def test_restored_draft_focus_waits_for_a_momentarily_unfocusable_editor()
         await asyncio.sleep(0.1)
         editor.disabled = False
         await wait_until(lambda: app.focused is editor, what="editor focus after it is enabled")
+
+
+@pytest.mark.asyncio
+async def test_athena_page_follows_its_view_model_not_the_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page binds to ``AthenaPageVM.on_property_changed``, not to the shared hub."""
+    from vmx import PropertyChangedMessage
+
+    from tests.helpers import drain_workers, wait_for_queued_callbacks
+
+    vm, _client = _build_vm()
+    await vm.setup()
+    tables_loaded = vm.tables.metadata_revision
+    app = _AthenaApp(vm)
+    async with app.run_test(size=(140, 40)):
+        page = app.query_one(AthenaPage)
+        # Mounting starts a table listing, and each change it publishes queues a page
+        # refresh. Let all of that finish before the refresh below is replaced.
+        await wait_until(
+            lambda: vm.tables.metadata_revision > tables_loaded, what="startup table listing"
+        )
+        await drain_workers(app)
+        await wait_for_queued_callbacks(page)
+        refreshes: list[str] = []
+        monkeypatch.setattr(page, "_refresh_page", lambda: refreshes.append(vm.active_view))
+
+        vm._hub.send(PropertyChangedMessage.create(vm, vm.name, "active_view"))  # type: ignore[attr-defined]
+        await wait_for_queued_callbacks(page)
+        assert refreshes == [], "the page still filters the shared hub"
+
+        vm._publish("has_more_workgroups")
+        await wait_for_queued_callbacks(page)
+        assert refreshes == [], "the page refreshed for a property it never listened to"
+
+        await vm.select_view("history")
+        await wait_until(lambda: "history" in refreshes, what="page refreshed from its VM")
+
+
+@pytest.fixture
+def no_resize_reaches_the_athena_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop every Resize event posted to the Athena page (the #812 trap)."""
+    from textual import events
+
+    original = AthenaPage.post_message
+
+    def post_message(self: AthenaPage, message: object) -> bool:
+        if isinstance(message, events.Resize):
+            return False
+        return original(self, message)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AthenaPage, "post_message", post_message)
+
+
+@pytest.mark.asyncio
+async def test_context_row_fits_the_page_width_without_a_resize_event(
+    no_resize_reaches_the_athena_page: None,
+) -> None:
+    """The context row narrows below its roomy minima and widens again, with no Resize."""
+    from tests.helpers import drain_workers
+
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+    async with app.run_test(size=(160, 40)) as pilot:
+        await drain_workers(app)
+        page = app.query_one(AthenaPage)
+        await wait_until(lambda: page.size.width == 159, what="page laid out wide")
+        await wait_until(
+            lambda: not page.has_class("-narrow-context"), what="roomy context row when wide"
+        )
+
+        await pilot.resize_terminal(61, 40)
+        await wait_until(lambda: page.size.width == 60, what="page resized narrow")
+        await wait_until(
+            lambda: page.has_class("-narrow-context"), what="narrow context row when narrow"
+        )
+
+        await pilot.resize_terminal(160, 40)
+        await wait_until(lambda: page.size.width == 159, what="page resized wide")
+        await wait_until(
+            lambda: not page.has_class("-narrow-context"), what="roomy context row again"
+        )

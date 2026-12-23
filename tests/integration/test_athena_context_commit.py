@@ -11,6 +11,7 @@ from textual.widgets import OptionList, Static, TextArea
 from aws_tui.app import AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.domain.data_catalog import TableRef
+from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.hint_legend import HintLegend
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
@@ -153,11 +154,27 @@ async def test_glue_iceberg_handoff_can_commit_a_different_athena_context(
                 await pilot.press("home", *("down" for _ in range(index)))
                 assert options.highlighted == index
                 await pilot.press("enter")
+            if field == "source":
+                # The chosen source replaces the page from a queued callback; the setup
+                # wait below must not run before that replacement has started.
+                await wait_until(
+                    lambda: ctx.root_vm.content_host.current is not vm,
+                    what="the chosen source replaced the Athena page",
+                )
             await _wait_for_service_setup(ctx, app, pilot)
             if field == "source":
                 current = ctx.root_vm.content_host.current
                 assert isinstance(current, AthenaPageVM)
                 assert current is not vm
+                await wait_until(
+                    lambda: any(
+                        page.vm is current and page.is_running for page in app.query(AthenaPage)
+                    ),
+                    what="the new source's Athena page mounted",
+                )
+                # The page paints its view model from after-refresh callbacks, which run
+                # in order: once this one has run, the earlier paints have run too.
+                await app.query_one(AthenaPage).wait_for_refresh()
                 assert current.context.connection_name == "demo-prod"
                 assert current.context.region == "us-east-1"
                 assert app.query_one(ServiceSourceHeader).tooltip.plain == current.source.label

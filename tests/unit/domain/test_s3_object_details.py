@@ -22,6 +22,7 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.s3_fs import S3FS
 from aws_tui.domain.s3_object_details import S3ObjectDetails, S3ObjectDetailsProvider
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.s3_object_details_support import ReadBarrier, RecordingSession
 
 pytestmark = pytest.mark.unit
@@ -326,7 +327,7 @@ async def test_cancel_during_read_exits_client(session: RecordingSession, operat
     else:
         session.s3.queue("head_object", barrier)
     task = asyncio.create_task(_fs(session).read_object_details(PathRef(("bucket", "a"))))
-    await asyncio.wait_for(barrier.entered.wait(), timeout=1)
+    await asyncio.wait_for(barrier.entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

@@ -1224,7 +1224,20 @@ class S3FS:
                                 IfNoneMatch="*",
                             )
                         )
-                        copy_response, copy_cancelled = await _drain_task(copy_task)
+                        try:
+                            copy_response, copy_cancelled = await _drain_task(copy_task)
+                        except ClientError as exc:
+                            adopted = await _adopt_retried_publication(
+                                s3,
+                                exc,
+                                bucket=bucket,
+                                key=dst_key,
+                                etag=source_revision.etag,
+                                size=source_entry.size,
+                            )
+                            if adopted is None:
+                                raise
+                            copy_response, copy_cancelled = adopted, _cancellation_pending()
                     else:
                         copy_response, copy_cancelled = await self._multipart_copy(
                             s3,
@@ -1362,7 +1375,20 @@ class S3FS:
                     IfNoneMatch="*",
                 )
             )
-            completed, cancelled = await _drain_task(complete_task)
+            try:
+                completed, cancelled = await _drain_task(complete_task)
+            except ClientError as exc:
+                expected = _multipart_etag(parts)
+                adopted = (
+                    None
+                    if expected is None
+                    else await _adopt_retried_publication(
+                        s3, exc, bucket=bucket, key=dst_key, etag=expected, size=total_size
+                    )
+                )
+                if adopted is None:
+                    raise
+                completed, cancelled = adopted, _cancellation_pending()
             upload_id = None
             return completed, cancelled
         except BaseException as exc:
@@ -2449,6 +2475,55 @@ async def _drain_publication_task(task: asyncio.Task[Any]) -> tuple[Any, bool]:
             )
             raise cancellation from exc
         raise
+
+
+_RETRIED_PUBLICATION_CODES = frozenset({"PreconditionFailed", "412", "NoSuchUpload"})
+
+
+async def _adopt_retried_publication(
+    s3: Any,
+    error: ClientError,
+    *,
+    bucket: str,
+    key: str,
+    etag: str,
+    size: int,
+) -> dict[str, Any] | None:
+    """Return the destination an unanswered earlier attempt of a retried request published.
+
+    The rename's conditional copy and multipart completion go through the retrying client.
+    When an attempt succeeds but its response is lost, botocore sends the request again;
+    ``If-None-Match: *`` then finds that success and fails with 412, and a completed
+    multipart upload is gone (``NoSuchUpload``). After a retry only, the destination is
+    adopted when its ETag and size are the ones this request produces. Any other object
+    keeps the refusal. The result carries no VersionId, because the version is not proven
+    to be this request's, so a later rollback leaves the destination for manual cleanup.
+    """
+    metadata = error.response.get("ResponseMetadata") or {}
+    retries = metadata.get("RetryAttempts")
+    if type(retries) is not int or retries < 1:
+        return None
+    if _error_code(error) not in _RETRIED_PUBLICATION_CODES:
+        return None
+    try:
+        head = await s3.head_object(Bucket=bucket, Key=key)
+    except ClientError:
+        return None
+    observed = _clean_etag(head.get("ETag"))
+    if observed is None or observed != _clean_etag(etag) or head.get("ContentLength") != size:
+        return None
+    return {"ETag": head["ETag"]}
+
+
+def _multipart_etag(parts: list[dict[str, Any]]) -> str | None:
+    """Return the ETag S3 gives an object completed from ``parts`` (MD5 of the part MD5s)."""
+    try:
+        digests = b"".join(bytes.fromhex(_clean_etag(part["ETag"]) or "") for part in parts)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not parts or len(digests) != 16 * len(parts):
+        return None
+    return f"{hashlib.md5(digests, usedforsecurity=False).hexdigest()}-{len(parts)}"
 
 
 def _cancellation_pending() -> bool:

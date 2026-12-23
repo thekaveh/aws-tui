@@ -36,7 +36,9 @@ version_ge() {
 }
 
 if command -v uv >/dev/null 2>&1 && version_ge "$UV_MIN_VERSION" "$(uv --version | awk '{print $2}')"; then
-  PYTHON_RUNNER=(uv run python)
+  # The check is standard-library Python. `--no-project` keeps uv from syncing
+  # the whole development environment just to run it.
+  PYTHON_RUNNER=(uv run --no-project --python ">=3.11" python)
 elif command -v python3 >/dev/null 2>&1 && python3 - <<'PY' >/dev/null 2>&1
 import sys
 
@@ -165,19 +167,23 @@ for folder, label, banned_modules in RULES:
             if isinstance(node, ast.Import):
                 imported_modules.extend(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom):
-                imported_modules.append(
-                    resolve_from(current_module, node, is_package=is_package)
+                resolved = resolve_from(current_module, node, is_package=is_package)
+                imported_modules.append(resolved)
+                # ``from pkg import module`` imports ``pkg.module``. Each name
+                # can be a submodule, so check it as one too.
+                imported_modules.extend(
+                    f"{resolved}.{alias.name}" for alias in node.names if alias.name != "*"
                 )
             else:
                 continue
 
-            for imported in imported_modules:
-                for banned in banned_modules:
-                    if is_banned(imported, banned):
-                        failures.append(
-                            f"{path}:{node.lineno}: {label} layer rule violation "
-                            f"in {folder}: must not import {banned} (resolved {imported})"
-                        )
+            for banned in banned_modules:
+                hit = next((name for name in imported_modules if is_banned(name, banned)), None)
+                if hit is not None:
+                    failures.append(
+                        f"{path}:{node.lineno}: {label} layer rule violation "
+                        f"in {folder}: must not import {banned} (resolved {hit})"
+                    )
 
 if failures:
     for failure in failures:

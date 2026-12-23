@@ -24,6 +24,7 @@ from aws_tui.domain.sync_plan import (
     select_sync_operations,
 )
 from aws_tui.domain.upload_batch import UploadBatch, UploadStatus
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.domain.test_upload_batch import Destination
 
 pytestmark = pytest.mark.unit
@@ -297,7 +298,7 @@ async def test_swallowed_cancellation_during_comparison_never_starts_the_next_fi
     destination = Resistant()
     destination.objects = {path("uploads/tree/a"): b"same", path("uploads/tree/b"): b"same"}
     task = asyncio.create_task(review(source, destination))
-    await asyncio.wait_for(entered.wait(), 3)
+    await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

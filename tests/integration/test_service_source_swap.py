@@ -26,7 +26,7 @@ from aws_tui.services.glue import GlueClientProtocol, GlueService
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.glue.page import GluePage
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, focus_and_settle, wait_until
 from tests.unit.vm.glue._fake_glue import seeded_glue
 
 
@@ -194,7 +194,7 @@ def _multi_profile_glue_context(
 
 
 async def _await_service_mount(pilot: object, app: AwsTuiApp) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task
     if setup_task is not None and not setup_task.done():
         await setup_task
@@ -207,7 +207,7 @@ async def test_shift_s_rebuilds_emr_under_next_profile(tmp_path: Path) -> None:
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -246,7 +246,7 @@ async def test_direct_source_selection_probes_and_mounts_exact_target(tmp_path: 
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -287,7 +287,7 @@ async def test_emr_source_picker_rebuilds_exact_selected_target(tmp_path: Path) 
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -332,7 +332,7 @@ async def test_failed_source_mount_restores_previous_source(tmp_path: Path) -> N
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -386,7 +386,7 @@ async def test_cancelled_source_switch_during_teardown_restores_previous_source(
     release_shutdown = asyncio.Event()
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -411,7 +411,7 @@ async def test_cancelled_source_switch_during_teardown_restores_previous_source(
             rebuild = asyncio.create_task(
                 app._rebuild_single_context_source("emr-serverless", target)
             )
-            await asyncio.wait_for(shutdown_started.wait(), timeout=1)
+            await asyncio.wait_for(shutdown_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             rebuild.cancel()
             release_shutdown.set()
@@ -438,7 +438,7 @@ async def test_cancelled_source_mount_durably_restores_previous_source(tmp_path:
     release_rollback = asyncio.Event()
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_service_mount(pilot, app)
@@ -473,11 +473,11 @@ async def test_cancelled_source_mount_durably_restores_previous_source(tmp_path:
             rebuild = asyncio.create_task(
                 app._rebuild_single_context_source("emr-serverless", target)
             )
-            await asyncio.wait_for(target_mount_started.wait(), timeout=1)
+            await asyncio.wait_for(target_mount_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert ctx.root_vm.active_connection == target
 
             rebuild.cancel()
-            await asyncio.wait_for(rollback_mount_started.wait(), timeout=1)
+            await asyncio.wait_for(rollback_mount_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             rebuild.cancel()
             rebuild.cancel()
             await asyncio.sleep(0)
@@ -507,7 +507,7 @@ async def test_glue_source_picker_event_rebuilds_exact_selected_target(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("glue")
             await _await_service_mount(pilot, app)
@@ -560,7 +560,7 @@ async def test_glue_source_picker_restores_active_source_when_target_disappears(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("glue")
             await _await_service_mount(pilot, app)
@@ -593,7 +593,7 @@ async def test_glue_source_picker_restores_active_source_when_target_disappears(
             await pilot.press("enter")
             await pilot.pause()
             await pilot.press("down", "enter")
-            await asyncio.wait_for(handled.wait(), timeout=1)
+            await asyncio.wait_for(handled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await wait_until(
                 lambda: (
                     accepted == [("dev", "us-east-1", False)]

@@ -21,6 +21,7 @@ from aws_tui.infra.keychain import (
     app_keychain_service,
 )
 from aws_tui.vm.messages import ConnectionListChangedMessage
+from aws_tui.vm.settings._owned_write import write_then_publish
 from aws_tui.vm.settings.s3_compat_form import S3CompatForm
 
 
@@ -104,10 +105,15 @@ class S3ConnectionsVM(ComponentVM):
         Linux D-Bus never answers. Running that on the event loop froze the whole
         TUI -- no repaint, no key handling, and no progress on in-flight
         transfers, which share the loop. The publish stays on the loop, because
-        hub subscribers are view models bound to it.
+        hub subscribers are view models bound to it. A cancelled caller still
+        publishes a write that landed, then sees the cancellation.
         """
-        await anyio.to_thread.run_sync(partial(self._add_blocking, entry))
-        self._hub.send(ConnectionListChangedMessage(names=(entry.name,), change="added"))
+        await write_then_publish(
+            partial(self._add_blocking, entry),
+            lambda _: self._hub.send(
+                ConnectionListChangedMessage(names=(entry.name,), change="added")
+            ),
+        )
 
     def _add_blocking(self, entry: ConnectionEntry) -> None:
         self._ensure_writable()
@@ -136,8 +142,10 @@ class S3ConnectionsVM(ComponentVM):
 
     async def update_async(self, name: str, entry: ConnectionEntry) -> None:
         """:meth:`update` with the blocking half moved off the event loop."""
-        await anyio.to_thread.run_sync(partial(self._update_blocking, name, entry))
-        self._hub.send(ConnectionListChangedMessage(names=(name,), change="updated"))
+        await write_then_publish(
+            partial(self._update_blocking, name, entry),
+            lambda _: self._hub.send(ConnectionListChangedMessage(names=(name,), change="updated")),
+        )
 
     def _update_blocking(self, name: str, entry: ConnectionEntry) -> None:
         self._ensure_writable()
@@ -193,8 +201,10 @@ class S3ConnectionsVM(ComponentVM):
 
     async def remove_async(self, name: str) -> None:
         """:meth:`remove` with the blocking half moved off the event loop."""
-        await anyio.to_thread.run_sync(partial(self._remove_blocking, name))
-        self._hub.send(ConnectionListChangedMessage(names=(name,), change="deleted"))
+        await write_then_publish(
+            partial(self._remove_blocking, name),
+            lambda _: self._hub.send(ConnectionListChangedMessage(names=(name,), change="deleted")),
+        )
 
     def _remove_blocking(self, name: str) -> None:
         self._ensure_writable()

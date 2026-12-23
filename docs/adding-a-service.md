@@ -2,14 +2,13 @@
 
 > The current tree ships `s3`, `emr-serverless`, `glue`, and `athena`.
 > Glue and Athena are linked by immutable table-navigation messages.
-> EMR includes the read-only browser, job-run logs, and clone-job-run modal. This
-> doc is the pattern for the
-> next ones (EC2, IAM, Lambda, ...). For richer references than S3
-> (dedicated domain client + per-service VM subtree + per-service
-> UI widget tree + service-specific modal), read
-> `src/aws_tui/services/emr_serverless/`,
-> `src/aws_tui/services/glue/`, and `src/aws_tui/services/athena/` alongside
-> `s3/`.
+> EMR includes the read-only browser, job-run logs, and clone-job-run modal.
+> This page is the pattern for the next services (EC2, IAM, Lambda, ...).
+>
+> S3 is the simplest reference. The others add a domain client, a view-model
+> subtree, a widget tree and service-specific dialogs. Read
+> `src/aws_tui/services/emr_serverless/`, `src/aws_tui/services/glue/` and
+> `src/aws_tui/services/athena/` alongside `s3/`.
 
 aws-tui's service-plugin spine keeps service construction additive: a
 new folder under `src/aws_tui/services/<name>/` and one registration
@@ -216,8 +215,11 @@ shipped service and demonstrates the richer per-service pattern:
   (clone and new job) and `cancel_job_run`.
 - VM subtree at `vm/emr_serverless/` (`EmrServerlessPageVM`
   orchestrates `ApplicationsVM` + `JobRunsVM` + `JobRunDetailVM` +
-  `JobRunLogsVM`; `JobRunCloneVM` sits alongside, instantiated per
-  modal-mount).
+  `JobRunLogsVM` + `DashboardVM`; `JobRunCloneVM` sits alongside, instantiated
+  per modal-mount). VMx owns lifecycle, commands, observable state, paging and
+  modal results; Textual owns focus and rendering.
+- `EmrServerlessLogsClient` in `domain/emr_logs.py` reads the selected run's
+  monitoring objects through S3 and CloudWatch.
 - UI widget tree at `ui/widgets/emr_serverless/`
   (`ApplicationPicker` + `JobRunsPane` + `JobRunDetailPane` +
   `JobRunLogsPane` + `EmrServerlessPage` composer +
@@ -229,9 +231,11 @@ shipped service and demonstrates the richer per-service pattern:
   detail 30 s with terminal-state suppression). Demo mode
   uses shorter 30 s / 30 s / 5 s cadences so sample data feels live.
 - **Service-specific modal pattern.** `JobRunCloneModal` is pushed with
-  `app.push_screen`. When EMR is mounted, the `app.py::action_copy` priority
-  binding goes to the EMR clone path, like the dual-pane handling of `Tab`
-  and the arrow keys.
+  `app.push_screen`. When EMR is mounted, `app.py::action_copy` sends `c` to
+  the EMR clone path instead of the file-pane copy. The `c` binding is not a
+  priority binding: `ui/bindings.py::_binding_priority` lets a bare printable
+  key reach a focused text field first. `Tab` and the arrow keys are priority
+  bindings, and the app routes them to the EMR page in the same way.
 - **Service-specific actions.** `KeymapStore.DEFAULT_BINDINGS` adds the
   default key (``"emr.clone": ("c",)``). ``_SERVICE_ACTIONS["emr-serverless"]``
   in `vm/chrome/hint_legend_vm.py` lists the action id, and
@@ -240,6 +244,12 @@ shipped service and demonstrates the richer per-service pattern:
   `KeymapStore.APPROVED_ALIAS_PAIRS`, as `emr.clone` shares `c` with
   `pane.copy`. Add the pair to the copy in `tests/unit/infra/test_keymap_store.py`
   too; a test requires both to match the default key collisions.
+- **Verification.** Unit tests cover poller cadence, stale-target rejection,
+  clone validation, provider errors, bounded discovery and bounded log
+  streaming. Snapshot and end-to-end tests cover selectors, focus order,
+  master-detail behavior, modal submission and log filtering. The
+  [Consumed Contract Ledger](contract-ledger.md) records the exact AWS
+  operations and the pinned SDK model.
 
 ### 5.3. AWS Glue
 `src/aws_tui/services/glue/service.py` is the third shipped service and
@@ -247,6 +257,10 @@ the compact read-only page reference:
 
 - `descriptor` declares `id = "glue"` and `supports()` accepts only
   AWS connections.
+- `GlueService` composes `GluePageVM` from Catalog, Jobs, Crawlers and Iceberg
+  VMs. VMx token-paged compositions own AWS continuation tokens, and the app
+  message hub carries typed cross-service requests. The service and VMs depend
+  on domain protocols rather than Textual widgets.
 - Every `build_vm(connection)` returns a fresh `GluePageVM`; the
   long-lived service retains only `ServiceSelectionStore`, keyed by
   service id, connection name, and region.
@@ -274,6 +288,10 @@ the compact read-only page reference:
   `FOR VERSION AS OF <snapshot-id>`. Both actions use the same registered action
   and typed request path, preserve exact source identity, and never execute the
   generated query.
+- **Verification.** Contract tests validate every consumed Glue and Athena
+  operation against the locked botocore model. Unit, snapshot, integration and
+  end-to-end tests cover paging, stale-source rejection, partial failures,
+  focus order and all handoffs.
 
 ### 5.4. Amazon Athena
 `AthenaService` in `src/aws_tui/services/athena/service.py` is the

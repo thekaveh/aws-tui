@@ -10,6 +10,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.coordinate import Coordinate
+from textual.errors import NoWidget
 from textual.widgets import Button, DataTable, Static
 from textual.worker import NoActiveWorker, Worker, get_current_worker
 from vmx import NULL_DISPATCHER, Message, MessageHub
@@ -22,7 +23,13 @@ from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    focus_and_settle,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 from tests.unit.vm.glue._fake_glue import InMemoryGlue
 from tests.unit.vm.glue.test_iceberg_vm import ICEBERG_REF, OTHER_REF, RecordingInspector
 
@@ -62,22 +69,55 @@ def _build_vm(
     return vm, inspector
 
 
-async def _wait_for_paint(pilot: object, predicate: Callable[[], bool], *, what: str) -> None:
-    """Pause until ``predicate`` holds, then return.
+async def _click(pilot: object, selector: str) -> None:
+    """Click ``selector`` once the view shows it there, and fail if the click misses.
 
-    DataTable cursor state is painted by a refresh the view schedules through
-    ``call_after_refresh``, so asserting after a fixed number of pauses assumes
-    how many frames that takes. On windows-latest it takes more, which is how
-    `assert table.cursor_row == 0` failed with 1 while macOS and the other
-    Pythons passed the same commit.
-
-    Bounded, and names what never settled so a real regression still fails.
+    The view shows, enables and moves its controls from the view model in a later
+    refresh. A click sent before that lands on whatever is at that point, and
+    ``Pilot.click`` reports a miss only through its return value.
     """
-    for _ in range(50):
-        if predicate():
-            return
-        await pilot.pause()  # type: ignore[attr-defined]
-    raise AssertionError(f"never settled: {what}")
+    app = pilot.app  # type: ignore[attr-defined]
+    widget = app.query_one(selector)
+
+    def clickable() -> bool:
+        if widget.disabled or not widget.region.area:
+            return False
+        try:
+            return app.get_widget_at(*widget.region.offset)[0] is widget
+        except NoWidget:
+            return False
+
+    what = f"{selector} is shown where a click reaches it"
+    await wait_until(clickable, what=what)
+    # The screen runs its queued callbacks only after it has applied a pending
+    # layout, so after this the position is the one the click will hit.
+    await wait_for_queued_callbacks(app.screen)
+    await wait_until(clickable, what=what)
+    assert await pilot.click(selector)  # type: ignore[attr-defined]
+
+
+async def _snapshots_selectable(pilot: object, vm: GluePageVM) -> DataTable:
+    """Wait until the Snaps table shows the loaded snapshots and follows its cursor.
+
+    The view selects a snapshot from the table's row highlight. It drops the
+    highlight while the table or the view model lacks that row, and until a
+    refresh re-arms highlights in a later callback. A refresh still queued moves
+    the cursor back to the selected snapshot. A cursor moved before all of that
+    has settled selects nothing, however long the test waits.
+    """
+    view = pilot.app.query_one(GlueIcebergView)  # type: ignore[attr-defined]
+    table = view.query_one("#glue-iceberg-table", DataTable)
+    await wait_until(
+        lambda: (
+            vm.catalog.iceberg.active_view == "snapshots"
+            and len(vm.catalog.iceberg.snapshots) > 1
+            and table.row_count == len(vm.catalog.iceberg.snapshots)
+            and not view._refresh_pending
+            and not view._suppress_highlight
+        ),
+        what="the Snaps table shows the snapshot rows and follows its cursor",
+    )
+    return table
 
 
 class _GlueIcebergApp(App[None]):
@@ -202,13 +242,11 @@ async def test_selecting_snapshot_tab_loads_rows_and_enables_time_travel() -> No
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(140, 42)) as pilot:
-        await pilot.pause()
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await pilot.pause()
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(lambda: table.row_count == 3, what="the snapshot rows painted")
 
         assert inspector.calls == [("snapshots", vm.catalog.table_detail.summary.ref)]
-        assert table.row_count == 3
 
         await focus_and_settle(table)
         await wait_until(
@@ -244,10 +282,10 @@ async def test_time_travel_button_dispatches_the_registry_action_once() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(140, 42)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         await pilot.pause()
 
-        await pilot.click("#glue-iceberg-time-travel")
+        await _click(pilot, "#glue-iceberg-time-travel")
         await wait_until(
             lambda: pilot.app.action_ids == ["glue.time_travel_in_athena"],
             what="time-travel button dispatched its registry action",
@@ -281,10 +319,10 @@ async def test_time_travel_async_dispatch_is_created_and_completed_by_its_worker
         return complete()
 
     async with _GlueIcebergApp(vm, dispatcher=dispatch).run_test(size=(140, 42)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         await pilot.pause()
-        await pilot.click("#glue-iceberg-time-travel")
-        await asyncio.wait_for(started.wait(), timeout=2)
+        await _click(pilot, "#glue-iceberg-time-travel")
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         release.set()
         await pilot.app.workers.wait_for_complete()
@@ -342,15 +380,15 @@ async def test_replaced_time_travel_async_dispatch_cancels_only_the_superseded_w
         return complete()
 
     async with _GlueIcebergApp(vm, dispatcher=dispatch).run_test(size=(140, 42)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         await pilot.pause()
         view = pilot.app.query_one(GlueIcebergView)
         view._time_travel_selected()
-        await asyncio.wait_for(first_started.wait(), timeout=2)
+        await asyncio.wait_for(first_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         view._time_travel_selected()
-        await asyncio.wait_for(first_cancelled.wait(), timeout=2)
-        await asyncio.wait_for(second_started.wait(), timeout=2)
+        await asyncio.wait_for(first_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        await asyncio.wait_for(second_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         release_second.set()
         await wait_until(
@@ -384,13 +422,13 @@ async def test_switching_metadata_tabs_preserves_loaded_pane_and_focus_targets()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await pilot.click("#glue-iceberg-tab-refs")
+        await _click(pilot, "#glue-iceberg-tab-refs")
         await pilot.pause()
-        await pilot.click("#glue-iceberg-tab-files")
+        await _click(pilot, "#glue-iceberg-tab-files")
         await pilot.pause()
-        await pilot.click("#glue-iceberg-tab-refs")
+        await _click(pilot, "#glue-iceberg-tab-refs")
         await pilot.pause()
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         await wait_until(
             lambda: (
                 [call[0] for call in inspector.calls] == ["refs", "files", "snapshots"]
@@ -425,12 +463,9 @@ async def test_enabled_iceberg_surface_is_in_the_glue_typed_focus_ring() -> None
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await pilot.pause()
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         page = pilot.app.query_one(GluePage)
-        target_ids = {widget.id for _slot, widget in page._focus_targets()}
-
-        assert {
+        expected = {
             "glue-iceberg-tab-snapshots",
             "glue-iceberg-tab-history",
             "glue-iceberg-tab-manifests",
@@ -440,8 +475,15 @@ async def test_enabled_iceberg_surface_is_in_the_glue_typed_focus_ring() -> None
             "glue-iceberg-table",
             "glue-iceberg-more",
             "glue-iceberg-time-travel",
-        }.issubset(target_ids)
-        assert pilot.app.focus_coordinator.focused_slot is FocusSlot.GLUE_ICEBERG_SNAPSHOTS
+        }
+        # The pager and time travel are enabled by the refresh after the load.
+        await wait_until(
+            lambda: (
+                expected.issubset({widget.id for _slot, widget in page._focus_targets()})
+                and pilot.app.focus_coordinator.focused_slot is FocusSlot.GLUE_ICEBERG_SNAPSHOTS
+            ),
+            what="the loaded snapshot surface joined the Glue focus ring",
+        )
 
 
 @pytest.mark.asyncio
@@ -547,7 +589,7 @@ async def test_glue_page_does_not_swallow_unhandled_iceberg_descendants() -> Non
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         await pilot.pause()
         table = pilot.app.query_one("#glue-iceberg-table", DataTable)
         await focus_and_settle(table)
@@ -567,13 +609,13 @@ async def test_page_activation_readiness_uses_enabled_iceberg_targets_without_di
     vm, _inspector = _build_vm()
     await vm.setup()
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await pilot.pause()
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         page = pilot.app.query_one(GluePage)
         iceberg = page.query_one(GlueIcebergView)
         tab = iceberg.query_one("#glue-iceberg-tab-history")
         button = iceberg.query_one("#glue-iceberg-time-travel", Button)
         table = iceberg.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(lambda: table.row_count > 0, what="the snapshot rows painted")
         calls = []
         monkeypatch.setattr(tab, "action_select", lambda: calls.append("tab"))
         monkeypatch.setattr(button, "press", lambda: calls.append("button"))
@@ -595,12 +637,12 @@ async def test_switching_from_snapshots_disables_time_travel_control() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await pilot.pause()
         button = pilot.app.query_one("#glue-iceberg-time-travel", Button)
-        assert not button.disabled
+        assert button.disabled
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        await wait_until(lambda: not button.disabled, what="snapshot load enabled time travel")
 
-        await pilot.click("#glue-iceberg-tab-history")
+        await _click(pilot, "#glue-iceberg-tab-history")
         await wait_until(
             lambda: (
                 vm.catalog.iceberg.active_view == "history"
@@ -625,7 +667,7 @@ async def test_older_snapshot_selection_survives_refresh_and_drives_time_travel(
     )
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         await pilot.pause()
         iceberg = pilot.app.query_one(GlueIcebergView)
         table = iceberg.query_one("#glue-iceberg-table", DataTable)
@@ -638,13 +680,8 @@ async def test_older_snapshot_selection_survives_refresh_and_drives_time_travel(
         # the selection then never changes, no matter how long anything waits.
         # That is what failed on windows-latest as `assert 43 == 42`, and what
         # made a 15s wait for the selection time out rather than settle.
-        await wait_until(
-            lambda: (
-                vm.catalog.iceberg.active_view == "snapshots"
-                and len(vm.catalog.iceberg.snapshots) > 1
-            ),
-            what="the view model holds the snapshot rows",
-        )
+        # The table itself must show those rows and take highlights again, too.
+        await _snapshots_selectable(pilot, vm)
 
         table.move_cursor(row=1)
         # The cursor moves synchronously; the view model is updated from the
@@ -659,19 +696,25 @@ async def test_older_snapshot_selection_survives_refresh_and_drives_time_travel(
 
         iceberg._refresh()
         # `_refresh` re-arms `_enable_highlight` through `call_after_refresh`, so
-        # the deferred callback lands a frame after the refresh itself. A single
-        # pause observes the intermediate state and can see an extra highlight
-        # notification.
-        await pilot.pause()
-        await pilot.pause()
+        # the deferred callback lands a frame after the refresh itself, and a
+        # highlight the table posts reaches the view through the table's queue.
+        # Wait for both, so an extra highlight notification would be counted.
+        await wait_for_queued_callbacks(table)
+        await wait_for_queued_callbacks(iceberg)
+        assert not iceberg._suppress_highlight
 
-        await _wait_for_paint(pilot, lambda: table.cursor_row == 1, what="cursor settled on row 1")
+        await wait_until(lambda: table.cursor_row == 1, what="cursor settled on row 1")
         assert vm.catalog.iceberg.selected_snapshot_id == 42
         assert notifications.count("selected_snapshot_id") == selection_notifications
-        await pilot.click("#glue-iceberg-time-travel")
+        assert pilot.app.action_ids == []
+        await _click(pilot, "#glue-iceberg-time-travel")
         # The button handler dispatches through `run_worker`; without draining it
         # the assertions below race the dispatch.
-        await pilot.app.workers.wait_for_complete()
+        await wait_until(
+            lambda: pilot.app.action_ids == ["glue.time_travel_in_athena"],
+            what="time travel dispatched its registry action",
+        )
+        await drain_workers(pilot.app)
         assert vm.catalog.iceberg.selected_snapshot_id == 42
         assert pilot.app.action_ids == ["glue.time_travel_in_athena"]
     selection_subscription.dispose()
@@ -684,8 +727,8 @@ async def test_snapshot_pagination_preserves_selection_and_removed_row_falls_bac
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await pilot.click("#glue-iceberg-more")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-more")
         await pilot.pause()
         table = pilot.app.query_one("#glue-iceberg-table", DataTable)
         # `on_data_table_row_highlighted` DROPS the event when
@@ -696,13 +739,8 @@ async def test_snapshot_pagination_preserves_selection_and_removed_row_falls_bac
         # the selection then never changes, no matter how long anything waits.
         # That is what failed on windows-latest as `assert 43 == 42`, and what
         # made a 15s wait for the selection time out rather than settle.
-        await wait_until(
-            lambda: (
-                vm.catalog.iceberg.active_view == "snapshots"
-                and len(vm.catalog.iceberg.snapshots) > 1
-            ),
-            what="the view model holds the snapshot rows",
-        )
+        # The table itself must show those rows and take highlights again, too.
+        await _snapshots_selectable(pilot, vm)
 
         table.move_cursor(row=1)
         # The cursor moves synchronously; the view model is updated from the
@@ -713,13 +751,12 @@ async def test_snapshot_pagination_preserves_selection_and_removed_row_falls_bac
             what="the row-1 highlight reached the view model",
         )
         assert vm.catalog.iceberg.selected_snapshot_id == 42
+        assert table.cursor_row == 1
 
         inspector.snapshots = tuple(row for row in inspector.snapshots if row.snapshot_id != 42)
         await vm.catalog.iceberg.retry()
-        await pilot.pause()
 
-        await _wait_for_paint(
-            pilot,
+        await wait_until(
             lambda: table.cursor_row == 0,
             what="cursor fell back to row 0 after the selected row vanished",
         )
@@ -734,16 +771,16 @@ async def test_retry_and_load_more_buttons_run_current_view_actions() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await pilot.pause()
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         retry = pilot.app.query_one("#glue-iceberg-retry", Button)
-        assert retry.display
-        assert not retry.disabled
-        assert retry in pilot.app.screen.focus_chain
+        await wait_until(
+            lambda: retry.display and not retry.disabled and retry in pilot.app.screen.focus_chain,
+            what="the denied snapshot load offered Retry",
+        )
         assert retry in {widget for _slot, widget in pilot.app.query_one(GluePage)._focus_targets()}
 
         inspector.errors.pop("snapshots")
-        await pilot.click("#glue-iceberg-retry")
+        await _click(pilot, "#glue-iceberg-retry")
         await wait_until(
             lambda: (
                 vm.catalog.iceberg.state.name == "IDLE"
@@ -758,9 +795,10 @@ async def test_retry_and_load_more_buttons_run_current_view_actions() -> None:
         assert pilot.app.query_one("#glue-iceberg-more", Button) in pilot.app.screen.focus_chain
 
         # Hiding Retry moves More as the footer expands. Focusability updates
-        # before layout, and click() samples coordinates before its own pause.
-        await pilot.pause()
-        assert await pilot.click("#glue-iceberg-more")
+        # before layout, and click() samples coordinates before its own pause,
+        # so wait until the layout no longer holds Retry.
+        await wait_until(lambda: not retry.region.area, what="the footer laid out without Retry")
+        await _click(pilot, "#glue-iceberg-more")
         await wait_until(
             lambda: len(vm.catalog.iceberg.snapshots) == 2,
             what="snapshot load-more appended its second page",
@@ -828,10 +866,12 @@ async def test_peek_tab_appears_after_navigating_to_an_iceberg_table() -> None:
     vm, _ = _build_vm(iceberg=False)
     await vm.setup()
     app = _GlueIcebergApp(vm)
-    async with app.run_test(size=(100, 30)) as pilot:
-        await pilot.pause()
+    async with app.run_test(size=(100, 30)):
         iceberg = vm.catalog.iceberg
         assert iceberg.preview.available is False
+        view = app.query_one(GlueIcebergView)
+        tab = app.query_one("#glue-iceberg-tab-preview")
+        await wait_until(lambda: not view.display, what="the Iceberg region starts hidden")
 
         await iceberg.bind_table(
             ICEBERG_REF, table_format=TableFormat.ICEBERG, location="s3://bkt/t"
@@ -840,10 +880,8 @@ async def test_peek_tab_appears_after_navigating_to_an_iceberg_table() -> None:
             lambda: iceberg.preview.available,
             what="the preview became available after selecting an Iceberg table",
         )
-        await pilot.pause()
 
-        tab = app.query_one("#glue-iceberg-tab-preview")
-        assert tab.display is True
+        await wait_until(lambda: view.display and tab.display is True, what="the Peek tab is shown")
 
 
 @pytest.mark.asyncio
@@ -856,9 +894,9 @@ async def test_peek_falls_back_to_the_first_tab_when_it_stops_being_available() 
         # Establish a non-default active metadata view first, so landing on
         # "snapshots" below proves the fallback goes to the *first* tab, not
         # merely back to whatever was active before Peek.
-        await pilot.click("#glue-iceberg-tab-refs")
+        await _click(pilot, "#glue-iceberg-tab-refs")
         await pilot.pause()
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
@@ -909,7 +947,7 @@ async def test_peek_renders_rows_and_keeps_null_distinct() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
@@ -936,7 +974,7 @@ async def test_peek_footer_reports_rows_and_limit_without_more_available_phrasin
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
@@ -958,7 +996,7 @@ async def test_peek_more_button_reruns_the_query_at_the_next_row_limit() -> None
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
@@ -968,7 +1006,7 @@ async def test_peek_more_button_reruns_the_query_at_the_next_row_limit() -> None
         assert not more.disabled
         assert vm.catalog.iceberg.preview.limit == 100
 
-        await pilot.click("#glue-iceberg-more")
+        await _click(pilot, "#glue-iceberg-more")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.limit == 1000,
             what="load-more advanced to the next row-limit step",
@@ -1009,13 +1047,8 @@ async def test_peek_pins_the_snapshot_selected_on_snaps_when_loaded_from_the_tab
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await wait_until(
-            lambda: len(vm.catalog.iceberg.snapshots) > 1,
-            what="the snapshots pane loaded",
-        )
-        await pilot.pause()
-        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        table = await _snapshots_selectable(pilot, vm)
         table.focus()
         # Row 0 is snapshot 43 (the newest, and already the default
         # selection) -- picking row 1 instead proves the pin tracks a
@@ -1028,7 +1061,7 @@ async def test_peek_pins_the_snapshot_selected_on_snaps_when_loaded_from_the_tab
         )
         await pilot.pause()
 
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
@@ -1050,13 +1083,8 @@ async def test_peek_load_more_keeps_the_pinned_snapshot() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await wait_until(
-            lambda: len(vm.catalog.iceberg.snapshots) > 1,
-            what="the snapshots pane loaded",
-        )
-        await pilot.pause()
-        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        table = await _snapshots_selectable(pilot, vm)
         # `focus_and_settle`, not a bare `focus()`: the request is dropped
         # silently while the table is not yet focusable (#276), and an unfocused
         # DataTable does not drive the row-highlight that selects the snapshot --
@@ -1070,14 +1098,14 @@ async def test_peek_load_more_keeps_the_pinned_snapshot() -> None:
         )
         await pilot.pause()
 
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
         )
         await _peek_repainted(pilot, vm)
 
-        await pilot.click("#glue-iceberg-more")
+        await _click(pilot, "#glue-iceberg-more")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.limit == 1000,
             what="load-more advanced to the next row-limit step",
@@ -1100,13 +1128,8 @@ async def test_peek_retry_keeps_the_pinned_snapshot() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
-        await wait_until(
-            lambda: len(vm.catalog.iceberg.snapshots) > 1,
-            what="the snapshots pane loaded",
-        )
-        await pilot.pause()
-        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        table = await _snapshots_selectable(pilot, vm)
         # `focus_and_settle`, not a bare `focus()`: the request is dropped
         # silently while the table is not yet focusable (#276), and an unfocused
         # DataTable does not drive the row-highlight that selects the snapshot --
@@ -1120,14 +1143,14 @@ async def test_peek_retry_keeps_the_pinned_snapshot() -> None:
         )
         await pilot.pause()
 
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.ERROR,
             what="the preview pane finished failing",
         )
         await pilot.pause()
 
-        await pilot.click("#glue-iceberg-retry")
+        await _click(pilot, "#glue-iceberg-retry")
         await wait_until(
             lambda: len(error_port.queries) == 2,
             what="retry re-ran the scan",
@@ -1150,7 +1173,7 @@ async def test_peek_loads_the_newly_selected_table_while_it_stays_active() -> No
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         table = pilot.app.query_one("#glue-iceberg-table", DataTable)
         await wait_until(lambda: table.row_count == 1, what="the first table's rows to render")
 
@@ -1185,27 +1208,24 @@ async def test_running_footer_distinguishes_cached_rows_and_coverage(status) -> 
     inspector._load = structured
     await vm.setup()
     async with _GlueIcebergApp(vm).run_test(size=(150, 44)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         footer = pilot.app.query_one("#glue-iceberg-footer", Static)
-        await _wait_for_paint(
-            pilot, lambda: "50 visible" in str(footer.render()), what="coverage footer"
-        )
+        await wait_until(lambda: "50 visible" in str(footer.render()), what="coverage footer")
         assert "100 fetched" in str(footer.render())
         assert status in str(footer.render())
         assert "snapshots" in str(footer.render())
         assert "limit 100" in str(footer.render())
         assert footer.content_size.height > 0
         await vm.catalog.iceberg.load_more()
-        await _wait_for_paint(
-            pilot, lambda: "100 visible" in str(footer.render()), what="revealed footer"
-        )
+        await wait_until(lambda: "100 visible" in str(footer.render()), what="revealed footer")
         assert status in str(footer.render())
         assert len(inspector.calls) == 1
         started = inspector.block("snapshots")
         refreshing = asyncio.create_task(vm.catalog.iceberg.retry())
         await started.wait()
-        await _wait_for_paint(
-            pilot, lambda: "0 visible" in str(footer.render()), what="loading footer"
+        # "100 visible" contains "0 visible", so match the start of the footer.
+        await wait_until(
+            lambda: str(footer.render()).startswith("0 visible"), what="loading footer"
         )
         assert "100 fetched" in str(footer.render())
         assert status in str(footer.render())
@@ -1215,9 +1235,7 @@ async def test_running_footer_distinguishes_cached_rows_and_coverage(status) -> 
         inspector.blocked.clear()
         inspector.errors["snapshots"] = ProviderError("refresh failed")
         await vm.catalog.iceberg.retry()
-        await _wait_for_paint(
-            pilot, lambda: "0 visible" in str(footer.render()), what="failed refresh footer"
-        )
+        await wait_until(lambda: "0 visible" in str(footer.render()), what="failed refresh footer")
         assert "100 fetched" in str(footer.render())
         assert status in str(footer.render())
 
@@ -1227,11 +1245,9 @@ async def test_narrow_footer_has_room_for_coverage_collection_and_limit() -> Non
     vm, _ = _build_vm()
     await vm.setup()
     async with _GlueIcebergApp(vm).run_test(size=(80, 24)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         footer = pilot.app.query_one("#glue-iceberg-footer", Static)
-        await _wait_for_paint(
-            pilot, lambda: "snapshots" in str(footer.render()), what="narrow coverage"
-        )
+        await wait_until(lambda: "snapshots" in str(footer.render()), what="narrow coverage")
         assert footer.content_size.width >= len("metadata row limit 100")
         assert footer.content_size.height >= 3
 
@@ -1256,9 +1272,8 @@ async def test_empty_complete_footer_and_switching_tabs_repaints_coverage() -> N
     async with _GlueIcebergApp(vm).run_test(size=(150, 44)) as pilot:
         footer = pilot.app.query_one("#glue-iceberg-footer", Static)
         for view in _ROW_LIMITS:
-            await pilot.click(f"#glue-iceberg-tab-{view}")
-            await _wait_for_paint(
-                pilot,
+            await _click(pilot, f"#glue-iceberg-tab-{view}")
+            await wait_until(
                 lambda selected=view: f"complete {selected}" in str(footer.render()),
                 what=f"{view} coverage footer",
             )
@@ -1273,9 +1288,9 @@ async def test_narrow_coverage_footer_keeps_metadata_table_and_controls_usable()
     vm, _ = _build_vm()
     await vm.setup()
     async with _GlueIcebergApp(vm).run_test(size=(80, 24)) as pilot:
-        await pilot.click("#glue-iceberg-tab-snapshots")
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
         table = pilot.app.query_one("#glue-iceberg-table", DataTable)
-        await _wait_for_paint(pilot, lambda: table.row_count == 3, what="narrow rows")
+        await wait_until(lambda: table.row_count == 3, what="narrow rows")
         assert table.content_size.height >= 2
         assert pilot.app.query_one("#glue-iceberg-time-travel", Button).region.bottom <= 24
 
@@ -1292,7 +1307,7 @@ async def test_a_preview_column_with_brackets_shows_its_literal_name() -> None:
     await vm.setup()
 
     async with _GlueIcebergApp(vm).run_test(size=(100, 30)) as pilot:
-        await pilot.click("#glue-iceberg-tab-preview")
+        await _click(pilot, "#glue-iceberg-tab-preview")
         await wait_until(
             lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
             what="the preview pane finished loading",
@@ -1303,3 +1318,24 @@ async def test_a_preview_column_with_brackets_shows_its_literal_name() -> None:
 
     assert "status[x]" in labels
     assert "a[/x]" in labels
+
+
+@pytest.mark.asyncio
+async def test_a_lost_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later refresh of the Iceberg view.
+    """
+    from textual.screen import ModalScreen
+
+    vm, _inspector = _build_vm(iceberg=True)
+    await vm.setup()
+    async with _GlueIcebergApp(vm).run_test() as pilot:
+        view = pilot.app.query_one(GlueIcebergView)
+        await wait_until(lambda: not view._refresh_pending, what="first refresh")
+        view._refresh_pending = True  # its queued callback was lost
+
+        pilot.app.push_screen(ModalScreen[None]())
+        pilot.app.pop_screen()
+
+        await wait_until(lambda: not view._refresh_pending, what="refresh queued again")

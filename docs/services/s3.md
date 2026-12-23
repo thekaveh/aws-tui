@@ -171,22 +171,35 @@ Source changes close the browser; changed selections or destinations invalidate 
 streaming copy engine. The destination is the opposite pane's current
 path plus each selected entry's name.
 
-One copy or move batch is limited to 1,000 selected entries. The limit is checked before transfer journals are created.
+One copy, move or delete batch is limited to 1,000 selected entries. The limit is checked before transfer journals are created.
+
 Press `m` or choose **Move or rename selected entries** to review a move.
 Marks take precedence over the cursor; a parent row cannot become a target.
 The review lists both connections, every source path, the destination directory,
 item count and ERROR conflict policy. Choose **Move** to proceed or **Cancel**
 to leave files unchanged. Existing destination files are never replaced.
+A copy or move to a local folder flushes each new file to the disk before it
+publishes the file. A move deletes a source only after its copy is on the disk.
+
+A move refuses an S3 source object that has a version ID, for example an object
+in a bucket with versioning enabled. The move checks every file of a selected
+entry before it copies that entry. A refused entry fails before any of its
+bytes are copied, and its source stays unchanged.
 
 For one entry, choose **Rename** in that review. Enter a new basename, then
 confirm the original and new paths. The captured entry remains the target,
 even when another row has the cursor. S3 directory, cross-bucket and
 versioned-object rename remain unsupported.
+An S3 rename copies the object with a condition that refuses an existing destination.
+When a dropped connection hides a successful copy, the SDK sends the copy again and the
+condition fails. The rename then continues only if the destination has the ETag and size
+of its own copy. Any other object stays a conflict.
 
 Press `n` or choose **Create a new folder**. Enter a basename and confirm its
 destination. Both name prompts reject blank names, dot segments, path separators
-and control characters. Valid spaces and Unicode are preserved. S3 bucket
-creation is unsupported; navigate inside a bucket before creating a prefix.
+and control characters. Valid spaces and Unicode are preserved.
+
+S3 bucket creation is unsupported; navigate inside a bucket before creating a prefix.
 Existing names are refused. S3 marker creation uses a conditional write to
 prevent replacement if another client creates that marker after the check.
 S3-compatible endpoints must support this condition; unsupported requests fail
@@ -381,10 +394,12 @@ This condition does not compare all object metadata or make a folder transaction
 
 Results show per-file outcomes, attempted bytes, and remaining work.
 **Cancel work** retains published objects and aborts only owned unfinished multipart uploads.
+
 **Replan / retry** compares failed and unattempted selected paths again, then requires fresh confirmation.
 Matching content can resolve remaining work without changing a previous failed upload receipt.
 Successful, uncertain, omitted, and actively interrupted operations are not automatically replayed.
 Inspect interrupted destinations before opening a separate new sync review.
+
 Accepted sync continues after the review window closes; shared Transfers controls remain available.
 Per-object results remain in the review window and are not durable History or Recovery records.
 
@@ -400,8 +415,9 @@ summaries.
 To cancel one active transfer with the keyboard, press `Ctrl+K` and choose
 **Focus active transfers**. Use `Tab` or `Shift+Tab` to choose an enabled
 control, then `Enter` or `Space` to activate it. Cancellation stays in the
-Transfers area so repeated activation cannot cancel a neighbor. Press `Tab`
-to choose another control, or `Escape` to return to the service. Moving past
+Transfers area so repeated activation cannot cancel a neighbor.
+
+Press `Tab` to choose another control, or `Escape` to return to the service. Moving past
 either end of the controls also returns to the service. The configurable
 action `app.focus_transfers` has no default key.
 

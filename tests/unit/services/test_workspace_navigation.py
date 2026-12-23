@@ -15,6 +15,7 @@ from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.athena import AthenaService
 from aws_tui.services.emr_serverless import EmrServerlessService
 from aws_tui.services.glue import GlueService
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.athena.test_page_vm import PageClient
 from tests.unit.vm.glue._fake_glue import InMemoryGlue
 
@@ -316,9 +317,9 @@ async def test_swallowed_setup_cancellation_does_not_become_success(monkeypatch)
     monkeypatch.setattr(page, "setup", resistant_setup)
     task = asyncio.create_task(resolve_service_target(page, target))
     try:
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
         task.cancel()
-        await asyncio.wait_for(canceled.wait(), 2)
+        await asyncio.wait_for(canceled.wait(), EVENT_TIMEOUT_SECONDS)
         assert not task.done()
         release.set()
         with pytest.raises(asyncio.CancelledError):

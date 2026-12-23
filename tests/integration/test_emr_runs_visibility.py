@@ -76,17 +76,34 @@ def _assert_visible_selection(page, expected_id):
     assert row.region.bottom <= viewport.bottom, diagnostic
 
 
+async def _await_visible_selection(page, expected_id):
+    """Wait until ``expected_id`` is selected, painted and in view, then assert it.
+
+    A key press moves the view model's selection at once. The row's selected
+    class and the scroll that reveals it come from later refreshes.
+    """
+
+    def visible() -> bool:
+        try:
+            _assert_visible_selection(page, expected_id)
+        except AssertionError:
+            return False
+        return True
+
+    await wait_until(visible, what=f"{expected_id} selected, painted and in view")
+    _assert_visible_selection(page, expected_id)
+
+
 async def test_real_arrows_keep_each_selected_run_visible_without_remount(mounted_runs):
     app, pilot, page, _fake = mounted_runs
     pane = page.query_one(JobRunsPane)
+    await _await_visible_selection(page, "audit-run-000")
     rows = tuple(pane.query(_JobRunRow))
-    _assert_visible_selection(page, "audit-run-000")
     for key, indices in [("down", range(1, 29)), ("up", range(27, -1, -1))]:
         for index in indices:
             await pilot.press(key)
             await drain_workers(app)
-            await pilot.pause()
-            _assert_visible_selection(page, f"audit-run-{index:03}")
+            await _await_visible_selection(page, f"audit-run-{index:03}")
             assert tuple(pane.query(_JobRunRow)) == rows
 
 

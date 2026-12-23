@@ -17,7 +17,8 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import PathRef
 from aws_tui.ui.widgets.pane import Pane
-from tests.helpers import wait_until
+from aws_tui.vm.file_manager.pane_vm import PaneState
+from tests.helpers import drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -43,6 +44,22 @@ async def _seed_local() -> InMemoryFS:
     return fs
 
 
+async def _await_seeded_listing(app: AwsTuiApp) -> None:
+    """Wait until the focused pane has listed the four seeded files.
+
+    The pane lists them in the content host's setup task after mount, so a fixed
+    number of pauses can read the pane before its entries exist.
+    """
+    await wait_until(
+        lambda: (
+            len(app.query(Pane)) == 2
+            and app.query(Pane).first().vm.state is PaneState.IDLE
+            and len(app.query(Pane).first().vm.filtered_entries) == 4
+        ),
+        what="the focused pane listed the seeded files",
+    )
+
+
 @pytest.mark.asyncio
 async def test_shift_arrow_extends_selection(
     app_context_factory: AppContextBuilder,
@@ -52,7 +69,7 @@ async def test_shift_arrow_extends_selection(
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await pilot.pause()
         # Press shift+down twice; expect marked count to climb.
         panes = list(app.query(Pane))
@@ -80,8 +97,7 @@ async def test_shift_arrow_toggles_only_the_row_being_left(
     ctx = app_context_factory(fs=local)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await _await_seeded_listing(app)
         panes = list(app.query(Pane))
         focused = panes[0]
         vm = focused.vm
@@ -147,8 +163,7 @@ async def test_pane_footer_summary_includes_selected_bytes(
     ctx = app_context_factory(fs=local)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await _await_seeded_listing(app)
         panes = list(app.query(Pane))
         focused = panes[0]
         # Mark the cursor row directly through the VM (avoids relying on
@@ -179,7 +194,7 @@ async def test_modifier_click_marks_the_row(
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+        await drain_workers(app)
         await pilot.pause()
         panes = list(app.query(Pane))
         focused = panes[0]
@@ -193,6 +208,15 @@ async def test_modifier_click_marks_the_row(
         # the click handler intentionally won't mark).
         target = next((row for row in rows if not row.entry_vm.is_parent_link), None)
         assert target is not None, "no markable entry row found"
+        # Rows are bound before layout places them; the click aims at the laid-out row.
+        await wait_until(
+            lambda: (
+                target.region.width > 1
+                and target
+                in app.get_widget_at(target.region.x + 1, target.region.y)[0].ancestors_with_self
+            ),
+            what="the target entry row is laid out under the pointer",
+        )
 
         click_landed = await pilot.click(
             target,

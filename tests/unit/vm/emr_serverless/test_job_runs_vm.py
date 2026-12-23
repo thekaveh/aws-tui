@@ -11,7 +11,7 @@ from vmx import NULL_DISPATCHER, ComponentVMOf, ConstructionStatus, Message, Mes
 from aws_tui.demo.in_memory_emr import DEMO_NOW
 from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import JobRunState, JobRunSummary
-from aws_tui.domain.filesystem import ProviderError
+from aws_tui.domain.filesystem import ProviderError, ProviderUnreachableError
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.emr_serverless.job_runs_vm import _ACTIVE_STATES, JobRunsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
@@ -478,6 +478,44 @@ async def test_load_more_error_suppresses_has_more_without_mutating_pager_token(
     assert vm._pager.current_token == token_before
     assert vm.has_more is False
     assert vm.error_text == "next page failed"
+
+
+@pytest.mark.asyncio
+async def test_load_more_failure_kind_is_kept_until_the_next_refresh() -> None:
+    """Credential recovery reads the failure kind; the pane state stays IDLE."""
+
+    class _PagingErrorClient(_InMemoryEmr):
+        fail_pages = True
+
+        async def list_job_runs_page(self, *args: object, **kwargs: object) -> object:
+            if self.fail_pages and kwargs.get("start_token") is not None:
+                raise ProviderUnreachableError("next page unreachable")
+            return await super().list_job_runs_page(*args, **kwargs)  # type: ignore[arg-type]
+
+    fake = _PagingErrorClient()
+    vm = JobRunsVM(client=fake, hub=MessageHub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 1
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r2", state=JobRunState.RUNNING)
+    vm.set_application("a1")
+    await vm.refresh()
+    assert vm.paging_failure_state is None
+
+    await vm.load_more()
+
+    assert vm.state is PaneState.IDLE
+    assert vm.paging_failure_state is PaneState.UNREACHABLE
+
+    await vm.refresh()
+
+    assert vm.paging_failure_state is None
+    await vm.load_more()
+    fake.fail_pages = False
+    vm.set_application(None)
+
+    assert vm.paging_failure_state is None
 
 
 @pytest.mark.asyncio

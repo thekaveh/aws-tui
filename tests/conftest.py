@@ -1,1 +1,52 @@
-"""Top-level pytest fixtures. Currently empty — tier-specific fixtures live in tests/<tier>/conftest.py."""
+"""Top-level pytest fixtures shared by every tier.
+
+Tier-specific fixtures live in ``tests/<tier>/conftest.py``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.helpers import HOST_AWS_ENVIRONMENT_VARIABLES
+
+_TESTS_ROOT = Path(__file__).parent
+
+# Tiers that start the whole app. Their tests write ``tmp_path / "aws-config"``
+# (and the credentials file) and expect the app to read it through the
+# ``AWS_CONFIG_FILE`` / ``AWS_SHARED_CREDENTIALS_FILE`` variables.
+_TIERS_WITH_PRIVATE_AWS_FILES = frozenset({"integration", "e2e"})
+
+
+@pytest.fixture(autouse=True)
+def _isolated_aws_environment(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep every test independent of the developer's AWS environment.
+
+    Every tier runs without the host's credential, profile and region
+    variables, so a fallback such as the ``us-east-1`` default region does not
+    change with ``AWS_DEFAULT_REGION`` on the machine that runs the suite, and
+    boto never asks the EC2 metadata service for credentials.
+
+    The integration and e2e tiers also get empty AWS config, credentials and
+    boto files in ``tmp_path``. Other tiers pass explicit paths, and three
+    extra files in their ``tmp_path`` would show up in directory listings.
+    """
+    for variable in HOST_AWS_ENVIRONMENT_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+    tier = request.path.relative_to(_TESTS_ROOT).parts[0]
+    if tier not in _TIERS_WITH_PRIVATE_AWS_FILES:
+        return
+    tmp_path: Path = request.getfixturevalue("tmp_path")
+    for variable, filename in (
+        ("AWS_CONFIG_FILE", "aws-config"),
+        ("AWS_SHARED_CREDENTIALS_FILE", "aws-credentials"),
+        ("BOTO_CONFIG", "boto-config"),
+    ):
+        path = tmp_path / filename
+        path.write_text("", encoding="utf-8")
+        monkeypatch.setenv(variable, str(path))

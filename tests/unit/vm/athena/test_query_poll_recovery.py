@@ -14,6 +14,7 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.query import QueryExecutionDetail, QueryExecutionRef, QueryState
 from aws_tui.vm.athena.query_vm import _MAX_PENDING_CLEANUP_REFS
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.athena.test_query_vm import (
     InMemoryAthena,
     _detail,
@@ -83,7 +84,7 @@ async def test_rerun_waits_for_original_stop_before_replacing_query() -> None:
         client.block_stop = True
 
         rerun = asyncio.create_task(vm.execute())
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert len(client.start_calls) == 1
         assert vm.execution_ref == original
@@ -180,7 +181,7 @@ async def test_input_close_during_rerun_stop_prevents_new_submission() -> None:
         await vm.execute()
         client.block_stop = True
         rerun = asyncio.create_task(vm.execute())
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         vm.close_input_admission()
         client.release_stop.set()
@@ -211,7 +212,7 @@ async def test_interrupted_rerun_stop_never_submits_replacement(interruption: st
         client.block_stop = True
         client.ignore_stop_cancellation = True
         rerun = asyncio.create_task(vm.execute())
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         execution = vm._execution_task
         assert execution is not None
 
@@ -260,7 +261,7 @@ async def test_lifecycle_during_rerun_retirement_prevents_replacement(
         original = vm.execution_ref
         client.block_stop = True
         rerun = asyncio.create_task(vm.execute())
-        await asyncio.wait_for(client.stop_started.wait(), timeout=1)
+        await asyncio.wait_for(client.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         transition_started = asyncio.Event()
 
         async def change_lifecycle() -> None:
@@ -271,7 +272,7 @@ async def test_lifecycle_during_rerun_retirement_prevents_replacement(
                 await vm.shutdown()
 
         changing = asyncio.create_task(change_lifecycle())
-        await asyncio.wait_for(transition_started.wait(), timeout=1)
+        await asyncio.wait_for(transition_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert vm.execution_ref == original
         assert len(client.start_calls) == 1
         client.release_stop.set()

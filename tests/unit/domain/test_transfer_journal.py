@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -38,60 +37,13 @@ def test_begin_returns_unique_16_hex_id(tmp_path: Path) -> None:
 
 def test_journal_file_is_jsonl(tmp_path: Path) -> None:
     j = TransferJournal(base_dir=tmp_path)
-    tid = j.begin(source_uri="src://a", destination_uri="dst://a", bytes_total=42)
-    j.record_part(tid, part_index=1, etag="e1", bytes_written=10)
-    j.record_part(tid, part_index=2, etag="e2", bytes_written=20)
-    j.record_part(tid, part_index=3, etag="e3", bytes_written=12)
+    tid = safe_begin(j)
+    j.mark_attempted(tid)
+    j.mark_destination(tid, destination_uri="s3://bucket/renamed")
 
     path = tmp_path / f"{tid}.jsonl"
     lines = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    assert len(lines) == 4
-    assert lines[0]["kind"] == "begin"
-    assert [ln["kind"] for ln in lines[1:]] == ["part", "part", "part"]
-
-
-def test_find_unfinished_returns_in_flight(tmp_path: Path) -> None:
-    j = TransferJournal(base_dir=tmp_path)
-    tid = j.begin(source_uri="s", destination_uri="d", bytes_total=100)
-    j.record_part(tid, part_index=1, etag="abc", bytes_written=50)
-    unfinished = j.find_unfinished()
-    assert len(unfinished) == 1
-    entry = unfinished[0]
-    assert entry.transfer_id == tid
-    assert entry.bytes_total == 100
-    assert entry.completed_parts == (1,)
-    assert entry.completed_etags == ("abc",)
-    assert not entry.finished
-    assert not entry.aborted
-
-
-def test_find_unfinished_excludes_finished(tmp_path: Path) -> None:
-    j = TransferJournal(base_dir=tmp_path)
-    tid = j.begin(source_uri="s", destination_uri="d")
-    j.record_part(tid, part_index=1, etag="e", bytes_written=10)
-    j.mark_finished(tid)
-    assert j.find_unfinished() == []
-
-
-def test_find_unfinished_excludes_aborted(tmp_path: Path) -> None:
-    j = TransferJournal(base_dir=tmp_path)
-    tid = j.begin(source_uri="s", destination_uri="d")
-    j.mark_aborted(tid)
-    assert j.find_unfinished() == []
-
-
-def test_find_unfinished_mixed(tmp_path: Path) -> None:
-    j = TransferJournal(base_dir=tmp_path)
-    a = j.begin(source_uri="sa", destination_uri="da")
-    b = j.begin(source_uri="sb", destination_uri="db")
-    c = j.begin(source_uri="sc", destination_uri="dc")
-    j.mark_finished(a)
-    # b is left in-flight
-    j.record_part(b, part_index=1, etag="e1", bytes_written=4)
-    j.mark_aborted(c)
-
-    unfinished = j.find_unfinished()
-    assert {e.transfer_id for e in unfinished} == {b}
+    assert [line["kind"] for line in lines] == ["begin", "attempted", "destination"]
 
 
 def test_purge_removes_file(tmp_path: Path) -> None:
@@ -112,34 +64,16 @@ def test_purge_missing_is_safe(tmp_path: Path) -> None:
     # everything (e.g. mis-globbing the base_dir) would still pass a
     # "doesn't raise" test.
     survivor = j.begin(source_uri="s", destination_uri="d")
-    pre = {e.transfer_id for e in j.find_unfinished()}
+    pre = sorted(tmp_path.glob("*.jsonl"))
     j.purge("deadbeefcafebabe")  # never existed
-    post = {e.transfer_id for e in j.find_unfinished()}
+    post = sorted(tmp_path.glob("*.jsonl"))
     assert pre == post
-    assert survivor in post
+    assert tmp_path / f"{survivor}.jsonl" in post
 
 
 def test_rejects_invalid_transfer_id_path(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="16 lowercase hexadecimal"):
         TransferJournal(base_dir=tmp_path).purge("../../outside")
-
-
-def test_replay_skips_embedded_id_that_does_not_match_filename(tmp_path: Path) -> None:
-    path = tmp_path / "0123456789abcdef.jsonl"
-    path.write_text(
-        json.dumps(
-            {
-                "kind": "begin",
-                "transfer_id": "fedcba9876543210",
-                "source_uri": "s",
-                "destination_uri": "d",
-                "ts": "2026-01-01T00:00:00+00:00",
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    assert TransferJournal(base_dir=tmp_path).find_unfinished() == []
 
 
 def test_base_dir_is_created_when_missing(tmp_path: Path) -> None:
@@ -193,60 +127,24 @@ def test_journal_file_is_created_with_private_mode_on_posix(
 
 
 def test_corrupt_file_is_skipped(tmp_path: Path) -> None:
-    """A malformed jsonl file should not blow up find_unfinished."""
-    (tmp_path / "bogus.jsonl").write_text("not json at all\n", encoding="utf-8")
+    """A malformed jsonl file should not blow up load_history."""
     j = TransferJournal(base_dir=tmp_path)
-    # Should not raise.
-    assert j.find_unfinished() == []
+    good = safe_begin(j)
+    (tmp_path / "0123456789abcdef.jsonl").write_text("not json at all\n", encoding="utf-8")
+
+    assert [record.id for record in j.load_history()] == [good]
 
 
 @pytest.mark.parametrize("record", [None, [], "text", 42])
 def test_valid_json_non_object_record_is_skipped(tmp_path: Path, record: object) -> None:
+    j = TransferJournal(base_dir=tmp_path)
+    good = safe_begin(j)
     (tmp_path / "0123456789abcdef.jsonl").write_text(
         json.dumps(record) + "\n",
         encoding="utf-8",
     )
 
-    assert TransferJournal(base_dir=tmp_path).find_unfinished() == []
-
-
-def test_malformed_part_field_type_is_skipped(tmp_path: Path) -> None:
-    journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
-    path = tmp_path / f"{transfer_id}.jsonl"
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"kind": "part", "part_index": [], "etag": "e"}) + "\n")
-
-    assert journal.find_unfinished() == []
-
-
-def test_replay_preserves_valid_records_before_torn_trailing_line(tmp_path: Path) -> None:
-    j = TransferJournal(base_dir=tmp_path)
-    tid = j.begin(source_uri="s", destination_uri="d", bytes_total=10)
-    path = tmp_path / f"{tid}.jsonl"
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write('{"kind":"part"')
-
-    [entry] = j.find_unfinished()
-
-    assert entry.transfer_id == tid
-    assert entry.bytes_total == 10
-
-
-def test_replay_preserves_upload_id_and_bytes_total(tmp_path: Path) -> None:
-    j = TransferJournal(base_dir=tmp_path)
-    tid = j.begin(
-        source_uri="local:///tmp/a",
-        destination_uri="s3://bkt/key",
-        bytes_total=12345,
-        upload_id="UP123",
-    )
-    [entry] = j.find_unfinished()
-    assert entry.transfer_id == tid
-    assert entry.upload_id == "UP123"
-    assert entry.bytes_total == 12345
-    assert entry.source_uri == "local:///tmp/a"
-    assert entry.destination_uri == "s3://bkt/key"
+    assert [entry.id for entry in j.load_history()] == [good]
 
 
 def test_domain_transfer_journal_does_not_import_infra_layer() -> None:
@@ -255,109 +153,21 @@ def test_domain_transfer_journal_does_not_import_infra_layer() -> None:
     assert "import aws_tui.infra" not in source
 
 
-def test_find_unfinished_skips_an_unreadable_journal(tmp_path: Path) -> None:
-    """An unreadable journal must not abort the whole scan.
-
-    `_iter_jsonl` opens each file lazily during replay, so a journal removed by
-    a second instance between `glob()` and the read — or one failing with
-    EACCES/EIO — raised out of the loop. That contradicts the handler's own
-    documented contract of skipping a bad journal and letting the caller decide.
-    """
+def test_load_history_skips_an_unreadable_journal(tmp_path: Path) -> None:
+    """An unreadable journal must not abort the whole scan."""
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("needs POSIX permissions that apply to this user")
     journal = TransferJournal(base_dir=tmp_path)
-    good = journal.begin(
-        source_uri="s3://bucket/object",
-        destination_uri="file:///tmp/object",
-        bytes_total=1,
-    )
-    unreadable = tmp_path / f"{good[:-4]}beef.jsonl"
-    shutil.copy(tmp_path / f"{good}.jsonl", unreadable)
+    good = safe_begin(journal)
+    unreadable = tmp_path / f"{safe_begin(journal)}.jsonl"
     unreadable.chmod(0o000)
 
     try:
-        entries = journal.find_unfinished()
+        records = journal.load_history()
     finally:
         unreadable.chmod(0o600)
 
-    assert [entry.transfer_id for entry in entries] == [good]
-
-
-def _append_marker_without_purging(journal: TransferJournal, transfer_id: str, kind: str) -> None:
-    """Reproduce the crash window: the terminal marker is on disk, the purge
-    never ran. ``mark_finished``/``mark_aborted`` append and then immediately
-    purge, so tests that call them assert on an EMPTY directory and the replay
-    path they are named for never executes."""
-    journal._append(transfer_id, {"kind": kind, "ts": "2026-09-04T00:00:00+00:00"})
-
-
-def test_replay_skips_a_journal_whose_finished_marker_survived_a_crash(
-    tmp_path: Path,
-) -> None:
-    """The on-disk `finished` marker must be honoured by replay.
-
-    This is the crash-safety contract the write-then-unlink ordering exists
-    for: a crash between the append and the purge leaves the file behind, and
-    replay must read the marker and NOT offer the transfer as resumable.
-    Neutralising either the `finished = True` assignment or the filter's
-    `entry.finished` operand survived the whole suite, because the existing
-    exclusion tests call `mark_finished`, which purges — they assert on an
-    empty directory.
-    """
-    journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
-    journal.record_part(transfer_id, part_index=1, etag="e", bytes_written=10)
-    _append_marker_without_purging(journal, transfer_id, "finished")
-    assert journal._path_for(transfer_id).exists(), "precondition: the file survived"
-
-    assert journal.find_unfinished() == [], (
-        "a transfer whose finished marker is on disk was offered for resume"
-    )
-
-
-def test_replay_skips_a_journal_whose_aborted_marker_survived_a_crash(
-    tmp_path: Path,
-) -> None:
-    journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
-    _append_marker_without_purging(journal, transfer_id, "aborted")
-
-    assert journal.find_unfinished() == []
-
-
-def test_replay_still_surfaces_a_genuinely_unfinished_journal(tmp_path: Path) -> None:
-    """Positive control: no terminal marker on disk means resumable."""
-    journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
-    journal.record_part(transfer_id, part_index=1, etag="e", bytes_written=10)
-
-    unfinished = journal.find_unfinished()
-    assert [entry.transfer_id for entry in unfinished] == [transfer_id]
-    assert unfinished[0].completed_parts == (1,)
-
-
-def test_a_corrupt_line_mid_journal_does_not_hide_a_later_terminal_marker(
-    tmp_path: Path,
-) -> None:
-    """Only a torn FINAL line is tolerated; corruption mid-file must not
-    truncate replay.
-
-    With the tolerance widened to any corrupt line, a journal holding a torn
-    `part` record followed by a good `aborted` marker replayed as UNFINISHED —
-    offering a resume for a transfer the user aborted. The current behaviour
-    skips the unreadable file entirely (the earlier skip-unreadable fix), which
-    surfaces nothing rather than something wrong.
-    """
-    journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
-    _append_marker_without_purging(journal, transfer_id, "aborted")
-    path = journal._path_for(transfer_id)
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    # Corrupt the middle: tear the part record but KEEP its newline.
-    lines.insert(1, '{"kind":"part","part_index":1,"etag":"TORN\n')
-    path.write_text("".join(lines), encoding="utf-8")
-
-    assert journal.find_unfinished() == [], (
-        "a corrupt mid-file line hid the aborted marker and offered a resume"
-    )
+    assert [record.id for record in records] == [good]
 
 
 def test_directory_fsync_happens_on_creation_and_only_on_creation(
@@ -384,13 +194,13 @@ def test_directory_fsync_happens_on_creation_and_only_on_creation(
     monkeypatch.setattr(tj_module, "_fsync_directory", recording)
 
     journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
+    transfer_id = safe_begin(journal)
     assert len(directory_syncs) == 1, (
         "the new journal's directory entry was not made durable on creation"
     )
 
-    journal.record_part(transfer_id, part_index=1, etag="e", bytes_written=10)
-    journal.record_part(transfer_id, part_index=2, etag="f", bytes_written=10)
+    journal.mark_attempted(transfer_id)
+    journal.mark_destination(transfer_id, destination_uri="s3://bucket/renamed")
     assert len(directory_syncs) == 1, (
         f"{len(directory_syncs) - 1} extra directory fsyncs on appends — the "
         "per-append cost the creation flag exists to avoid is back"
@@ -556,8 +366,21 @@ def test_failed_summary_write_leaves_recoverable_attempt(
 
 def test_new_recovery_skips_legacy_and_unverifiable_descriptors(tmp_path: Path) -> None:
     journal = TransferJournal(base_dir=tmp_path)
-    legacy = journal.begin(
-        source_uri="s3://bucket/legacy", destination_uri="file:///tmp/a", upload_id="secret-mpu"
+    # An older version wrote multipart upload ids into legacy diagnostic journals.
+    (tmp_path / "0123456789abcdef.jsonl").write_text(
+        json.dumps(
+            {
+                "kind": "begin",
+                "transfer_id": "0123456789abcdef",
+                "source_uri": "s3://bucket/legacy",
+                "destination_uri": "file:///tmp/a",
+                "bytes_total": None,
+                "upload_id": "secret-mpu",
+                "ts": "2026-06-13T23:45:11+00:00",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
     )
     valid = safe_begin(journal)
     invalid = safe_begin(journal)
@@ -565,7 +388,6 @@ def test_new_recovery_skips_legacy_and_unverifiable_descriptors(tmp_path: Path) 
     value = json.loads(path.read_text())
     value["descriptor"]["source_connection"]["fingerprint"] = "https://secret-endpoint"
     path.write_text(json.dumps(value) + "\n")
-    assert {entry.transfer_id for entry in journal.find_unfinished()} == {legacy, valid, invalid}
     assert [record.id for record in journal.load_history()] == [valid]
     assert "secret-mpu" not in repr(journal.load_history())
 
@@ -590,7 +412,6 @@ def test_journal_symlink_never_written_read_or_purged(tmp_path: Path) -> None:
     target.unlink()
     target.symlink_to(outside)
     assert journal.load_history() == ()
-    assert journal.find_unfinished() == []
     with pytest.raises((ValueError, OSError)):
         journal.mark_attempted(transfer_id)
     journal.purge(transfer_id)
@@ -616,9 +437,13 @@ def test_terminal_summary_does_not_copy_multipart_or_exception_secrets(tmp_path:
         source_uri=descriptor.source_uri,
         destination_uri=descriptor.destination_uri or "",
         bytes_total=descriptor.bytes_total,
-        upload_id="SEEDED_MULTIPART_SECRET",
         descriptor=descriptor,
     )
+    # An older version wrote the multipart upload id into the begin line.
+    path = tmp_path / f"{transfer_id}.jsonl"
+    begin = json.loads(path.read_text())
+    begin["upload_id"] = "SEEDED_MULTIPART_SECRET"
+    path.write_text(json.dumps(begin) + "\n")
     journal.mark_attempted(transfer_id)
     with pytest.raises(ValueError, match="invalid status"):
         journal.mark_terminal(
@@ -659,17 +484,6 @@ def test_recovery_skips_recursive_json_without_losing_valid_entry(tmp_path: Path
     assert [record.id for record in journal.load_history()] == [good]
 
 
-def test_legacy_diagnostic_replay_still_streams_large_journals(tmp_path: Path) -> None:
-    journal = TransferJournal(base_dir=tmp_path)
-    transfer_id = journal.begin(source_uri="s", destination_uri="d")
-    journal.record_part(transfer_id, part_index=1, etag="e" * 65537, bytes_written=1)
-    [entry] = journal.find_unfinished()
-    assert entry.transfer_id == transfer_id
-    assert entry.completed_parts == (1,)
-    assert entry.completed_etags == ("e" * 65537,)
-    assert journal.load_history() == ()
-
-
 def test_safe_journal_preserves_literal_paths_through_attempt_and_terminal(tmp_path: Path) -> None:
     literal = "a?question#hash%2F%25 [brackets] spaces.txt"
     descriptor = replace(
@@ -693,7 +507,7 @@ def test_safe_journal_preserves_literal_paths_through_attempt_and_terminal(tmp_p
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes unavailable")
-@pytest.mark.parametrize("reader", ["load_history", "find_unfinished"])
+@pytest.mark.parametrize("reader", ["load_history"])
 def test_fifo_journal_is_skipped_with_a_bounded_scan(tmp_path: Path, reader: str) -> None:
     journal = TransferJournal(base_dir=tmp_path)
     good = safe_begin(journal)
@@ -704,7 +518,7 @@ from pathlib import Path
 from aws_tui.domain.transfer_journal import TransferJournal
 journal = TransferJournal(base_dir=Path(sys.argv[1]))
 entries = getattr(journal, sys.argv[2])()
-ids = [entry.id if sys.argv[2] == 'load_history' else entry.transfer_id for entry in entries]
+ids = [entry.id for entry in entries]
 assert ids == [sys.argv[3]]
 """
     child = subprocess.Popen(
@@ -739,7 +553,7 @@ from pathlib import Path
 from aws_tui.domain.transfer_journal import TransferJournal
 journal = TransferJournal(base_dir=Path(sys.argv[1]))
 try:
-    journal.record_part(sys.argv[2], part_index=1, etag='etag', bytes_written=1)
+    journal._append(sys.argv[2], {'kind': 'attempted', 'ts': '2026-06-13T23:45:11+00:00'})
 except (ValueError, OSError):
     pass
 else:
@@ -787,7 +601,7 @@ def test_append_nonblocking_guard_handles_fifo_replacement_after_precheck(
 
     monkeypatch.setattr(os, "open", replace_before_open)
     with pytest.raises(OSError, match=os.strerror(errno.ENXIO)) as refused:
-        journal.record_part(transfer_id, part_index=1, etag="etag", bytes_written=1)
+        journal._append(transfer_id, {"kind": "attempted", "ts": "2026-06-13T23:45:11+00:00"})
     assert refused.value.errno == errno.ENXIO
     assert stat.S_ISFIFO(target.stat().st_mode)
 
@@ -810,7 +624,6 @@ def test_destination_intent_is_durable_before_terminal_summary(tmp_path):
     restarted = TransferJournal(base_dir=tmp_path)
     assert restarted.load_history()[0].destination_uri == "/effective (1)"
     assert restarted.load_history()[0].publication == "possibly_published"
-    assert restarted.find_unfinished()[0].destination_uri == "/effective (1)"
     restarted.mark_destination(tid, destination_uri="/effective (2)")
     restarted.mark_terminal(tid, status="completed", bytes_done=3, bytes_total=3)
     assert restarted.load_history()[0].destination_uri == "/effective (2)"
@@ -849,7 +662,7 @@ def test_destination_intent_refuses_to_exceed_safe_metadata_bound(tmp_path):
     assert journal.load_history()[0].id == tid
 
 
-@pytest.mark.parametrize("operation", ["append", "replay"])
+@pytest.mark.parametrize("operation", ["append", "read"])
 @pytest.mark.parametrize("already_closed", [False, True])
 def test_fdopen_construction_preserves_original_error(
     tmp_path, monkeypatch, operation, already_closed
@@ -865,7 +678,7 @@ def test_fdopen_construction_preserves_original_error(
     descriptors = []
 
     def fail_construction(fd, mode, *args, **kwargs):
-        if mode == ("a" if operation == "append" else "r"):
+        if mode == ("a" if operation == "append" else "rb"):
             descriptors.append(fd)
             # Inject the documented late-close state, not a native allocation failure.
             if already_closed:
@@ -877,9 +690,9 @@ def test_fdopen_construction_preserves_original_error(
 
     def invoke_operation():
         if operation == "append":
-            journal.record_part(tid, part_index=1, etag="distinct", bytes_written=3)
+            journal._append(tid, {"kind": "attempted", "ts": "2026-06-13T23:45:11+00:00"})
         else:
-            journal.find_unfinished()
+            journal.load_history()
 
     with pytest.raises(MemoryError) as caught:
         invoke_operation()
@@ -985,3 +798,78 @@ def test_a_part_stamped_before_the_begin_keeps_the_record_readable(tmp_path: Pat
 
     assert record is not None
     assert record.updated_at == started.started_at
+
+
+def test_a_recorded_overwrite_backup_keeps_the_journal_readable_and_settles(
+    tmp_path: Path,
+) -> None:
+    """Backup records must not turn a journal into unreadable metadata.
+
+    Recovery skips a journal with an unknown line, and the terminal summary needs the
+    journal to be readable, so both new line kinds are part of the current schema.
+    """
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    journal.mark_attempted(tid)
+    journal.mark_backup(
+        tid,
+        destination="/data/report.csv",
+        backup="/data/.aws-tui-backup-" + "0" * 32,
+        stage="/data/.aws-tui-stage-" + "1" * 32,
+    )
+
+    [record] = journal.load_history()
+    assert record.id == tid
+    assert record.publication == "possibly_published"
+    [backup] = journal.interrupted_backups()
+    assert backup.transfer_id == tid
+    assert backup.destination == Path("/data/report.csv")
+    assert backup.backup == Path("/data/.aws-tui-backup-" + "0" * 32)
+    assert backup.stage == Path("/data/.aws-tui-stage-" + "1" * 32)
+    assert backup.pid == os.getpid()
+
+    journal.mark_backup_checked(tid, backup="/data/.aws-tui-backup-" + "0" * 32, outcome="kept")
+
+    assert journal.interrupted_backups() == ()
+    [record] = journal.load_history()
+    assert record.id == tid
+    journal.mark_terminal(tid, status="failed")
+    assert journal.load_history()[0].status == "failed"
+
+
+def test_backup_records_of_a_legacy_journal_are_found_too(tmp_path: Path) -> None:
+    """Folder uploads and version transfers keep only a diagnostic journal; a backup matters there too."""
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = journal.begin(source_uri="s3://bucket/key", destination_uri="/data/key")
+    journal.mark_backup(tid, destination="/data/key", backup="/data/.aws-tui-backup-" + "a" * 32)
+
+    [backup] = journal.interrupted_backups()
+
+    assert backup.stage is None
+    assert journal.load_history() == ()
+
+
+def test_malformed_backup_records_are_skipped(tmp_path: Path) -> None:
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    for line in (
+        {"kind": "backup", "destination": "/d", "backup": 7, "pid": 1},
+        {"kind": "backup", "destination": "/d", "backup": "/b", "pid": "1"},
+        {"kind": "backup", "destination": "/d", "backup": "/b"},
+    ):
+        journal._append(tid, {**line, "ts": "2026-06-13T23:45:11+00:00"})
+    (tmp_path / "0123456789abcdef.jsonl").write_text("not json\n", encoding="utf-8")
+
+    assert journal.interrupted_backups() == ()
+
+
+def test_a_backup_record_refuses_to_exceed_the_metadata_bound(tmp_path: Path) -> None:
+    journal = TransferJournal(base_dir=tmp_path)
+    tid = safe_begin(journal)
+    path = tmp_path / f"{tid}.jsonl"
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="metadata size limit"):
+        journal.mark_backup(tid, destination="/" + "d" * 70_000, backup="/b")
+
+    assert path.read_bytes() == before

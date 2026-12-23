@@ -15,7 +15,12 @@ from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.config_store import ConfigStore
 from aws_tui.infra.keychain import InMemoryKeychain, app_keychain_service
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
-from tests.helpers import DEFAULT_DRAIN_TIMEOUT_SECONDS, drain_workers, wait_until
+from tests.helpers import (
+    DEFAULT_DRAIN_TIMEOUT_SECONDS,
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    wait_until,
+)
 
 _MINIO_LOCAL_TOML = (
     "[connections.minio-local]\n"
@@ -57,9 +62,7 @@ async def _await_boot(pilot: object, app: object) -> None:
     then exercises. Their contents have dedicated assertions elsewhere in
     this module; interaction tests operate after startup notices are cleared.
     """
-    await app.workers.wait_for_complete(  # type: ignore[attr-defined]
-        list(app.workers._workers)  # type: ignore[attr-defined]
-    )
+    await drain_workers(app)
     await pilot.pause()  # type: ignore[attr-defined]
     stack = app.app_ctx.root_vm.chrome.toast_stack  # type: ignore[attr-defined]
     for toast in tuple(stack.toasts):
@@ -73,8 +76,36 @@ async def _await_boot(pilot: object, app: object) -> None:
     await pilot.pause()  # type: ignore[attr-defined]
 
 
+async def _await_fallback_panes(app: AwsTuiApp) -> None:
+    """Wait until both panes of the mounted DualPane have listed and painted.
+
+    The boot chain ends by mounting a DualPane whose pane VMs list in the content
+    host's setup task. That task is not a Textual worker, so ``drain_workers`` does
+    not cover it, and each pane paints its rows from a later refresh. A failed or
+    empty listing also settles the wait, so the caller's assertions, not this
+    wait, report what the panes show.
+    """
+    from aws_tui.ui.widgets.pane import EntryRow, Pane
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    setup_task = app.app_ctx.root_vm.content_host._setup_task
+    if setup_task is not None and not setup_task.done():
+        await setup_task
+
+    def pane_settled(pane: Pane) -> bool:
+        vm = pane.vm
+        if vm.state is PaneState.IDLE:
+            return bool(vm.entries) and len(pane.query(EntryRow)) > 0
+        return vm.state is not PaneState.LOADING
+
+    await wait_until(
+        lambda: len(app.query(Pane)) == 2 and all(pane_settled(pane) for pane in app.query(Pane)),
+        what="both panes listed their folders and painted the rows",
+    )
+
+
 async def _await_content_mount(app: AwsTuiApp, expected_id: str) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task
     if setup_task is not None and not setup_task.done():
         await setup_task
@@ -541,9 +572,7 @@ async def test_delete_via_confirm_removes_from_toml(tmp_path: Path) -> None:
         async with app.run_test() as pilot:
             await _await_boot(pilot, app)
             await pilot.press("comma")
-            await app.workers.wait_for_complete(  # type: ignore[attr-defined]
-                list(app.workers._workers)  # type: ignore[attr-defined]
-            )
+            await drain_workers(app)
             await pilot.pause()
             await pilot.click("#delete-0")
             await wait_until(
@@ -671,7 +700,7 @@ async def test_settings_selection_during_boot_replays_after_boot_mount(
 
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await asyncio.wait_for(started.wait(), timeout=2.0)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             from aws_tui.ui.widgets.dual_pane import DualPane
             from aws_tui.ui.widgets.settings_view import SettingsView
@@ -747,7 +776,7 @@ async def test_settings_selection_during_boot_mounts_without_waiting_for_boot_ch
 
     try:
         async with app.run_test(size=(120, 40)) as pilot:
-            await asyncio.wait_for(started.wait(), timeout=2.0)
+            await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             from aws_tui.ui.widgets.dual_pane import DualPane
             from aws_tui.ui.widgets.settings_view import SettingsView
@@ -766,9 +795,7 @@ async def test_settings_selection_during_boot_mounts_without_waiting_for_boot_ch
             finally:
                 release.set()
                 with contextlib.suppress(Exception):
-                    await app.workers.wait_for_complete(  # type: ignore[attr-defined]
-                        list(app.workers._workers)  # type: ignore[attr-defined]
-                    )
+                    await drain_workers(app)
     finally:
         with contextlib.suppress(Exception):
             _dispose(ctx)
@@ -1168,7 +1195,7 @@ async def test_delayed_mount_recovery_does_not_overwrite_newer_content(
                 app.query_one("#content-host"),
                 FailingReplacement("failing", id="delayed-failure"),
             )
-            await asyncio.wait_for(recovery_started.wait(), timeout=1)
+            await asyncio.wait_for(recovery_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
             await app._replace_content_widget(
                 app.query_one("#content-host"),
@@ -1360,8 +1387,7 @@ async def test_boot_chain_with_mixed_failures_populates_both_panes(tmp_path: Pat
     try:
         async with app.run_test() as pilot:
             await _await_boot(pilot, app)
-            for _ in range(5):
-                await pilot.pause()
+            await _await_fallback_panes(app)
 
             dual_vm = ctx.root_vm.content_host.current
             assert dual_vm is not None
@@ -1437,13 +1463,7 @@ async def test_boot_chain_local_fallback_populates_both_panes(tmp_path: Path) ->
     try:
         async with app.run_test() as pilot:
             await _await_boot(pilot, app)
-            # Give the background setup tasks a couple of ticks
-            # (LocalFS.list is microseconds but the setup task is
-            # dispatched via ``asyncio.create_task`` so it has to
-            # yield through the event loop first).
-            await pilot.pause()
-            await pilot.pause()
-            await pilot.pause()
+            await _await_fallback_panes(app)
 
             dual_vm = ctx.root_vm.content_host.current
             assert dual_vm is not None
@@ -1524,14 +1544,10 @@ async def test_settings_to_s3_toggle_retries_then_falls_back_to_local(
             from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
 
             ctx.root_vm.services_menu.switch_service_command.execute(SETTINGS_NAV_ID)
-            await app.workers.wait_for_complete(  # type: ignore[attr-defined]
-                list(app.workers._workers)  # type: ignore[attr-defined]
-            )
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("s3")
-            await app.workers.wait_for_complete(  # type: ignore[attr-defined]
-                list(app.workers._workers)  # type: ignore[attr-defined]
-            )
+            await drain_workers(app)
             await pilot.pause()
 
             host = pilot.app.query_one("#content-host")
@@ -1605,9 +1621,7 @@ async def test_boot_chain_narrates_failure_then_local_fallback(tmp_path: Path) -
             # boot-* toasts so test interactions aren't covered by
             # them, but here we want to inspect those exact toasts
             # before they're dismissed.
-            await app.workers.wait_for_complete(  # type: ignore[attr-defined]
-                list(app.workers._workers)  # type: ignore[attr-defined]
-            )
+            await drain_workers(app)
             await pilot.pause()
 
             stack = ctx.root_vm.chrome.toast_stack

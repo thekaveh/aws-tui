@@ -14,15 +14,22 @@ from aws_tui.domain.emr_serverless import (
     ApplicationState,
     ApplicationSummary,
     JobRunState,
+    JobRunSummary,
 )
-from aws_tui.domain.filesystem import ProviderUnreachableError
+from aws_tui.domain.filesystem import (
+    AuthRequiredError,
+    PermissionDeniedError,
+    ProviderError,
+    ProviderUnreachableError,
+)
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.emr_serverless.service import EmrServerlessService
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.emr_serverless.job_run_logs_vm import LogsState
-from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
+from aws_tui.vm.emr_serverless.page_vm import EmrCredentialRecoverySnapshot, EmrServerlessPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.service_source_vm import SelectionScope, ServiceSelectionStore
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
 def _make(
@@ -84,6 +91,140 @@ async def test_credential_recovery_restores_a_selected_run_that_the_state_filter
     for vm in (candidate, page):
         await vm.shutdown()
         vm.dispose()
+
+
+_READ_FAILURES = pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (AuthRequiredError("expired"), PaneState.AUTH_REQUIRED),
+        (PermissionDeniedError("denied"), PaneState.FORBIDDEN),
+        (ProviderUnreachableError("network blip"), PaneState.UNREACHABLE),
+    ],
+    ids=["auth", "forbidden", "unreachable"],
+)
+
+
+async def _recovery_snapshot_for_run(
+    fake: _InMemoryEmr, run_id: str
+) -> EmrCredentialRecoverySnapshot:
+    page, _ = _make(fake=fake)
+    await page.setup()
+    await page.select_job_run(run_id)
+    snapshot = page.export_credential_recovery_snapshot()
+    assert (snapshot.application_id, snapshot.job_run_id) == ("a1", run_id)
+    await page.shutdown()
+    page.dispose()
+    return snapshot
+
+
+@_READ_FAILURES
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_returns_typed_applications_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+) -> None:
+    """A failed application re-read gave a bare ERROR, so the user got generic guidance."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+
+    async def fail_list_applications() -> list[ApplicationSummary]:
+        raise error
+
+    monkeypatch.setattr(fake, "list_applications", fail_list_applications)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
+@_READ_FAILURES
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_returns_typed_job_runs_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+) -> None:
+    """A failed job-runs re-read gave a bare ERROR, so the user got generic guidance."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+
+    async def fail_list_job_runs_page(
+        application_id: str, **_kwargs: object
+    ) -> tuple[list[JobRunSummary], str | None]:
+        raise error
+
+    monkeypatch.setattr(fake, "list_job_runs_page", fail_list_job_runs_page)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
+@_READ_FAILURES
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_returns_typed_job_runs_paging_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+) -> None:
+    """A failed read of a later runs page gave a bare ERROR, so the user got generic guidance."""
+    fake = _InMemoryEmr()
+    fake.page_size = 1
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r-old", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r-new", state=JobRunState.SUCCESS)
+    page, _ = _make(fake=fake)
+    await page.setup()
+    await page.load_more_job_runs()
+    target = next(run.job_run_id for run in page.job_runs.runs[1:])
+    await page.select_job_run(target)
+    snapshot = page.export_credential_recovery_snapshot()
+    await page.shutdown()
+    page.dispose()
+    original = fake.list_job_runs_page
+
+    async def fail_later_pages(
+        application_id: str, *, start_token: str | None = None, **kwargs: object
+    ) -> tuple[list[JobRunSummary], str | None]:
+        if start_token is not None:
+            raise error
+        return await original(application_id, start_token=start_token, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(fake, "list_job_runs_page", fail_later_pages)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_reports_a_vanished_run_as_error() -> None:
+    """A run that is gone after a successful re-read is not a credential failure."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(
+        replace(snapshot, job_run_id="r-gone"), "runs"
+    )
+
+    assert state is PaneState.ERROR
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
 
 
 @pytest.mark.asyncio
@@ -327,7 +468,7 @@ async def test_overlapping_run_selections_keep_latest_log_target(
 
     monkeypatch.setattr(fake, "get_job_run", delayed_get)
     first = asyncio.create_task(page.select_job_run("r1"))
-    await asyncio.wait_for(first_started.wait(), timeout=1)
+    await asyncio.wait_for(first_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     await page.select_job_run("r2")
     release_first.set()
     await first
@@ -355,7 +496,7 @@ async def test_shutdown_cancels_and_drains_owned_setup_operation(
 
     monkeypatch.setattr(fake, "list_applications", blocked_list)
     setup = asyncio.create_task(page.setup())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await page.shutdown()
     await setup
@@ -384,7 +525,7 @@ async def test_shutdown_cancels_and_drains_owned_detail_refresh(
 
     monkeypatch.setattr(fake, "get_job_run", blocked_get)
     refresh = asyncio.create_task(page.refresh_job_run_detail())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await page.shutdown()
     await refresh
@@ -412,7 +553,7 @@ async def test_shutdown_cancels_and_drains_owned_pagination(
 
     monkeypatch.setattr(page.job_runs, "load_more", blocked_load_more)
     load_more = asyncio.create_task(page.load_more_job_runs())
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
     await page.shutdown()
     await load_more
@@ -910,17 +1051,17 @@ async def test_shutdown_waits_for_the_detail_read_cleanup(
     refresh = asyncio.create_task(page.refresh_job_run_detail())
     shutdown = None
     try:
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if provider_cancels:
-            await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+            await asyncio.wait_for(cleanup_entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if retarget:
             page.job_run_detail.set_target("a1", "r2")
-            await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+            await asyncio.wait_for(cleanup_entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await asyncio.wait_for(asyncio.shield(refresh), timeout=1)
             assert not done.is_set()
 
         shutdown = asyncio.create_task(page.shutdown())
-        await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+        await asyncio.wait_for(cleanup_entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         completed, _ = await asyncio.wait((shutdown,), timeout=0.05)
         assert not completed, "shutdown returned before detail read cleanup finished"
         assert not done.is_set()
@@ -934,7 +1075,7 @@ async def test_shutdown_waits_for_the_detail_read_cleanup(
         if shutdown is None:
             shutdown = asyncio.create_task(page.shutdown())
         await asyncio.gather(shutdown, refresh, return_exceptions=True)
-        await asyncio.wait_for(finished.wait(), timeout=1)
+        await asyncio.wait_for(finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         page.dispose()
         fake.dispose()
 

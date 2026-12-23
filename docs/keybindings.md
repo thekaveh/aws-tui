@@ -128,8 +128,9 @@ focused editable widget can consume text first.
 | State filter chips | `1` `2` `3` `4` `5` | Multi-select toggles, one chip per state in this key order: `SUCCESS` / `RUNNING` / `PENDING` / `FAILED` / `CANCELLED`. Source of truth: ``_KEY_TO_STATE`` in ``ui/widgets/emr_serverless/job_runs_pane.py``. The transient pre-terminal states `SUBMITTED` / `SCHEDULED` / `QUEUED` / `CANCELLING` are NOT chip-filterable — they always render (they're members of the initial all-on default filter set and have no toggle key). |
 | Cursor up / down | `↑` `↓` (also `k` / `j`) | Moves the LEFT-pane row cursor; master-detail follows the cursor (the RIGHT pane re-loads on every cursor move, not only on `Enter`). |
 | Scroll run details | `↑` / `↓`, `k` / `j`, `PageUp` / `PageDown`, `Home` / `End` | Focus detail with `Tab` from runs. Scroll lines, pages, or to the content boundaries without changing the selected run. |
+| Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. |
 | Select run (explicit) | `Enter` | Re-emits `RunSelected` for the cursor row. |
-| Refresh | `r` | Forces an immediate poll on the active pane (apps if LEFT focused on the picker, runs if LEFT focused on the runs list, detail if RIGHT focused). |
+| Refresh | `r` | Forces an immediate poll on the active pane (runs if LEFT focused on the runs list, detail if RIGHT focused). |
 | Open EMR dashboard | `U` (`Shift+U`) | `emr.dashboard.open`: review the selected Spark/Hive run and options, then choose Open or Copy. |
 | Copy EMR dashboard link | `Alt+U` | `emr.dashboard.copy`: open the same review with Copy focused; fetch a fresh link after acceptance. |
 | New Spark job | `Shift+N` (`N`) | `emr.new_job`: open a blank edit/review form for the selected Spark application, including applications with no runs |
@@ -181,7 +182,7 @@ same size.
 | Copy selected table reference | `y` | Runs `glue.copy_table_ref`. The canonical, fully quoted identifier and its source identity are retained in the authoritative typed in-app clipboard. The OS clipboard write then goes through the single app-level writer. Its toast names the channel that actually accepted the text and never reports an unacknowledged OSC 52 write as a copy. |
 | Open selected table location in S3 | `:` / `Ctrl+K`, then **Open table location in S3** | `glue.open_s3_location` is palette-only and absent from `KeymapStore.DEFAULT_BINDINGS`. It preserves the exact Glue connection name and region; malformed or missing locations do not navigate. |
 | Query selected table in Athena | `Shift+Q` (`Q`) or `:` / `Ctrl+K`, then **Query table in Athena** | Runs `glue.query_in_athena` for a visible selected Glue table. It opens Athena, resolves the exact catalog/database request context, and prefills the quoted `SELECT * FROM "database"."table" LIMIT 5`; it does not execute the query. |
-| Query selected Iceberg snapshot in Athena | `Shift+V` (`V`), `:` / `Ctrl+K`, then **Query Iceberg snapshot in Athena**, or the Iceberg time-travel button | Runs `glue.time_travel_in_athena` only for a visible selected snapshot on the Snapshots tab. It opens Athena with the same exact source and bounded SQL plus `FOR VERSION AS OF <snapshot-id>` before `LIMIT 5`; it does not execute the query. |
+| Query selected Iceberg snapshot in Athena | `Shift+V` (`V`), `:` / `Ctrl+K`, then **Query Iceberg snapshot in Athena**, or the Iceberg time-travel button | Runs `glue.time_travel_in_athena` only for a visible selected snapshot on the **Snaps** (snapshots) tab. It opens Athena with the same exact source and bounded SQL plus `FOR VERSION AS OF <snapshot-id>` before `LIMIT 5`; it does not execute the query. |
 | Explain Iceberg metadata or compare snapshots | **Info**, or `:` / `Ctrl+K`, then **Explain Iceberg metadata or compare snapshots** | Uses loaded metadata. See [snapshot comparison and current observations](services/glue.md#31-explain-metadata-and-compare-snapshots) for selection, units and limits. |
 
 `Ctrl+G` is reserved by `glue.compare_tables` in the default keymap. If an existing configuration assigns it to another action, explicitly disable `"glue.compare_tables" = []` or remap that action. For example, remap it to `"alt+g"` in `[keybindings]`. Otherwise the existing collision validator rejects the overlay. The comparison remains available in the command palette when unbound.
@@ -245,7 +246,7 @@ The active view's controls and navigation rail follow the tabs. The
 Query view lays out Query controls above the Query editor, then Execution
 detail. The active-view controls are:
 
-- **Query:** editor, enabled Run, enabled Stop, enabled Drafts, SQL, query status, execution detail.
+- **Query:** editor, enabled Run, enabled Stop, enabled Drafts, enabled SQL, enabled Reuse, query status, execution detail.
 - **History:** history list, enabled Load more, enabled Results, history detail.
 - **Results:** results table, enabled Load more, enabled Export.
 - **Saved:** named queries, enabled named-query Load more, prepared statements,
@@ -311,25 +312,46 @@ A binding can be a single keystroke or a list of fallback keystrokes:
 "athena.reset_results" = "alt+r"
 ```
 
-The default map is declared in `infra/keymap_store.py`. At composition
-time, aws-tui validates the overlay and `BindingResolver` installs keys
-only for registered actions. Unknown action IDs are logged and the app
-continues with the default keymap so a typo does not crash startup.
+The default map is declared in `infra/keymap_store.py`. aws-tui checks the
+whole `[keybindings]` table at startup. If one entry names an unknown action,
+assigns a malformed key, or gives two actions the same key (§2.1), aws-tui
+ignores the entire table. Every action then uses its default key, including the
+actions that you remapped correctly. aws-tui writes a warning to its log and
+starts normally.
 
-S3 object details defaults to `Ctrl+O`. To preserve an existing `Ctrl+O`
-shortcut, set `"pane.object_details" = "ctrl+e"` in `[keybindings]`.
-`Ctrl+E` is unused by the default map and has a distinct ANSI byte from `Tab`.
-Choose another unused key if your overlay already uses `Ctrl+E`.
-The named **S3 object details** palette entry keeps the same focused-row and
-read-only guards.
+Run `aws-tui doctor` to check the table. Its `keymap` line reads `ok`, or it
+names the problem: `unknown_action`, `keybinding_collision` or
+`invalid_keybinding`. The actions marked `not remappable` in
+[§3](#3-action-ids) cannot have a key. An entry for one of them counts as an
+unknown action.
+
+A key with a modifier, such as `ctrl+l` or `alt+d`, takes
+priority over text fields. So does a named key, such as `enter`, `escape` or
+`pageup`. While a text field has focus, aws-tui handles that key and the field
+does not receive it. A single printable character, such as `o` or `Y`, goes
+to a focused text field first.
+
+These actions always let a focused text field have their key: `app.quit`,
+`athena.cancel`, `pane.exit_multiselect`, `pane.filter`, `pane.fuzzy_find`,
+`pane.mark_up`, `pane.mark_down`, `pane.modal_left` and `pane.modal_right`.
+
+Text fields use `ctrl+a`, `ctrl+c`, `ctrl+d`, `ctrl+e`, `ctrl+k`, `ctrl+u`,
+`ctrl+v`, `ctrl+w`, `ctrl+x`, `ctrl+y` and `ctrl+z` for editing. Do not move
+an action to one of these keys. The field would lose that editing command.
+
+S3 object details defaults to `Ctrl+O`. To keep `Ctrl+O` for another action,
+move object details to a key that text fields do not use. For example, set
+`"pane.object_details" = "ctrl+l"` in `[keybindings]`. Choose another unused
+key if your overlay already uses `Ctrl+L`. The named **S3 object details**
+palette entry keeps the same focused-row and read-only guards.
 
 Traditional ANSI input does not distinguish `Ctrl+I` from `Tab`, `Ctrl+H`
 from `Backspace`, or `Ctrl+M` from `Enter`. Enhanced keyboard protocols can
 distinguish them. Collision validation compares key names and does not detect
 these byte aliases. Test custom shortcuts in your terminal.
 
-For example, use `"pane.copy" = "ctrl+y"` to move pane copy without
-claiming bare `y`, which is reserved by `glue.copy_table_ref`.
+To move pane copy, choose a key that no other action uses, for example
+`"pane.copy" = "o"`. Bare `y` is not free: `glue.copy_table_ref` uses it.
 
 The bindings that are wired today include:
 
@@ -392,8 +414,8 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `app.transfer_history` | `ctrl+t` | yes | Transfer history and recovery |
 | `app.focus_transfers` | none (`Unbound`) | yes | Focus active transfer controls from the palette; configurable in `[keybindings]` |
 | `app.command_palette` | `:` / `ctrl+k` | yes | Open the command palette |
-| `app.workspaces` | none (palette only) | yes | Manage saved navigation workspaces and bookmarks; no configurable binding |
-| `app.overview` | none (palette only) | yes | Open the read-only scoped overview; no configurable binding |
+| `app.workspaces` | none (palette only; not remappable) | yes | Manage saved navigation workspaces and bookmarks |
+| `app.overview` | none (palette only; not remappable) | yes | Open the read-only scoped overview |
 | `app.help` | `?` | yes | Help overlay |
 | `app.themes` | `t` | yes | Open theme picker modal |
 | `app.cycle_theme` | `T` (`shift+t`) | yes | Cycle to next theme without opening the modal |
@@ -405,8 +427,8 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `pane.move_up` / `pane.move_down` | `up` / `down` (also `k` / `j`) | yes | Move cursor |
 | `pane.descend` | `enter` | yes | Descend into folder / bucket |
 | `pane.ascend` | `backspace` | yes | Parent path |
-| `pane.mark_up` | `shift+up` | yes | Extend the marked selection upward |
-| `pane.mark_down` | `shift+down` | yes | Extend the marked selection downward |
+| `pane.mark_up` | `shift+up` | yes | Extend the marked selection upward; a focused text editor selects text instead |
+| `pane.mark_down` | `shift+down` | yes | Extend the marked selection downward; a focused text editor selects text instead |
 | `pane.switch_focus` | `tab` | yes | Cycle the active page's focus ring |
 | `pane.switch_focus_back` | `shift+tab` | yes | Cycle the active page's focus ring in reverse |
 | `pane.object_versions` | none (palette only; not remappable) | yes | Palette: **S3 object versions**; inspect/download exact historical content or recover to a different new key |
@@ -415,6 +437,8 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `pane.object_details` | `ctrl+o` | yes | Inspect current S3 object properties without content download or mutation |
 | `pane.quick_look` | `space` (normal mode) | yes | Preview bounded structured content and cache a raw prefix of at most 64 KiB |
 | `pane.filter` | `/` | yes | Local loaded-name filter |
+| `pane.clear_filter` | none (palette only; not remappable) | yes | Palette: **Clear pane filter**; show every loaded row again |
+| `pane.sort` | none (palette only; not remappable) | yes | Palette: **Sort loaded entries**; order loaded rows by name, size or modification time |
 | `pane.fuzzy_find` | `ctrl+p` | yes | Find loaded entries |
 | `pane.enter_multiselect` | `v` | yes | Enter focused-pane multi-select mode without marking |
 | `pane.toggle_select` | `space` | yes | Toggle cursor mark; physical shared Space opens Quick Look outside multi-select |
@@ -445,11 +469,11 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `glue.choose_crawler_state` | `G` (`shift+g`) | yes | Focus and open the Crawlers state selector |
 | `glue.compare_tables` | `ctrl+g` | yes | Open a read-only comparison with explicit, independent Left/Right table selection |
 | `glue.copy_table_ref` | `y` | yes | Copy the selected table's canonical identifier and source identity |
-| `glue.open_s3_location` | none (command palette) | yes | Open the selected Glue table's S3 location under the exact source connection and region |
+| `glue.open_s3_location` | none (palette only; not remappable) | yes | Open the selected Glue table's S3 location under the exact source connection and region |
 | `glue.query_in_athena` | `Q` (`shift+q`) | yes | Open the selected Glue table in Athena and prefill exact quoted `SELECT * ... LIMIT 5` SQL without executing it |
 | `glue.time_travel_in_athena` | `V` (`shift+v`) | yes | Open the selected visible Iceberg snapshot in Athena and prefill exact bounded `FOR VERSION AS OF` SQL without executing it |
 | `glue.load_more` | `l` | yes | Fetch the next page for the focused Glue list |
-| `glue.iceberg_info` | none (button or command palette) | yes | Explain loaded metadata, pin snapshot A and compare it with selected B without another query |
+| `glue.iceberg_info` | none (button or palette; not remappable) | yes | Explain loaded metadata, pin snapshot A and compare it with selected B without another query |
 | `athena.query` | `1` | yes | Select the Athena Query view |
 | `athena.history` | `2` | yes | Select the Athena History view |
 | `athena.results` | `3` | yes | Select the Athena Results view |
@@ -476,21 +500,18 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `athena.filter_results` | `alt+f` | yes | Filter already loaded rows literally |
 | `athena.sort_results` | `alt+s` | yes | Cycle selected column string sort and reset |
 | `athena.reset_results` | `alt+r` | yes | Clear local filter and sort |
-| `athena.open_result_location` | none (command palette) | yes | Open a validated successful Athena result artifact in S3 under its exact source identity |
-| `athena.open_in_glue` | none (command palette) | yes | Open the one unambiguous visible query table in Glue |
+| `athena.open_result_location` | none (palette only; not remappable) | yes | Open a validated successful Athena result artifact in S3 under its exact source identity |
+| `athena.open_in_glue` | none (palette only; not remappable) | yes | Open the one unambiguous visible query table in Glue |
 | `pane.modal_left` | `left` | yes | Route left-arrow modal or pane navigation |
 | `pane.modal_right` | `right` | yes | Route right-arrow modal or pane navigation |
 
-Rows with a default key are registered by
-`KeymapStore.DEFAULT_BINDINGS` and may be overlaid in
-`[keybindings]`. `glue.open_s3_location`, `glue.iceberg_info`, `athena.open_result_location`, and
-`athena.open_in_glue` are palette-only,
-registered in `ActionRegistry`, and absent from
-`KeymapStore.DEFAULT_BINDINGS`; assigning them a key is not currently
-supported.
-The Iceberg **Info** button provides the same action without the palette.
-Any unknown overlay id is logged and causes the app to fall back to
-the default keymap.
+Rows with a default key, and rows marked `none (Unbound)`, are registered by
+`KeymapStore.DEFAULT_BINDINGS` and can be remapped in `[keybindings]`.
+Rows marked `not remappable` are registered only in `ActionRegistry`.
+An entry for one of them in `[keybindings]` is an unknown action. aws-tui then
+ignores the whole `[keybindings]` table and uses the default keys
+([§2](#2-customizing)).
+The Iceberg **Info** button runs `glue.iceberg_info` without the palette.
 
 Modal and selector cancellation remains locally owned by each overlay and uses
 `Escape`; it is intentionally not a configurable App action.
@@ -518,7 +539,9 @@ screen bindings. Without that, pressing `Enter` inside the theme
 picker or confirm modal would fire the dual-pane `descend` action and
 never reach the modal's confirm handler.
 
-`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation.
+`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus.
+
+`Shift+Up` and `Shift+Down` are not priority bindings. A focused text editor, such as the Athena SQL editor, receives them first and selects text. The file panes take no focus, so the keys still reach them and extend the marked rows.
 
 Enter has separate routing. In a focused editable multiline editor, Enter replaces the selection with a newline; a read-only editor consumes it without editing. Other focused modal buttons or modal-specific handlers receive Enter. If no handler applies, Enter is swallowed.
 
@@ -570,6 +593,6 @@ that key must move to another key, or explicitly remap/disable the new action:
 ```
 
 Custom bindings replace defaults. A new collision is rejected under the same
-strict rules as other actions; invalid overrides fall back to the default map
-with a startup warning. Choose a free key before saving the override.
+strict rules as other actions. An invalid table falls back to the default map,
+and aws-tui writes a warning to its log. Choose a free key before saving the override.
 Check the [terminal alias guidance](#2-customizing) before choosing that key.

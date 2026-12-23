@@ -35,7 +35,7 @@ from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import JobRunLogsPane
 from aws_tui.vm.athena.page_vm import AthenaPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.helpers import wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.integration.test_emr_page import (
     _AWS_TOML,
     _make_ctx_with_emr_fake,
@@ -155,7 +155,7 @@ async def test_authenticate_during_quit_does_not_start_new_recovery(tmp_path, mo
         await open_service(ctx, pilot, "athena")
         service._client_factory = candidate_factory
         app.action_dispatch("app.quit")
-        await asyncio.wait_for(draining.wait(), timeout=1)
+        await asyncio.wait_for(draining.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         try:
             assert app._service_navigation_closed
             assert app._auth_recovery_task is None
@@ -260,7 +260,7 @@ async def test_concurrent_retries_coalesce_to_one_provider_read(app_context_fact
         token_state = TokenState.CONNECTED
 
         first = asyncio.create_task(app.action_authenticate())
-        await asyncio.wait_for(remote.started.wait(), timeout=1)
+        await asyncio.wait_for(remote.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         second = asyncio.create_task(app.action_authenticate())
         await asyncio.sleep(0)
         remote.release.set()
@@ -291,7 +291,7 @@ async def test_source_change_away_and_back_discards_held_recovery(app_context_fa
         remote.block = True
         token_state = TokenState.CONNECTED
         recovering = asyncio.create_task(app.action_authenticate())
-        await asyncio.wait_for(remote.started.wait(), timeout=1)
+        await asyncio.wait_for(remote.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         ctx.root_vm.refresh_connection_state(other, TokenState.CONNECTED)
         ctx.root_vm.refresh_connection_state(original, TokenState.MISSING)
@@ -455,7 +455,7 @@ async def test_cancelling_shared_attempt_after_first_stage_preserves_both_panes(
         remote.block_on_call = 2
         token_state = TokenState.CONNECTED
         waiter = asyncio.create_task(app.action_authenticate())
-        await asyncio.wait_for(remote.started.wait(), timeout=1)
+        await asyncio.wait_for(remote.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         shared = app._auth_recovery_task
         assert shared is not None
 
@@ -489,7 +489,7 @@ async def test_cancelling_one_waiter_does_not_cancel_coalesced_recovery(
         remote.operation_log.clear()
         token_state = TokenState.CONNECTED
         cancelled_waiter = asyncio.create_task(app.action_authenticate())
-        await asyncio.wait_for(remote.started.wait(), timeout=1)
+        await asyncio.wait_for(remote.started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         surviving_waiter = asyncio.create_task(app.action_authenticate())
 
         cancelled_waiter.cancel()
@@ -601,7 +601,9 @@ async def test_athena_recovery_cancellation_preserves_live_page(tmp_path: Path) 
             service._client_factory = lambda _connection: candidate_client  # type: ignore[attr-defined]
 
             recovery = asyncio.create_task(app._recover_active_source())
-            await asyncio.wait_for(candidate_client.workgroup_detail_started.wait(), timeout=1)
+            await asyncio.wait_for(
+                candidate_client.workgroup_detail_started.wait(), timeout=EVENT_TIMEOUT_SECONDS
+            )
             recovery.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await recovery
@@ -1120,7 +1122,7 @@ async def test_recovery_cancellation_prunes_an_attached_mounting_candidate(
             )
             monkeypatch.setattr(app_module, "build_service_view", lambda *_a, **_kw: SlowView())
             recovery = asyncio.create_task(app._recover_active_source())
-            await asyncio.wait_for(entered.wait(), timeout=1)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             recovery.cancel()
             asyncio.get_running_loop().call_later(0.01, release.set)
             with pytest.raises(asyncio.CancelledError):
@@ -1171,7 +1173,7 @@ async def test_recovery_discards_candidate_superseded_during_mount(
             )
             monkeypatch.setattr(app_module, "build_service_view", view)
             recovering = asyncio.create_task(app._recover_active_source())
-            await asyncio.wait_for(entered.wait(), timeout=1)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             if transition == "source_aba":
                 ctx.root_vm.refresh_connection_state(
                     replace(original, name="other"), TokenState.CONNECTED
@@ -1220,7 +1222,9 @@ async def test_athena_recovery_discards_candidate_after_live_sql_edit(tmp_path):
             candidate_client.block_workgroup_detail_for = "primary"
             service._client_factory = lambda _: candidate_client
             recovery = asyncio.create_task(app._recover_active_source())
-            await asyncio.wait_for(candidate_client.workgroup_detail_started.wait(), timeout=1)
+            await asyncio.wait_for(
+                candidate_client.workgroup_detail_started.wait(), timeout=EVENT_TIMEOUT_SECONDS
+            )
             live.query.set_sql("SELECT new_text")
             candidate_client.release_workgroup_detail.set()
             await recovery
@@ -1254,7 +1258,7 @@ async def test_athena_recovery_never_interrupts_an_owned_query(tmp_path):
             live = ctx.root_vm.content_host.current
             live.query.set_sql("SELECT 1")
             execution = asyncio.create_task(live.query.execute())
-            await asyncio.wait_for(entered.wait(), timeout=1)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert live.query.owns_active_query
             candidate_client = PageClient(connection_name="demo-dev", region="us-east-1")
             service._client_factory = lambda _: candidate_client

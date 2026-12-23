@@ -12,6 +12,7 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
+from textual.css.query import NoMatches
 from textual.document._document import Document, EditResult, Selection
 from textual.document._edit import Edit
 from textual.message import Message
@@ -266,6 +267,11 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         self._collaborator_subs = [
             self._page_vm.authoring.on_property_changed.subscribe(self._on_page_changed),
             self._page_vm.completion.on_property_changed.subscribe(self._on_page_changed),
+            # The VM publishes ``is_executing`` before the Run command clears its own
+            # in-flight flag. A refresh between the two left Run disabled, because
+            # only the command announces that later change.
+            self._vm.execute_command.can_execute_changed.subscribe(self._on_command_changed),
+            self._vm.cancel_command.can_execute_changed.subscribe(self._on_command_changed),
         ]
         if self._page_vm.drafts is not None:
             self._drafts_sub = self._page_vm.drafts.on_property_changed.subscribe(
@@ -616,6 +622,19 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
 
     def _on_vm_changed(self, _property_name: str) -> None:
         self.call_after_refresh(self._refresh)
+
+    def _on_command_changed(self, _: None) -> None:
+        if self.is_mounted and self.is_attached and self.is_running:
+            self.call_after_refresh(self._refresh_command_buttons)
+
+    def _refresh_command_buttons(self) -> None:
+        try:
+            execute = self.query_one("#athena-execute", Button)
+            cancel = self.query_one("#athena-cancel", Button)
+        except NoMatches:
+            return
+        execute.disabled = not self._vm.execute_command.can_execute()
+        cancel.disabled = not self._vm.cancel_command.can_execute()
 
     def _on_page_changed(self, _property_name: str) -> None:
         if self.is_mounted and self.is_attached and self.is_running:

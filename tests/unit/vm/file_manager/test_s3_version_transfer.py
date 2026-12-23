@@ -10,6 +10,7 @@ from aws_tui.domain.transfer_journal import TransferJournal
 from aws_tui.vm.file_manager.s3_versions_vm import VersionTransferRequest
 from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
 from aws_tui.vm.messages import TransferCancelRequestedMessage, TransferProgressMessage
+from tests.helpers import EVENT_TIMEOUT_SECONDS, active_journals
 from tests.s3_versions_support import ReadGate, VersionsFS
 
 
@@ -47,7 +48,7 @@ async def test_download_uses_exact_version_progress_and_releases_all_runtime_own
         assert "versionId=old+%2B%2F%3D" in rows[0].source_label
         assert not runtime.owned_ids
         assert not runtime.cancel_events
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
         assert fs.stream_closed == 1
     finally:
         subscription.dispose()
@@ -62,7 +63,7 @@ async def test_existing_cancel_message_drains_historical_stream_and_local_stage(
     gate = fs.stream_gate = ReadGate()
     task = asyncio.create_task(execute_version_transfer(request, runtime))
     try:
-        await asyncio.wait_for(gate.entered.wait(), 2)
+        await asyncio.wait_for(gate.entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         transfer_id = next(iter(runtime.owned_ids))
         hub.send(TransferCancelRequestedMessage(transfer_id=transfer_id))
         assert await task is False
@@ -89,7 +90,7 @@ async def test_cancelled_recovery_retains_published_outcome_for_app_warning(tmp_
     )
     task = asyncio.create_task(execute_version_transfer(request, runtime))
     try:
-        await asyncio.wait_for(gate.entered.wait(), 2)
+        await asyncio.wait_for(gate.entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         hub.send(TransferCancelRequestedMessage(transfer_id=next(iter(runtime.owned_ids))))
         assert await task is False
         assert (await fs.stat(destination)).size == 7

@@ -13,7 +13,7 @@ from aws_tui.infra.connection_resolver import ConnectionResolver
 from aws_tui.ui.widgets.settings_view import SettingsView
 from aws_tui.vm.settings.s3_connections_vm import S3ConnectionsVM
 from aws_tui.vm.settings.settings_vm import SettingsVM
-from tests.helpers import new_hub
+from tests.helpers import focus_and_settle, new_hub, wait_for_queued_callbacks, wait_until
 
 
 def test_settings_view_does_not_import_textual_private_widgets() -> None:
@@ -64,8 +64,7 @@ async def test_settings_view_shows_connections_section_expanded_by_default(tmp_p
     view = SettingsView(vm=vm, hub=hub)
     app = _Host(view)
     try:
-        async with app.run_test() as pilot:
-            await pilot.pause()
+        async with app.run_test():
             from textual.widgets import Collapsible
 
             conn_section = view.query_one("#section-connections", Collapsible)
@@ -73,7 +72,42 @@ async def test_settings_view_shows_connections_section_expanded_by_default(tmp_p
             themes_section = view.query_one("#section-themes", Collapsible)
             assert themes_section.collapsed is True
             assert themes_section.disabled is True
-            assert app.focused is view._section_focus_target()
+            # The view focuses the first section title in a later refresh.
+            await wait_until(
+                lambda: app.focused is view._section_focus_target(),
+                what="the first section title has focus",
+            )
+    finally:
+        vm.dispose()
+        s3.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_unavailable_settings_sections_promise_no_release(tmp_path: Path) -> None:
+    """The disabled Themes and Keymap sections said "coming in v0.9" in the
+    0.9.0 release itself. Their labels must stay true for any version."""
+    import re
+
+    from textual.widgets import Collapsible, Static
+
+    vm, s3, hub = _make_vm(tmp_path)
+
+    class _Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield SettingsView(vm=vm, hub=hub)
+
+    app = _Host()
+    try:
+        async with app.run_test():
+            view = app.query_one(SettingsView)
+            for section_id, name in (("section-themes", "Themes"), ("section-keymap", "Keymap")):
+                section = view.query_one(f"#{section_id}", Collapsible)
+                body = section.query_one(Collapsible.Contents).query_one(Static)
+                texts = (str(section.title), str(body.content))
+                assert section.title == f"{name} (not available yet)"
+                assert str(body.content) == "This section is not available yet."
+                assert not any(re.search(r"\bv?\d+\.\d+", text) for text in texts), texts
     finally:
         vm.dispose()
         s3.dispose()
@@ -250,12 +284,16 @@ async def test_drafts_initial_mount_hides_cleanup_and_disables_demo(tmp_path, re
 
     app = Host()
     try:
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            assert not app.query_one("#athena-drafts-cleanup", Button).display
-            assert app.query_one("#athena-drafts-toggle", Button).disabled is read_only
-            assert app.query_one("#athena-drafts-setting-status", Static).content == (
-                "Unavailable in demo mode" if read_only else ""
+        async with app.run_test():
+            # The panel projects its view model in a later refresh.
+            await wait_until(
+                lambda: (
+                    not app.query_one("#athena-drafts-cleanup", Button).display
+                    and app.query_one("#athena-drafts-toggle", Button).disabled is read_only
+                    and app.query_one("#athena-drafts-setting-status", Static).content
+                    == ("Unavailable in demo mode" if read_only else "")
+                ),
+                what="the drafts panel shows the disabled setting",
             )
     finally:
         vm.dispose()
@@ -334,8 +372,9 @@ async def test_drafts_deferred_refresh_during_partial_child_teardown(tmp_path, r
 
     app = Host()
     try:
-        async with app.run_test() as pilot:
-            await pilot.pause()
+        async with app.run_test():
+            # Let the refresh that mounting queued run on the complete panel first.
+            await wait_for_queued_callbacks(panel)
             child = panel.query_one(f"#{removed_id}")
             await child.remove()
             assert not panel.query(f"#{removed_id}")
@@ -349,7 +388,8 @@ async def test_drafts_deferred_refresh_during_partial_child_teardown(tmp_path, r
                 assert await drafts.set_enabled(True)
             else:
                 await panel._toggle(cleanup_only=False)
-            await pilot.pause()
+            # The premise is that the queued refresh runs after the child is gone.
+            await wait_for_queued_callbacks(panel)
             assert drafts.enabled
             assert ConfigStore(path=tmp_path / "config.toml").load().athena_sql_drafts
 
@@ -358,14 +398,16 @@ async def test_drafts_deferred_refresh_during_partial_child_teardown(tmp_path, r
             assert panel._subscription.is_disposed
             replacement = AthenaDraftsPanel(vm=drafts, hub=new_hub())
             await app.mount(replacement)
-            await pilot.pause()
             toggle = replacement.query_one("#athena-drafts-toggle", Button)
-            assert str(toggle.label) == "Disable and delete drafts"
-            assert not toggle.disabled
+            await wait_until(
+                lambda: str(toggle.label) == "Disable and delete drafts" and not toggle.disabled,
+                what="the replacement panel shows drafts enabled",
+            )
             assert await drafts.set_enabled(False)
-            await pilot.pause()
-            assert str(toggle.label) == "Enable local SQL drafts"
-            assert not toggle.disabled
+            await wait_until(
+                lambda: str(toggle.label) == "Enable local SQL drafts" and not toggle.disabled,
+                what="the replacement panel shows drafts disabled",
+            )
     finally:
         await drafts.shutdown()
         drafts.dispose()
@@ -388,16 +430,20 @@ async def test_settings_focus_skips_titles_under_a_disabled_section(tmp_path: Pa
     view = SettingsView(vm=vm, hub=hub)
     app = _Host()
     try:
-        async with app.run_test() as pilot:
-            await pilot.pause()
+        async with app.run_test():
+            # The view's own first focus lands in a later refresh; let it land
+            # before moving focus, or it takes focus back.
+            await wait_until(
+                lambda: app.focused is view._section_focus_target(),
+                what="the first section title has focus",
+            )
             controls = view._focus_controls()
             assert controls
             assert all(
                 not any(getattr(node, "disabled", False) for node in control.ancestors_with_self)
                 for control in controls
             )
-            controls[-1].focus()
-            await pilot.pause()
+            await focus_and_settle(controls[-1])
             assert view.cycle_focus(reverse=False) is False
     finally:
         vm.dispose()

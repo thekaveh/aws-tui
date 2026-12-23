@@ -47,9 +47,16 @@ def test_cookbook_describes_live_keybinding_overrides() -> None:
 
     assert "Runtime dispatch still uses `AwsTuiApp.BINDINGS`" not in text
     assert "so `d` still follows `AwsTuiApp.BINDINGS`" not in text
-    assert "The composition root installs handled overrides on the live Textual keymap" in text
+    assert "aws-tui reads `[keybindings]` at startup. Restart aws-tui after you edit it." in text
     assert "an empty `[keybindings]` value removes the live keybinding" in text
-    assert '"pane.copy" = "ctrl+y"' in text
+    # A remap to an editor key steals it from every focused text field.
+    assert '"pane.copy" = "o"' in text
+    assert '"pane.copy" = "ctrl+y"' not in active_docs
+    assert "takes priority over text fields" in text
+    assert (
+        "If `[keybindings]` names an action that cannot be remapped, aws-tui ignores the whole table."
+        in text
+    )
     assert '"pane.copy" = "y"' not in active_docs
     assert 'pane.copy = "y"' not in active_docs
 
@@ -73,7 +80,12 @@ def test_keybindings_describes_shipped_palette_and_runtime_resolver() -> None:
     assert "Dynamic `connection switch <name>` palette entries are not registered" not in text
     assert "All live App-level bindings are installed through `BindingResolver`" in text
     assert "Only actions with registered handlers receive live" in text
-    assert "causes the app to fall back to the default keymap" in text
+    # One bad entry drops the whole overlay, not just that entry.
+    assert "aws-tui ignores the entire table" in text
+    assert "including the actions that you remapped correctly" in text
+    assert "| `app.workspaces` | none (palette only; not remappable) |" in text
+    assert '"pane.object_details" = "ctrl+e"' not in text
+    assert '"pane.object_details" = "ctrl+l"' in text
 
 
 def test_keybindings_describes_new_spark_submission_without_a_source_run() -> None:
@@ -257,3 +269,27 @@ def test_quick_look_formats_controls_and_budgets_documented() -> None:
         assert needle in cookbook
     assert "hard native-memory limit" in cookbook
     assert "without another file read" in cookbook
+
+
+def test_keybindings_guide_lists_every_remappable_action_that_yields_to_text_fields() -> None:
+    """The guide's list must follow ``_NON_PRIORITY_ACTIONS``; it missed Shift+Up/Down."""
+    import re
+
+    from aws_tui.infra.keymap_store import KeymapStore
+    from aws_tui.ui.bindings import _NON_PRIORITY_ACTIONS
+
+    text = _text("docs/keybindings.md")
+    marker = "These actions always let a focused text field have their key:"
+    sentence = text.split(marker, 1)[1].split("Text fields use", 1)[0]
+    listed = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", sentence))
+    remappable = {
+        action for action in _NON_PRIORITY_ACTIONS if action in KeymapStore.DEFAULT_BINDINGS
+    }
+    assert listed == remappable
+
+
+def test_keybindings_guide_gives_no_non_priority_key_as_a_priority_example() -> None:
+    text = _text("docs/keybindings.md")
+    example = text.split("A key with a modifier, such as", 1)[1].split("takes priority", 1)[0]
+    assert "shift+up" not in example
+    assert "shift+down" not in example

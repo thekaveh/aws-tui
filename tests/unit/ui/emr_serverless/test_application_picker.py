@@ -24,7 +24,7 @@ from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import ApplicationState
 from aws_tui.ui.widgets.emr_serverless.application_picker import ApplicationPicker
 from aws_tui.vm.emr_serverless.applications_vm import ApplicationsVM
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import focus_and_settle, resize_and_settle, wait_until
 from tests.snapshot.apps.emr import EmrPageApp, _build_page_vm
 
 _dispose_later: list[Callable[[], None]] = []
@@ -637,20 +637,34 @@ async def test_application_overlay_at_right_edge_resizes_and_clicks_by_id() -> N
         assert pilot.app.screen.region.contains_region(options.region)
         assert name in options.render_line(0).text
 
-        await pilot.resize_terminal(30, 12)
-        await pilot.pause()
+        await resize_and_settle(
+            pilot,
+            30,
+            12,
+            edge=picker,
+            settled=lambda: (
+                options.region.width == 30
+                and options.region.height <= 12
+                and pilot.app.screen.region.contains_region(options.region)
+                and name[:20] in options.render_line(0).text
+            ),
+            what="application overlay fits the narrow terminal",
+        )
         assert picker.is_open
         assert pilot.app.focused is options
-        assert options.region.width == 30
-        assert options.region.height <= 12
-        assert pilot.app.screen.region.contains_region(options.region)
-        assert name[:20] in options.render_line(0).text
 
-        await pilot.resize_terminal(80, 24)
-        await pilot.pause()
-        assert pilot.app.screen.region.contains_region(options.region)
-        assert name in options.render_line(0).text
-        assert "◇ CREATED" in options.render_line(0).text
+        await resize_and_settle(
+            pilot,
+            80,
+            24,
+            edge=picker,
+            settled=lambda: (
+                pilot.app.screen.region.contains_region(options.region)
+                and name in options.render_line(0).text
+                and "◇ CREATED" in options.render_line(0).text
+            ),
+            what="application overlay widens with the terminal",
+        )
         await pilot.click(options, offset=(2, options.styles.gutter.top + 1))
         await wait_until(
             lambda: (

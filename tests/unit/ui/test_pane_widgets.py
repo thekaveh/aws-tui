@@ -2008,16 +2008,20 @@ async def test_pane_listing_notice_with_placeholder_shows_both() -> None:
     vm, _hub = await _mount_browse_pane(fs, holder)
     app = holder[0]
     try:
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(120, 30)):
             await wait_until(
                 lambda: vm.viewmodel.placeholder_text is not None,
                 what="empty placeholder shown",
             )
-            await pilot.pause()
             body = app.query_one("#pane-body", VerticalScroll)
-            texts = [str(child.render()) for child in body.children]
-            assert any("Hidden: 1 prefix" in text for text in texts)
-            assert any("pane-placeholder" in child.classes for child in body.children)
+            # The pane body repaints from the view model in a later refresh.
+            await wait_until(
+                lambda: (
+                    any("Hidden: 1 prefix" in str(child.render()) for child in body.children)
+                    and any("pane-placeholder" in child.classes for child in body.children)
+                ),
+                what="pane body shows the listing notice and the placeholder",
+            )
     finally:
         vm.dispose()
 
@@ -2038,3 +2042,88 @@ async def test_pane_listing_notice_shows_brackets_and_escapes_control_characters
             assert "\t" not in text
     finally:
         vm.dispose()
+
+
+# ── Layout without a Resize event (the #812 trap) ──────────────────────────
+
+
+@pytest.fixture
+def no_resize_reaches_the_pane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop every Resize event posted to a Pane.
+
+    Textual sends Resize only to widgets that a layout pass finds new or resized.
+    When its layout map was rebuilt between a widget's mount (or new size) and the
+    next pass, the widget gets its size but no Resize at all. That left the EMR
+    runs list in its wide layout under load (#812).
+    """
+    from textual import events
+
+    original = Pane.post_message
+
+    def post_message(self: Pane, message: Any) -> bool:
+        if isinstance(message, events.Resize):
+            return False
+        return original(self, message)
+
+    monkeypatch.setattr(Pane, "post_message", post_message)
+
+
+@pytest.mark.asyncio
+async def test_name_column_fits_the_pane_width_without_a_resize_event(
+    no_resize_reaches_the_pane: None,
+) -> None:
+    from aws_tui.ui.widgets.pane import _DEFAULT_NAME_WIDTH, _name_width_for
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=await _seed_n(5), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="p")
+    vm.construct()
+    await vm.setup()
+    try:
+        app = _single_pane_app(vm, hub)
+        async with app.run_test(size=(120, 30)) as pilot:
+            pane = app.query_one(Pane)
+            header = pane.query_one(".column-header", Static)
+
+            def fits() -> bool:
+                width = pane.outer_size.width
+                expected = _name_width_for(width)
+                return (
+                    width > 0
+                    and pane.name_column_width == expected
+                    and f"NAME{' ' * (expected - 4)} " in str(header.render())
+                )
+
+            await wait_until(lambda: pane.outer_size.width == 120, what="pane laid out")
+            assert _name_width_for(120) != _DEFAULT_NAME_WIDTH, "precondition: width matters"
+            await wait_until(fits, what="NAME column for the mounted width")
+
+            await pilot.resize_terminal(60, 30)
+            await wait_until(lambda: pane.outer_size.width == 60, what="pane resized")
+            await wait_until(fits, what="NAME column for the new width")
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later refresh, so the pane stopped repainting.
+    """
+    from textual.screen import ModalScreen
+
+    fs = _BrowseOmitFS(("/",))
+    await fs.mkdir(PathRef(("alpha",)))
+    holder: list[Any] = []
+    await _mount_browse_pane(fs, holder)
+    app = holder[0]
+    async with app.run_test(size=(120, 30)):
+        pane = app.query_one(Pane)
+        await wait_until(lambda: len(app.query(EntryRow)) == 1, what="rows mounted")
+        await wait_until(lambda: not pane._body_refresh_pending, what="first body refresh")
+        pane._body_refresh_pending = True  # its queued callback was lost
+
+        app.push_screen(ModalScreen[None]())
+        app.pop_screen()
+
+        await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")

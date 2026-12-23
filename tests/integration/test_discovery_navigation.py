@@ -113,7 +113,7 @@ async def test_service_capability_uses_active_connection_without_factories(
 
 async def _host(app, ctx, pilot, service_id):
     ctx.root_vm.services_menu.switch_service_command.execute(service_id)
-    await app.workers.wait_for_complete(list(app.workers._workers))
+    await drain_workers(app)
     setup = ctx.root_vm.content_host._setup_task
     if setup is not None:
         await setup
@@ -575,7 +575,7 @@ async def test_source_suspended_adoption_superseded_by_navigation(tmp_path, monk
                 ),
                 what="superseded source action drain",
             )
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             page_type = SettingsView if newer == "settings" else AthenaPage
             assert app.query_one(page_type).vm is ctx.root_vm.content_host.current
             assert ctx.root_vm.services_menu.selected_id == newer
@@ -660,12 +660,21 @@ async def test_source_literal_display_and_exact_raw_selection(tmp_path, monkeypa
             )
             await pilot.press("ctrl+k")
             app.screen.query_one(Input).value = "Unicode 雪"
-            await pilot.pause()
-            row = next(
-                r
-                for r in app.screen.query(CommandPaletteItem)
-                if r.action_id.startswith("source.choice.")
-            )
+
+            def source_row():
+                return next(
+                    (
+                        r
+                        for r in app.screen.query(CommandPaletteItem)
+                        if r.action_id.startswith("source.choice.")
+                    ),
+                    None,
+                )
+
+            # The palette rebuilds its list from a refresh after the filter changes.
+            await wait_until(lambda: source_row() is not None, what="the filtered source row")
+            row = source_row()
+            assert row is not None
             label = f"Use {name} · {region} for S3"
             assert row.presentation.label == label
             assert literal_display(label) in str(row.render())
@@ -684,7 +693,10 @@ async def test_source_literal_display_and_exact_raw_selection(tmp_path, monkeypa
             from aws_tui.ui.widgets.help_modal import HelpActionRow
 
             await pilot.press("question_mark")
-            await pilot.pause()
+            await wait_until(
+                lambda: any(r.action_id == row.action_id for r in app.screen.query(HelpActionRow)),
+                what="Help lists the source row",
+            )
             help_row = next(
                 r for r in app.screen.query(HelpActionRow) if r.action_id == row.action_id
             )

@@ -8,9 +8,10 @@ and a meta row (bytes done/total + speed + eta).
 
 Wiring: the overlay docks on the ``notifications`` layer (same one
 ToastStack uses) so it floats above the dual-pane without taking flow
-space. It listens for ``transfers`` PropertyChanged on the hub and, on
-each batch update, removes rows that are no longer shown and mounts only
-the new ones.
+space. It binds to :attr:`TransfersVM.on_property_changed` (and to the
+history VM's), never to the shared hub. A burst of changes schedules one
+rebuild, which removes rows that are no longer shown and mounts the new
+ones in one call. Each row binds to its own :class:`TransferVM`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import os
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
+from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
@@ -30,7 +32,6 @@ from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
 from aws_tui.ui.formatters import humanize_bytes
-from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.vm.file_manager.transfer_history_vm import TransferHistoryVM
 from aws_tui.vm.file_manager.transfer_vm import TransferState, TransferVM
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
@@ -110,11 +111,14 @@ def _state_class(state: TransferState) -> str:
     }.get(state, "-pending")
 
 
-class TransferRowWidget(HubSubscriberMixin, Widget):
+class TransferRowWidget(Widget):
     """One card-style row inside the overlay — bound to a :class:`TransferVM`.
 
-    Subscribes to the transfer's own ``state`` PropertyChanged so the
-    bar / meta line / state class refresh without rebuilding the row."""
+    Binds to :attr:`TransferVM.on_property_changed`, the transfer's own
+    Observable, so the bar / meta line / state class refresh without
+    rebuilding the row. Deliberately NOT a hub subscriber: a hub filter per
+    row made every message in the app cost one callback per row.
+    """
 
     DEFAULT_CSS = """
     TransferRowWidget {
@@ -159,10 +163,10 @@ class TransferRowWidget(HubSubscriberMixin, Widget):
     TransferRowWidget .transfer-rate { width: auto; text-align: right; }
     """
 
-    def __init__(self, transfer_vm: TransferVM, *, hub: MessageHub[Message]) -> None:
+    def __init__(self, transfer_vm: TransferVM) -> None:
         super().__init__(classes=f"transfer-row {_state_class(transfer_vm.state)}")
         self._vm: TransferVM = transfer_vm
-        self._hub: MessageHub[Message] = hub
+        self._vm_sub: DisposableBase | None = None
 
     @property
     def transfer_vm(self) -> TransferVM:
@@ -187,15 +191,12 @@ class TransferRowWidget(HubSubscriberMixin, Widget):
             yield Static(self._rate_text(), classes="transfer-rate", markup=False)
 
     def on_mount(self) -> None:
-        self.subscribe_to_vm(
-            hub=self._hub,
-            vm=self._vm,
-            property_names=("state",),
-            on_property_changed=self._on_vm_property_changed,
-        )
+        self._vm_sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
 
     def on_unmount(self) -> None:
-        self.unsubscribe_from_vm()
+        if self._vm_sub is not None:
+            self._vm_sub.dispose()
+            self._vm_sub = None
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id != "cancel-btn" or self._vm.is_finished:
@@ -318,7 +319,7 @@ class TransferRowWidget(HubSubscriberMixin, Widget):
         return int(self._vm.model.bytes_done / total * 100)
 
 
-class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
+class TransfersOverlay(Widget, can_focus=True):
     """Top-right floating box that aggregates active + recently-finished
     transfers."""
 
@@ -375,7 +376,16 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
         self._history_vm = history_vm
         self._open_history = open_history
         self._restore_focus = restore_focus
+        # Retained, not subscribed to: the overlay and its rows bind to their
+        # view models' own Observables. The hub stays on the signature because
+        # every call site threads it through.
         self._hub: MessageHub[Message] = hub
+        self._vm_subs: list[DisposableBase] = []
+        # Rows by transfer id, in mount order. A handle map for the rebuild, so
+        # it never walks the DOM; each row owns its appearance via its binding.
+        self._row_by_id: dict[str, TransferRowWidget] = {}
+        # One rebuild per burst: set when a rebuild is queued, cleared when it starts.
+        self._rebuild_scheduled: bool = False
         self._expired_ids: set[str] = set()
         self._inspected_transfer_id: str | None = None
         # Tracks transfer ids whose linger timer is currently armed
@@ -400,20 +410,24 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
                 yield Button("Recovery", id="transfer-recovery-open", compact=True, flat=True)
 
     async def on_mount(self) -> None:
-        bindings: list[tuple[object, tuple[str, ...]]] = [(self._vm, ("transfers",))]
-        if self._history_vm is not None:
-            bindings.append(
-                (self._history_vm, ("load_state", "error_text", "records", "inspection"))
-            )
-        self.subscribe_to_vms(
-            hub=self._hub,
-            bindings=bindings,
-            on_property_changed=self._on_vm_property_changed,
+        self._vm_subs.append(
+            self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
         )
+        if self._history_vm is not None:
+            self._vm_subs.append(
+                self._history_vm.on_property_changed.subscribe(
+                    on_next=self._on_history_property_changed
+                )
+            )
         await self._rebuild()
 
     def on_unmount(self) -> None:
-        self.unsubscribe_from_vm()
+        for subscription in self._vm_subs:
+            subscription.dispose()
+        self._vm_subs.clear()
+        # The rows leave the DOM with the overlay.
+        self._row_by_id.clear()
+        self._rebuild_scheduled = False
 
     def on_resize(self) -> None:
         if self.is_mounted:
@@ -441,8 +455,28 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
         if focused is not None and container in focused.ancestors:
             container.scroll_to_widget(focused, animate=False, immediate=True)
 
-    def _on_vm_property_changed(self, _name: str) -> None:
-        self.call_after_refresh(self._rebuild)
+    def _on_vm_property_changed(self, property_name: str) -> None:
+        if property_name == "transfers":
+            self._schedule_rebuild()
+
+    def _on_history_property_changed(self, property_name: str) -> None:
+        if property_name in {"load_state", "error_text", "records", "inspection"}:
+            self._schedule_rebuild()
+
+    def _schedule_rebuild(self) -> None:
+        """Queue one rebuild for a burst of changes.
+
+        Each progress message changes ``transfers``. A rebuild per change made
+        300 queued transfers take seconds to show; the queued rebuild reads
+        the view model when it runs, so one covers every change before it.
+        """
+        if self._rebuild_scheduled:
+            return
+        self._rebuild_scheduled = self.call_after_refresh(self._run_scheduled_rebuild)
+
+    async def _run_scheduled_rebuild(self) -> None:
+        self._rebuild_scheduled = False
+        await self._rebuild()
 
     async def _rebuild(self) -> None:
         represented_ids = {transfer.id for transfer in self._vm.transfers}
@@ -454,27 +488,38 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
         except NoMatches:
             return
 
-        visible: list[TransferVM] = []
+        visible: dict[str, TransferVM] = {}
         for t in self._vm.transfers:
             if t.id in self._expired_ids and t.id != self._inspected_transfer_id:
                 continue
             if t.is_active or t.state is TransferState.PENDING:
-                visible.append(t)
+                visible[t.id] = t
             elif t.is_finished:
-                visible.append(t)
+                visible[t.id] = t
                 self._arm_linger(t.id)
 
-        new_ids = {t.id for t in visible}
-        for row in list(container.query(TransferRowWidget)):
-            if row.transfer_vm.id not in new_ids:
-                await row.remove()
-
-        currently_mounted = {row.transfer_vm.id for row in container.query(TransferRowWidget)}
-        for t in visible:
-            if t.id not in currently_mounted:
-                await container.mount(TransferRowWidget(t, hub=self._hub))
-        for row in container.query(TransferRowWidget):
-            row.can_focus = row.transfer_vm.id == self._inspected_transfer_id
+        # Update the handle map before any await, so a rebuild that runs while
+        # this one awaits neither mounts a row twice nor removes one twice.
+        stale = [
+            row
+            for transfer_id, row in self._row_by_id.items()
+            if visible.get(transfer_id) is not row.transfer_vm
+        ]
+        for row in stale:
+            del self._row_by_id[row.transfer_vm.id]
+        added = [TransferRowWidget(t) for t in visible.values() if t.id not in self._row_by_id]
+        for row in added:
+            self._row_by_id[row.transfer_vm.id] = row
+        if stale:
+            await container.remove_children(stale)
+        if added:
+            # One mount call: a mount per row schedules a style update over all
+            # displayed children each time, which is quadratic (see #227).
+            await container.mount(*added)
+        for row in self._row_by_id.values():
+            inspected = row.transfer_vm.id == self._inspected_transfer_id
+            if row.can_focus != inspected:
+                row.can_focus = inspected
 
         if visible or (self._history_vm is not None and self._history_vm.records):
             self.remove_class("-hidden")
@@ -523,7 +568,7 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
 
     def action_leave_controls(self) -> None:
         self._inspected_transfer_id = None
-        self.call_after_refresh(self._rebuild)
+        self._schedule_rebuild()
         if self._restore_focus is not None:
             self._restore_focus()
         else:
@@ -553,7 +598,7 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
         ):
             if self._inspected_transfer_id == transfer_id:
                 self._inspected_transfer_id = None
-                self.call_after_refresh(self._rebuild)
+                self._schedule_rebuild()
             return False
         row.focus()
         self.call_after_refresh(self._reveal_focused_transfer)
@@ -589,7 +634,7 @@ class TransfersOverlay(HubSubscriberMixin, Widget, can_focus=True):
         def _expire() -> None:
             self._pending_linger_ids.discard(transfer_id)
             self._expired_ids.add(transfer_id)
-            self.call_after_refresh(self._rebuild)
+            self._schedule_rebuild()
 
         if _LINGER_SECONDS == 0:
             self.call_after_refresh(_expire)

@@ -53,31 +53,44 @@ class _VmAndHubTeardown:
 
 
 class CommandPaletteApp(App[None]):
-    def __init__(self, *, theme: str = "carbon") -> None:
+    """The palette over a placeholder view.
+
+    ``with_entries=False`` and ``open_palette=False`` exist only so a test can
+    prove that the snapshot's content guard fails on an empty or missing palette.
+    """
+
+    def __init__(
+        self, *, theme: str = "carbon", with_entries: bool = True, open_palette: bool = True
+    ) -> None:
         super().__init__()
         self.CSS = _load_css(theme)
         self._hub: MessageHub = MessageHub()
         self._dispatcher = NULL_DISPATCHER
         self._vm = CommandPaletteVM(hub=self._hub, dispatcher=self._dispatcher)
+        self._with_entries = with_entries
+        self._open_palette = open_palette
 
     def compose(self) -> ComposeResult:
         yield Static("aws-tui main view (behind palette)", id="placeholder")
 
     async def on_mount(self) -> None:
         self._vm.construct()
-        for spec in [
+        specs = [
             ("conn.aws-dev", "connection switch: kaveh-dev", "connection"),
             ("conn.aws-prod", "connection switch: kaveh-prod", "connection"),
             ("conn.minio", "connection switch: minio-local", "connection"),
             ("theme.carbon", "theme switch: carbon", "theme"),
             ("theme.voidline", "theme switch: voidline", "theme"),
             ("log.show", "log show", "logs"),
-        ]:
+        ]
+        for spec in specs if self._with_entries else []:
             eid, label, category = spec
             self._vm.register_entry(
                 PaletteEntry(id=eid, label=label, category=category),
                 lambda _eid=eid: None,
             )
+        if not self._open_palette:
+            return
         self._vm.open_command.execute()
         await self.push_screen(CommandPalette(self._vm, hub=self._hub))
 

@@ -29,7 +29,7 @@ from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import wait_until
+from tests.helpers import drain_workers, wait_until
 
 
 def _prep(tmp_path: Path, toml_text: str) -> Path:
@@ -52,7 +52,7 @@ def _make_ctx_with_emr_fake(config_dir: Path, cache_dir: Path) -> tuple[object, 
 
 
 async def _await_emr_mount(pilot: object, app: AwsTuiApp) -> None:
-    await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+    await drain_workers(app)
     setup_task = app.app_ctx.root_vm.content_host._setup_task  # type: ignore[attr-defined]
     if setup_task is not None and not setup_task.done():
         await setup_task
@@ -118,7 +118,7 @@ async def test_emr_page_mounts_on_aws_connection(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             # Switch to EMR via the menu VM (avoids keymap routing).
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
@@ -142,7 +142,7 @@ async def test_emr_nav_row_hidden_on_s3_compatible_connection(tmp_path: Path) ->
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             # The nav menu's items must NOT include "emr-serverless" when
             # the active connection is s3-compatible.
@@ -165,7 +165,7 @@ async def test_emr_page_tab_cycle_includes_source_application_and_panes(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             # Switch to EMR.
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
@@ -248,7 +248,7 @@ async def test_emr_focus_projects_bidirectionally_through_coordinator(tmp_path: 
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
 
@@ -329,7 +329,7 @@ async def test_emr_left_pane_auto_focuses_and_arrow_keys_move_cursor(tmp_path: P
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -383,7 +383,7 @@ async def test_emr_public_routing_delegates_to_focused_panes(
     calls: list[str] = []
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -451,7 +451,7 @@ async def test_emr_left_cursor_move_repoints_right_detail(tmp_path: Path) -> Non
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -461,7 +461,7 @@ async def test_emr_left_cursor_move_repoints_right_detail(tmp_path: Path) -> Non
             initial_run_id = detail_vm.detail.job_run_id if detail_vm.detail else None
             # Drive a cursor move.
             await pilot.press("down")
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             # The detail should now point at the OTHER run, even
             # without Enter being pressed.
@@ -494,7 +494,7 @@ async def test_emr_left_pane_click_selects_and_repoints_detail(tmp_path: Path) -
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(80, 30)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -508,7 +508,7 @@ async def test_emr_left_pane_click_selects_and_repoints_detail(tmp_path: Path) -
             # Click the second row.
             target = next(r for r in rows if r.run_id == "r-002")
             await pilot.click(target)
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await wait_until(
                 lambda: (
                     left._cursor_index() == 1
@@ -560,7 +560,7 @@ async def test_emr_application_picker_closes_on_outside_click(tmp_path: Path) ->
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(80, 30)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -589,7 +589,7 @@ async def test_emr_application_picker_overlay_preserves_global_geometry(tmp_path
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(100, 30)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -627,7 +627,7 @@ async def test_switching_away_from_emr_closes_open_application_picker(tmp_path: 
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(80, 30)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -643,7 +643,7 @@ async def test_switching_away_from_emr_closes_open_application_picker(tmp_path: 
             await _held_open(pilot, picker)
 
             ctx.root_vm.services_menu.switch_service_command.execute("s3")
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await wait_until(
                 lambda: (not picker.is_open) and (not picker.is_running) and (refocus_calls == 0),
                 what="EMR application picker to close and unmount after service switch",
@@ -682,7 +682,7 @@ async def test_emr_page_c_key_pushes_clone_modal(tmp_path: Path) -> None:
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -747,7 +747,7 @@ async def test_emr_picker_commit_cascades_to_runs_pane(tmp_path: Path) -> None:
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -776,7 +776,7 @@ async def test_emr_picker_commit_cascades_to_runs_pane(tmp_path: Path) -> None:
                     opts.highlighted = idx
                     break
             picker.action_commit()
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await wait_until(
                 lambda: (
                     (page_vm.applications.selected_id == other_app_id)
@@ -815,7 +815,7 @@ async def test_emr_shift_s_rebuilds_under_current_profile_when_only_one_exists(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             await ctx.root_vm.switch_connection_with(dev, TokenState.CONNECTED)
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
@@ -864,7 +864,7 @@ async def test_emr_shift_s_switches_profile_and_shift_a_cycles_application(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             await ctx.root_vm.switch_connection_with(dev, TokenState.CONNECTED)
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
@@ -884,7 +884,7 @@ async def test_emr_shift_s_switches_profile_and_shift_a_cycles_application(
             selected_after_source_switch = page.applications.selected_id
 
             await pilot.press("A")
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await wait_until(
                 lambda: page.applications.selected_id != selected_after_source_switch,
                 what="application-cycle shortcut to change the selected EMR application",
@@ -907,7 +907,7 @@ async def test_emr_tab_cycle_visits_detail_now_part_of_ring(tmp_path: Path) -> N
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -986,7 +986,7 @@ async def test_emr_detail_focus_swallows_cursor_keys(tmp_path: Path) -> None:
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -1005,7 +1005,7 @@ async def test_emr_detail_focus_swallows_cursor_keys(tmp_path: Path) -> None:
             assert right_detail.has_focus or right_detail.has_focus_within
 
             await pilot.press("down")
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             # Deliver the cursor key before checking that detail focus contained it.
             await pilot.pause()
 
@@ -1031,7 +1031,7 @@ async def test_emr_detail_focus_refreshes_detail_pane(tmp_path: Path) -> None:
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -1053,7 +1053,7 @@ async def test_emr_detail_focus_refreshes_detail_pane(tmp_path: Path) -> None:
             assert right_detail.has_focus or right_detail.has_focus_within
 
             await pilot.press("r")
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await wait_until(
                 lambda: page_vm.job_run_detail.detail.entry_point == "s3://bucket/refreshed.py",
                 what="EMR detail refresh to load the updated entry point",
@@ -1095,7 +1095,7 @@ async def test_emr_logs_pane_starts_idle_on_run_select(tmp_path: Path) -> None:
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))  # type: ignore[attr-defined]
+            await drain_workers(app)
             await pilot.pause()
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
@@ -1141,7 +1141,7 @@ async def test_non_spark_source_never_opens_clone_form(tmp_path: Path, driver: d
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
             page = app.query_one(EmrServerlessPage)
@@ -1187,7 +1187,7 @@ async def test_full_app_clone_review_lifecycle(
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(80, 24)) as pilot:
-            await app.workers.wait_for_complete(list(app.workers._workers))
+            await drain_workers(app)
             ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
             await _await_emr_mount(pilot, app)
             page = app.query_one(EmrServerlessPage)

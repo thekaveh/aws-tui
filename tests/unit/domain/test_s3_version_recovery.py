@@ -12,6 +12,7 @@ from botocore.exceptions import EndpointConnectionError
 
 from aws_tui.domain.cross_fs import CrossFsCopy
 from aws_tui.domain.filesystem import ConflictError, PathRef, ProviderError
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.domain.test_s3_versions import (
     PATH,
     BytesBody,
@@ -251,7 +252,7 @@ async def test_cancellation_during_publication_preserves_destination_and_outcome
     session, body = setup_session(empty=empty, terminal=hold)
     target, copier = await prepare(session, size=0 if empty else 7)
     task = asyncio.create_task(copier.copy(PATH, DESTINATION))
-    await asyncio.wait_for(hold.entered.wait(), 2)
+    await asyncio.wait_for(hold.entered.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     await asyncio.sleep(0)
     task.cancel()
@@ -274,7 +275,7 @@ async def test_cancellation_before_publication_aborts_owned_upload_without_delet
     )
     target, copier = await prepare(session)
     task = asyncio.create_task(copier.copy(PATH, DESTINATION))
-    await asyncio.wait_for(hold.entered.wait(), 2)
+    await asyncio.wait_for(hold.entered.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     hold.release.set()
     with pytest.raises(asyncio.CancelledError):

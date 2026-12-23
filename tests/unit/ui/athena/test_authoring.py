@@ -66,8 +66,10 @@ async def choose(app, pilot, identity):
 
 async def command(app, pilot, identity):
     button = app.query_one("#athena-authoring", Button)
-    assert button.visible
-    assert not button.disabled
+    # The view enables the button from its view model in a later refresh.
+    await wait_until(
+        lambda: button.visible and not button.disabled, what="SQL menu button is enabled"
+    )
     await pilot.click(button)
     await wait_until(lambda: bool(app.screen.query("#athena-sql-choices")), what="SQL menu opened")
     await choose(app, pilot, identity)
@@ -219,16 +221,21 @@ async def test_local_snippets_show_provenance_and_insert_without_aws_mutation(tm
         assert len(vm.authoring.snippets) == 1
         assert "fixture" in vm.authoring.snippets[0].provenance
         await vm.select_view("saved")
-        await pilot.pause()
         await drain_workers(app)
         named_list = app.query_one("#athena-named-pane-options", OptionList)
         prepared_list = app.query_one("#athena-prepared-pane-options", OptionList)
-        assert [named_list.get_option_at_index(i).id for i in range(named_list.option_count)] == [
-            "aws-one"
-        ]
-        assert [
-            prepared_list.get_option_at_index(i).id for i in range(prepared_list.option_count)
-        ] == ["aws-prepared"]
+        await wait_until(
+            lambda: (
+                [named_list.get_option_at_index(i).id for i in range(named_list.option_count)]
+                == ["aws-one"]
+                and [
+                    prepared_list.get_option_at_index(i).id
+                    for i in range(prepared_list.option_count)
+                ]
+                == ["aws-prepared"]
+            ),
+            what="saved view lists the AWS named query and prepared statement",
+        )
         assert all(
             "Local example" not in str(listing.get_option_at_index(i).prompt)
             for listing in (named_list, prepared_list)
@@ -325,7 +332,10 @@ async def test_invalid_home_path_is_recoverable(tmp_path):
 async def test_sql_menu_is_in_page_keyboard_focus_ring(tmp_path):
     async with mounted(tmp_path) as (app, _vm, fake, pilot):
         page = app.query_one(AthenaPage)
-        assert "athena-authoring" in {widget.id for _, widget in page._focus_targets()}
+        await wait_until(
+            lambda: "athena-authoring" in {widget.id for _, widget in page._focus_targets()},
+            what="SQL menu joins the page focus ring",
+        )
         assert len([c for c in fake.calls if c.method == "list_tables_page"]) <= 2
         await pilot.pause()
         await pilot.pause()
@@ -395,11 +405,14 @@ async def test_authoring_feedback_cannot_hide_read_only_rejection(tmp_path):
         await wait_until(
             lambda: vm.query.sql == "DELETE FROM events", what="invalid SQL acknowledged"
         )
+        status = app.query_one("#athena-query-status", Static)
+        assert "INVALID QUERY" not in str(status.render())
         app.query_one(AthenaQueryView).dispatch_execute()
         await drain_workers(app)
-        await pilot.pause()
         assert vm.query.validation_error
-        assert "INVALID QUERY" in str(app.query_one("#athena-query-status", Static).render())
+        await wait_until(
+            lambda: "INVALID QUERY" in str(status.render()), what="status shows the rejection"
+        )
         no_starts(fake)
 
 
@@ -475,10 +488,13 @@ async def test_stale_format_feedback_does_not_hide_a_later_rejection(tmp_path):
         await wait_until(
             lambda: vm.query.sql == "DELETE FROM events", what="invalid SQL acknowledged"
         )
+        status = app.query_one("#athena-query-status", Static)
+        assert "INVALID QUERY" not in str(status.render())
         app.query_one(AthenaQueryView).dispatch_execute()
         await drain_workers(app)
-        await pilot.pause()
         assert vm.query.validation_error
         assert vm.authoring.status_message == ""
-        assert "INVALID QUERY" in str(app.query_one("#athena-query-status", Static).render())
+        await wait_until(
+            lambda: "INVALID QUERY" in str(status.render()), what="status shows the rejection"
+        )
         no_starts(fake)

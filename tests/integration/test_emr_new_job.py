@@ -14,7 +14,7 @@ from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.infra.aws_session import TokenProbeResult, TokenState
 from aws_tui.ui.widgets.emr_serverless.clone_modal import JobRunCloneModal
 from aws_tui.vm.chrome.action_catalog import ACTION_SPECS
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, focus_and_settle, wait_until
 from tests.integration.test_glue_page import open_service
 
 
@@ -278,7 +278,7 @@ async def test_accepted_late_response_never_refreshes_or_selects_the_new_applica
             modal = await review_valid(app, pilot)
             await focus_and_settle(modal.query_one("#clone-submit"))
             await pilot.press("enter")
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), EVENT_TIMEOUT_SECONDS)
             await page.select_application("application002")
             calls_after_switch = len(fake.calls)
             release.set()

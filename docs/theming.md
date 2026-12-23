@@ -9,10 +9,10 @@ palettes. Choose a default theme or customize its appearance with `.tcss` files.
 | `carbon` (default) | Near-monochrome, macOS-quietness | solid | ice-blue (`#6fb8ff`) |
 | `voidline` | Neon cyan + magenta on near-black; Tron / Blade Runner | heavy double-line `╔══╗` | cyan + magenta |
 | `lattice` | Mint-teal + lavender on deep teal | rounded `╭─╮` | mint (`#4ce0d2`) |
-| `amber` | Retro phosphor monitor | thick block | amber (`#ffb000`) |
-| `solarized-light` | Ethan Schoonover's cream + muted accents (Solarized Light) | rounded `╭─╮` | Solarized blue (`#268bd2`) |
+| `amber` | Retro phosphor monitor | thick block | amber (`#ff9d3a`) |
+| `solarized-light` | Ethan Schoonover's cream + muted accents (Solarized Light) | rounded `╭─╮` | dark blue (`#006f9e`) |
 | `github-light` | Primer-style clean white with link-blue accent | rounded `╭─╮` | link blue (`#0969da`) |
-| `one-light` | Atom One Light pastels on near-white | rounded `╭─╮` | One blue (`#4078f2`) |
+| `one-light` | Atom One Light pastels on near-white | rounded `╭─╮` | blue (`#245dcc`) |
 | `nord` | Sven Greb's Arctic Polar Night with Frost accents | rounded `╭─╮` | Frost cyan (`#88c0d0`) |
 | `dracula` | Zeno Rocha's purple-and-pink on deep blue | rounded `╭─╮` | purple (`#bd93f9`) |
 | `gruvbox-dark` | Pavel Pertsev's warm earth tones (mahogany → mustard) | rounded `╭─╮` | gold (`#fabd2f`) |
@@ -55,21 +55,45 @@ The command palette has two working global theme commands. `:` then **Theme pick
 **Theme picker** to select a specific built-in or custom theme.
 
 ## 3. User overrides
-### 3.1. Single-token overrides
-Drop `<config-dir>/theme.tcss` to override individual tokens of
-the active built-in. The overlay layers on top of the built-in CSS so
-you can adjust one or two colors without forking the whole theme:
+<a id="31-single-token-overrides" name="31-single-token-overrides"></a>
+
+### 3.1. Overlay rules
+Drop `<config-dir>/theme.tcss` to change a few rules of the active theme
+without forking it. aws-tui appends this file after the active theme, built-in
+or custom.
+
+The overlay overrides rules, not tokens. If you redefine a token such as
+`$accent` in the overlay, the theme's rules keep the old value. Write the rule
+that you want to change instead.
+
+An overlay rule replaces a theme rule only when its selector is at least as
+specific. Copy the selector from the theme file at
+`src/aws_tui/ui/themes/<name>.tcss`:
 
 ```tcss
 /* <config-dir>/theme.tcss */
 
-Screen {
-    background: #050810;     /* override `bg` */
+/* Title of confirmation dialogs */
+ConfirmModal > Container > .modal-title {
+    color: #ff3df8;
 }
 
-.modal-title {
-    color: #ff3df8;          /* recolor modal titles */
+/* Shortcut keys in the bottom Commands pane */
+HintLegend .hint-key {
+    color: #ff3df8;
 }
+```
+
+A shorter selector, such as `.modal-title`, loses to the theme's
+`ConfirmModal > Container > .modal-title` rule.
+
+The `Screen` rule also matches every dialog. If you change the `Screen`
+background, add a `ModalScreen` rule after it. Otherwise every dialog hides the
+app behind it:
+
+```tcss
+Screen { background: #050810; }
+ModalScreen { background: #050810 60%; }
 ```
 
 ### 3.2. Full custom themes
@@ -114,13 +138,13 @@ The Carbon palette uses these tokens:
 |---|---|---|
 | `bg` | `#0d0e10` | Frame background |
 | `bg-alt` | `#17191e` | Zebra stripe on odd listing rows |
-| `bg-elev` | `#14161a` | Elevated chrome (breadcrumb, footer, modals) |
+| `bg-elev` | `#14161a` | Elevated chrome (breadcrumb, footer, modals) and scrollbar tracks |
 | `bg-sel` | `#1c303b` | Selected row tint |
 | `rule-dim` | `#2a2d33` | Thin dividers |
 | `rule-accent` | `#6fb8ff` | Active-input border (command palette) |
 | `text` | `#e6e8eb` | Primary values |
 | `text-muted` | `#8a8e96` | Secondary values |
-| `text-dim` | `#5e6470` | Labels |
+| `text-dim` | `#5e6470` | Labels and scrollbar thumbs |
 | `accent` | `#6fb8ff` | Focused/actionable glyphs |
 | `accent-soft` | `#cfe4ff` | Secondary accent surfaces |
 | `accent-hot` | `#c9a0ff` | Command palette `:` glyph |
@@ -130,35 +154,11 @@ The Carbon palette uses these tokens:
 
 Every shipped theme defines the same token set. Read any of them directly at `src/aws_tui/ui/themes/<name>.tcss`. That file is the palette, so it cannot drift from what the app renders.
 
-## 5. How the loader works
-`infra/theme_store.py` reads the active theme by:
+## 5. Theme loading and tests
 
-1. Loading the raw built-in `<name>.tcss` from package data via
-   `importlib.resources`, then appending `operational-panes.tcss` as the
-   shared operational layer.
-2. If `<config-dir>/themes/<name>.tcss` exists, **replacing** that composed
-   built-in. The full replacement bypasses the built-in composition (the raw
-   built-in theme, then the shared operational layer).
-3. If `<config-dir>/theme.tcss` exists, **appending** it last to the
-   active CSS (overlay always wins).
-4. Returning the combined string; `App.stylesheet.add_source` injects
-   it as additional rules and `App.stylesheet.update(self)` reflows.
+<a id="5-how-the-loader-works" name="5-how-the-loader-works"></a>
+<a id="6-snapshot-tests" name="6-snapshot-tests"></a>
 
-The overlay layering means you can keep the built-in look and adjust
-just one or two colors without copying the entire theme.
-
-## 6. Snapshot tests
-The ten themes are pinned by snapshot goldens in
-`tests/snapshot/__snapshots__/` across the checked-in snapshot suites.
-Recount with:
-
-```bash
-find tests/snapshot/__snapshots__ -name '*.raw' | wc -l
-find tests/snapshot/__snapshots__ -mindepth 1 -maxdepth 1 -type d | wc -l
-```
-
-Every new widget snapshot is paired with a content-presence guard test so a
-visually plausible blank rendering cannot pass unnoticed. Updates:
-`uv run pytest tests/snapshot --snapshot-update`. Snapshots are
-checked on Python 3.12 on Ubuntu and macOS to detect platform-specific rendering
-drift. Hosted checks are manual-only; run applicable snapshot checks locally.
+Contributors can read how aws-tui composes the theme files in
+[Architecture](architecture.md#12-theme-loading). Snapshot goldens pin the
+rendering of every theme; see the [testing pyramid](architecture.md#5-testing-pyramid).

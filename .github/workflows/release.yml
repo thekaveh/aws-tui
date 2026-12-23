@@ -59,17 +59,13 @@ jobs:
       - name: sync
         run: uv sync --locked --python 3.12 --group docs
 
-      # Resolve the target channel: ``testpypi`` for the rehearsal
-      # ``workflow_dispatch``, ``pypi`` for everything else (tag
-      # push OR an explicit ``workflow_dispatch target=pypi``).
+      # Resolve the target channel from the dispatch input: ``testpypi`` for
+      # the rehearsal, ``pypi`` for a real publish from the release tag.
       - name: resolve target
         id: target
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "target=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "target=pypi" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          TARGET: ${{ inputs.target }}
+        run: echo "target=$TARGET" >> "$GITHUB_OUTPUT"
 
       # The PyPI path requires the tag ref (``vX.Y.Z``) to match
       # ``aws_tui.__version__`` exactly and point at a commit already
@@ -81,7 +77,6 @@ jobs:
       - name: tag-version match
         id: version
         env:
-          EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           TARGET: ${{ steps.target.outputs.target }}
@@ -95,14 +90,7 @@ jobs:
           echo "base_version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
           echo "version=$PUBLISH_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag_sha=$(git rev-list -n 1 "$TAG_REF" 2>/dev/null || git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [[ "$EVENT_NAME" == "push" ]]; then
-            TAG_VERSION="${REF#v}"
-            if [[ "$TAG_VERSION" != "$PKG_VERSION" ]]; then
-              echo "::error::tag '$REF' does not match aws_tui.__version__='$PKG_VERSION'" >&2
-              exit 1
-            fi
-            echo "tag $REF matches __version__ $PKG_VERSION ✓"
-          elif [[ "$TARGET" == "pypi" ]]; then
+          if [[ "$TARGET" == "pypi" ]]; then
             if [[ "$REF_TYPE" != "tag" || "$REF" != "$TAG_REF" ]]; then
               echo "::error::manual PyPI publish must run from existing tag '$TAG_REF' (current ref: $REF_TYPE/$REF)" >&2
               exit 1
@@ -165,9 +153,6 @@ jobs:
 
       - name: pytest (documentation contracts)
         run: uv run --python 3.12 pytest tests/docs -v
-
-      - name: layer rules
-        run: ./scripts/check-layers.sh
 
       # Staged here, not in ``tag-version match``, and deliberately after every
       # test tier. ``__version__`` is rendered into the brand banner

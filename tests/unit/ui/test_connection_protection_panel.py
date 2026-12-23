@@ -51,6 +51,46 @@ async def test_settings_policy_control_persists_and_can_be_reversed(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_keyboard_toggle_keeps_the_focus_on_the_policy_button(tmp_path):
+    """Enter toggles protection and Enter again reverses it, without the mouse."""
+    from aws_tui.ui.widgets.settings.connection_protection_panel import ConnectionProtectionPanel
+    from aws_tui.vm.settings.connection_protection_vm import ConnectionProtectionVM
+
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(ConnectionEntry(name="synthetic", kind="aws", region="us-east-1"))
+    resolver = ConnectionResolver(
+        config_store=store,
+        aws_config_path=tmp_path / "absent",
+        aws_credentials_path=tmp_path / "absent",
+    )
+    vm = ConnectionProtectionVM(config=store, resolver=resolver, hub=MessageHub())
+    panel = ConnectionProtectionPanel(vm=vm)
+
+    class Host(App):
+        def compose(self) -> ComposeResult:
+            yield panel
+
+    async with Host().run_test() as pilot:
+        await wait_until(lambda: len(panel.query(Button)) == 1, what="policy row")
+        button = panel.query_one(Button)
+        await focus_and_settle(button, require_focusable=True)
+        await pilot.press("enter")
+        await wait_until(
+            lambda: store.load().connections["synthetic"].protected, what="policy persisted"
+        )
+        await wait_until(lambda: not panel.disabled, what="policy save complete")
+        await wait_until(lambda: button.has_focus, what="focus back on the policy button")
+        # Textual ignores Enter on a button during its 0.2 s press animation.
+        await wait_until(lambda: not button.has_class("-active"), what="press animation over")
+        await pilot.press("enter")
+        await wait_until(
+            lambda: not store.load().connections["synthetic"].protected,
+            what="second Enter reverses the policy",
+        )
+        await drain_workers(pilot.app)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True])
 async def test_a_policy_read_that_outlives_the_panel_children_does_not_end_the_app(fails):
     """Leaving Settings removes the children before the panel's lifecycle flags

@@ -8,6 +8,7 @@ from aws_tui.domain.filesystem import PermissionDeniedError, ThrottledError
 from aws_tui.domain.scoped_overview import OverviewEntry, OverviewPage, WatchScope
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.vm.scoped_overview_vm import ScopedOverviewVM
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 CONNECTION = Connection("dev", "aws", "eu-west-1", "config", profile="dev-profile")
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
@@ -163,7 +164,7 @@ async def test_eight_watches_share_two_reader_slots_and_duplicate_refresh_coales
     for index in range(8):
         vm.add(scope(str(index)))
     first = asyncio.create_task(vm.refresh())
-    await asyncio.wait_for(two_started.wait(), 1)
+    await asyncio.wait_for(two_started.wait(), EVENT_TIMEOUT_SECONDS)
     duplicate = asyncio.create_task(vm.refresh())
     await asyncio.sleep(0)
     assert sum(calls.values()) == 2
@@ -212,9 +213,9 @@ async def test_cancellation_drains_actual_read_through_repeated_caller_cancellat
     vm = ScopedOverviewVM(connection=CONNECTION, read=read, source_is_current=current)
     vm.add(scope())
     owner = asyncio.create_task(vm.refresh())
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
     owner.cancel()
-    await asyncio.wait_for(canceled.wait(), 1)
+    await asyncio.wait_for(canceled.wait(), EVENT_TIMEOUT_SECONDS)
     owner.cancel()
     await asyncio.sleep(0)
     assert not owner.done()
@@ -240,7 +241,7 @@ async def test_removing_one_inflight_scope_does_not_cancel_its_healthy_sibling()
     vm.add(scope("removed"))
     vm.add(scope("healthy"))
     owner = asyncio.create_task(vm.refresh())
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
     vm.remove(scope("removed"))
     release.set()
     await owner
@@ -267,9 +268,9 @@ async def test_shutdown_drains_cancellation_consuming_read_without_publishing() 
     vm = ScopedOverviewVM(connection=CONNECTION, read=read, source_is_current=current)
     vm.add(scope())
     owner = asyncio.create_task(vm.refresh())
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
     shutdown = asyncio.create_task(vm.shutdown())
-    await asyncio.wait_for(canceled.wait(), 1)
+    await asyncio.wait_for(canceled.wait(), EVENT_TIMEOUT_SECONDS)
     assert not shutdown.done()
     release.set()
     await asyncio.gather(owner, shutdown)
@@ -301,13 +302,13 @@ async def test_remove_readd_same_scope_refreshes_new_incarnation_while_old_read_
     vm = ScopedOverviewVM(connection=CONNECTION, read=read, source_is_current=current)
     vm.add(scope())
     old = asyncio.create_task(vm.refresh())
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
     vm.remove(scope())
-    await asyncio.wait_for(canceled.wait(), 1)
+    await asyncio.wait_for(canceled.wait(), EVENT_TIMEOUT_SECONDS)
     vm.add(scope())
     new = asyncio.create_task(vm.refresh())
     try:
-        await asyncio.wait_for(replacement.wait(), 1)
+        await asyncio.wait_for(replacement.wait(), EVENT_TIMEOUT_SECONDS)
         await new
         assert vm.sections[0].page.entries[0].identifier == "new-run"
         assert vm.busy  # The old, canceled actual read is still owned.

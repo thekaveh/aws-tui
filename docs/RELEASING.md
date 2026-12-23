@@ -144,8 +144,8 @@ promotion source locally and record its commit and results in the PR. If
     `demo-shared` remains a scoped access-denied state.
 
 - **Glue/Athena/Iceberg release smoke.** On `demo-dev`, open
-    `dev_analytics.dev_events_iceberg` in Glue. Inspect Snapshots, History,
-    Manifests, Files, Partitions, and References. Select snapshot `4201` and press `Shift+V`. Verify Athena is mounted under the same connection and region with `FOR VERSION AS OF 4201 LIMIT 5` in the editor. Verify that no query starts automatically.
+    `dev_analytics.dev_events_iceberg` in Glue. Inspect the **Snaps**, **Hist**,
+    **Mnfst**, **Files**, **Parts** and **Refs** tabs. Select snapshot `4201` and press `Shift+V`. Verify Athena is mounted under the same connection and region with `FOR VERSION AS OF 4201 LIMIT 5` in the editor. Verify that no query starts automatically.
 
     Execute explicitly with `Ctrl+Enter`, compare displayed rows
     with the downloaded CSV, and hand the artifact to S3. Verify **Open query table in
@@ -164,9 +164,10 @@ If any smoke step breaks, fix forward; do **not** tag the release.
 The release commit must contain a dated changelog heading for the exact package
 version. The workflow rejects `Pending` headings.
 
-The 0.9.0 source cut preserves the complete unpublished 0.8 body in the
-[dated maintainer record](superpowers/notes/2026-11-12-unpublished-0.8-development-history.md).
-Its release notes link that record directly and compare `v0.7.0...v0.9.0`.
+The 0.9.0 source cut preserves the complete unpublished 0.8 body in a dated
+maintainer record. It is in the repository at
+`docs/superpowers/notes/2026-11-12-unpublished-0.8-development-history.md`.
+The 0.9.0 release notes link that record directly and compare `v0.7.0...v0.9.0`.
 There is no live Pending 0.8 entry or invented 0.8 release date.
 
 For future cuts, preserve valid history when curating unpublished staging notes.

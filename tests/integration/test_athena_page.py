@@ -24,6 +24,29 @@ from tests.helpers import drain_workers, focus_and_settle, seed_athena_sql, wait
 from tests.integration.test_glue_page import open_service
 from tests.unit.vm.athena.test_page_vm import PageClient
 
+_MAX_SETTLE_ROUNDS = 20
+
+
+async def _settle_page(app: AwsTuiApp, page: AthenaPage) -> None:
+    """Run the page's queued repaints, and the work they start, until none is left.
+
+    The page paints view-model changes from after-refresh callbacks, which run in
+    order, so one queued now runs only after every earlier one. A repaint can start
+    a table refresh worker, post a message or queue a further callback, so repeat
+    until a round leaves none of them behind. Callers then see a fully painted
+    page, and no repaint can run later against a control the test has removed.
+    """
+    for _ in range(_MAX_SETTLE_ROUNDS):
+        await drain_workers(app)
+        await page.wait_for_refresh()
+        if (
+            not app.screen._callbacks
+            and all(node.message_queue_size == 0 for node in page.walk_children(with_self=True))
+            and all(worker.is_finished for worker in app.workers._workers)
+        ):
+            return
+    raise AssertionError(f"the Athena page was still repainting after {_MAX_SETTLE_ROUNDS} rounds")
+
 
 @asynccontextmanager
 async def _mounted_athena_app(
@@ -48,7 +71,11 @@ async def _mounted_athena_app(
             await open_service(ctx, pilot, "athena")
             vm = ctx.root_vm.content_host.current
             assert isinstance(vm, AthenaPageVM)
-            await pilot.pause()
+            await wait_until(
+                lambda: any(page.vm is vm and page.is_running for page in app.query(AthenaPage)),
+                what="the Athena page mounted for its view model",
+            )
+            await _settle_page(app, app.query_one(AthenaPage))
             yield app, ctx, vm, client, pilot
     finally:
         with contextlib.suppress(Exception):
@@ -82,31 +109,6 @@ def test_athena_is_registered_after_glue_and_is_hidden_from_minio(tmp_path: Path
         ctx.log_sink.close()
 
 
-async def _settled(
-    pilot: object,
-    predicate: object,
-    *,
-    what: str,
-    rounds: int = 50,
-) -> None:
-    """Pause until ``predicate`` holds, then return.
-
-    Widget state here is painted by a refresh that the view schedules through
-    ``call_after_refresh`` when the view model notifies, so a single
-    ``pilot.pause()`` asserts a frame the refresh may not have produced yet.
-    On a fast runner the paint wins; on a slow one it does not, which is how
-    these assertions failed on windows-latest while passing on macOS.
-
-    Bounded, and raises with ``what`` so a genuine regression still fails
-    loudly instead of hanging.
-    """
-    for _ in range(rounds):
-        if predicate():  # type: ignore[operator]
-            return
-        await pilot.pause()  # type: ignore[attr-defined]
-    raise AssertionError(f"never settled: {what}")
-
-
 @pytest.mark.asyncio
 async def test_real_app_mounts_editor_results_and_explicit_entry_focuses_editor(
     tmp_path: Path,
@@ -130,6 +132,49 @@ async def test_real_app_mounts_editor_results_and_explicit_entry_focuses_editor(
         await page.action_select_view("results")
         assert page.query_one(DataTable)
         assert vm.active_view == "results"
+
+
+@pytest.mark.asyncio
+async def test_shift_arrows_select_lines_in_the_athena_editor(tmp_path: Path) -> None:
+    """Shift+Up/Down select text in the SQL editor instead of marking file rows."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, _client, pilot):
+        page = app.query_one("#content-athena-page", AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        await focus_and_settle(editor)
+        await seed_athena_sql(pilot, vm.query, editor, "SELECT 1\nFROM t\nWHERE x = 1")
+        editor.move_cursor((0, 0))
+
+        await pilot.press("shift+down")
+        await wait_until(
+            lambda: editor.selected_text == "SELECT 1\n",
+            what="Shift+Down to select the first line in the SQL editor",
+        )
+        await pilot.press("shift+down", "shift+up")
+        await wait_until(
+            lambda: editor.selected_text == "SELECT 1\n",
+            what="Shift+Up to shrink the selection again",
+        )
+        assert editor.has_focus
+
+
+@pytest.mark.asyncio
+async def test_enter_replaces_the_selected_sql_with_a_new_line(tmp_path: Path) -> None:
+    """Enter in the SQL editor replaces the selection, as in any text editor."""
+    from textual.widgets.text_area import Selection
+
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, _client, pilot):
+        page = app.query_one("#content-athena-page", AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        await focus_and_settle(editor)
+        await seed_athena_sql(pilot, vm.query, editor, "SELECT 1 FROM t")
+        editor.selection = Selection((0, 8), (0, 15))
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: editor.text == "SELECT 1\n",
+            what="Enter to replace the selected SQL with a new line",
+        )
+        assert editor.selection == Selection.cursor((1, 0))
 
 
 @pytest.mark.asyncio
@@ -205,7 +250,7 @@ async def test_results_retry_keeps_button_error_visible_until_success(
             what="results pager to display its error",
         )
         assert vm.results.error_text == "Athena results request failed"
-        await _settled(pilot, lambda: button.has_class("-error"), what="results button error class")
+        await wait_until(lambda: button.has_class("-error"), what="results button error class")
         assert button.tooltip == "Athena results request failed"
 
         block_request = True
@@ -217,7 +262,7 @@ async def test_results_retry_keeps_button_error_visible_until_success(
 
         assert vm.results.is_loading_more
         assert vm.results.error_text == "Athena results request failed"
-        await _settled(pilot, lambda: button.has_class("-error"), what="results button error class")
+        await wait_until(lambda: button.has_class("-error"), what="results button error class")
         assert button.tooltip == "Athena results request failed"
 
         release_request.set()
@@ -227,7 +272,7 @@ async def test_results_retry_keeps_button_error_visible_until_success(
 
         assert not vm.results.is_loading_more
         assert vm.results.error_text == "Athena results request failed"
-        await _settled(pilot, lambda: button.has_class("-error"), what="results button error class")
+        await wait_until(lambda: button.has_class("-error"), what="results button error class")
         assert button.tooltip == "Athena results request failed"
 
         should_fail = False
@@ -240,7 +285,7 @@ async def test_results_retry_keeps_button_error_visible_until_success(
 
         assert vm.results.is_loading_more
         assert vm.results.error_text == "Athena results request failed"
-        await _settled(pilot, lambda: button.has_class("-error"), what="results button error class")
+        await wait_until(lambda: button.has_class("-error"), what="results button error class")
         assert button.tooltip == "Athena results request failed"
 
         release_request.set()
@@ -251,8 +296,8 @@ async def test_results_retry_keeps_button_error_visible_until_success(
         )
 
         assert vm.results.error_text is None
-        await _settled(
-            pilot, lambda: not button.has_class("-error"), what="results button error cleared"
+        await wait_until(
+            lambda: not button.has_class("-error"), what="results button error cleared"
         )
         assert button.tooltip == "Load more result rows"
 

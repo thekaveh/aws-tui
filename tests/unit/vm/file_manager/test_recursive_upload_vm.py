@@ -14,6 +14,7 @@ from aws_tui.domain.transfer_journal import TransferJournal
 from aws_tui.domain.upload_batch import UploadStatus
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.s3_versions_support import ReadGate
 from tests.unit.domain.test_upload_batch import Destination
 
@@ -115,7 +116,7 @@ async def test_navigation_retires_even_a_cancellation_resistant_plan(context, si
     vm, source, target, destination, _ = context
     gate = destination.read_gate = ReadGate(resistant=True)
     task = asyncio.create_task(vm.load())
-    await asyncio.wait_for(gate.entered.wait(), 1)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     pane = source if side == "source" else target
     await pane.navigate_to(PathRef(("another",)) if side == "source" else PathRef(("bucket",)))
     gate.release.set()
@@ -203,7 +204,7 @@ async def test_raw_planning_cancellation_releases_controls_and_can_replan(contex
     vm, _, _, destination, _ = context
     gate = destination.read_gate = ReadGate()
     task = asyncio.create_task(vm.load())
-    await asyncio.wait_for(gate.entered.wait(), 1)
+    await asyncio.wait_for(gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

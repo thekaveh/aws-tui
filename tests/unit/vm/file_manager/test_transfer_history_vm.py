@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -29,7 +30,12 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
-from tests.helpers import local_transfer_filename, wait_until
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    active_journals,
+    local_transfer_filename,
+    wait_until,
+)
 
 TRANSFER_NAME = local_transfer_filename()
 
@@ -112,6 +118,69 @@ async def test_real_operations_persist_truthful_history(tmp_path, operation, sta
         assert record.failure_reason == ("conflict" if operation == "fail" else None)
         if operation in {"move", "delete"}:
             assert not (source / TRANSFER_NAME).exists()
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_batch_items_after_a_failed_item_are_recorded_as_interrupted(tmp_path, operation):
+    """The items after a failed item never ran, and the user did not cancel them.
+
+    Before, their history records said "cancelled", as if the user had cancelled them.
+    """
+    dual, _, journal, source, destination = await make_dual(tmp_path)
+    for name in ("b.txt", "c.txt"):
+        (source / name).write_bytes(b"payload")
+    await dual.left.refresh()
+    dual.left.select_all_command.execute()
+    names = [entry.entry.name for entry in dual.left.marked_entries]
+    assert len(names) == 3
+    (destination / names[0]).write_bytes(b"existing")
+    try:
+        with pytest.raises(ConflictError):
+            await (dual.copy_across() if operation == "copy" else dual.move_across())
+        records = {record.source_uri: record for record in journal.load_history()}
+        assert records[f"/{names[0]}"].status == "failed"
+        assert records[f"/{names[0]}"].failure_reason == "conflict"
+        for name in names[1:]:
+            record = records[f"/{name}"]
+            assert (record.status, record.failure_reason, record.publication) == (
+                "cancelled",
+                "interrupted",
+                "never_attempted",
+            )
+        assert {path.name for path in source.iterdir()} == set(names)
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
+async def test_batch_items_already_registered_when_a_begin_fails_are_recorded_as_interrupted(
+    tmp_path, monkeypatch
+):
+    from aws_tui.vm.file_manager.transfer_runtime import HistoryWriteError
+
+    dual, _, journal, source, _ = await make_dual(tmp_path)
+    (source / "b.txt").write_bytes(b"payload")
+    await dual.left.refresh()
+    dual.left.select_all_command.execute()
+    names = [entry.entry.name for entry in dual.left.marked_entries]
+    assert len(names) == 2
+    original = journal.begin
+
+    def fail_second(**kwargs):
+        if kwargs["source_uri"] == f"/{names[1]}":
+            raise OSError("secret disk details")
+        return original(**kwargs)
+
+    monkeypatch.setattr(journal, "begin", fail_second)
+    try:
+        with pytest.raises(HistoryWriteError):
+            await dual.copy_across()
+        [record] = journal.load_history()
+        assert record.source_uri == f"/{names[0]}"
+        assert (record.status, record.failure_reason) == ("cancelled", "interrupted")
     finally:
         await dual.shutdown()
         dual.dispose()
@@ -285,6 +354,7 @@ async def test_delete_history_refusal_aborts_batch_before_provider_mutation(tmp_
         assert records[f"/{TRANSFER_NAME}"].failure_reason == "persistence_error"
         assert records[f"/{TRANSFER_NAME}"].publication == "never_attempted"
         assert records["/b.txt"].status == "cancelled"
+        assert records["/b.txt"].failure_reason == "interrupted"
         assert records["/b.txt"].publication == "never_attempted"
         assert dual.transfer_runtime.error_text == "Transfer history could not be saved."
     finally:
@@ -779,7 +849,7 @@ async def test_shutdown_cancels_retry_waiting_for_decision(tmp_path):
         await asyncio.Event().wait()
 
     task = asyncio.create_task(vm.retry(tid, decide))
-    await asyncio.wait_for(deciding.wait(), 2)
+    await asyncio.wait_for(deciding.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     await asyncio.wait_for(vm.shutdown(), 2)
     assert task.done()
     with pytest.raises(asyncio.CancelledError):
@@ -891,7 +961,7 @@ async def test_repeated_cancellation_settles_every_unconsumed_pending_row(tmp_pa
 
     monkeypatch.setattr(journal, "mark_terminal", blocked_terminal)
     transfer = asyncio.create_task(dual.copy_across())
-    await asyncio.wait_for(provider_started.wait(), 2)
+    await asyncio.wait_for(provider_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     transfer.cancel()
     assert await asyncio.to_thread(entered.wait, 2)
     transfer.cancel()
@@ -901,6 +971,8 @@ async def test_repeated_cancellation_settles_every_unconsumed_pending_row(tmp_pa
     records = journal.load_history()
     assert len(records) == 3
     assert all(record.status == "cancelled" for record in records)
+    # The user cancelled the batch, so no record calls it interrupted.
+    assert all(record.failure_reason == "cancelled" for record in records)
     assert not dual.transfer_runtime.owned_ids
     dual.dispose()
 
@@ -929,10 +1001,10 @@ async def test_cancelled_display_row_stays_owned_until_provider_cleanup_drains(
 
     monkeypatch.setattr(dual.left.provider, "read_stream", read)
     transfer = asyncio.create_task(dual.copy_across())
-    await asyncio.wait_for(started.wait(), 2)
+    await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     tid = transfers.transfers[0].id
     transfers.cancel(tid)
-    await asyncio.wait_for(draining.wait(), 2)
+    await asyncio.wait_for(draining.wait(), timeout=EVENT_TIMEOUT_SECONDS)
     assert transfers.transfers[0].state == TransferState.CANCELLED
     assert tid in dual.transfer_runtime.owned_ids
     await vm.load()
@@ -1177,7 +1249,7 @@ async def test_recursive_partial_history_has_aggregate_bytes_and_unknown_total(
         )
     try:
         if outcome == "cancelled":
-            await asyncio.wait_for(second_started.wait(), 2)
+            await asyncio.wait_for(second_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             transfer.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await transfer
@@ -1496,3 +1568,157 @@ async def test_no_live_label_is_dropped_when_every_remembered_label_is_live(tmp_
     finally:
         await dual.shutdown()
         dual.dispose()
+
+
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_a_pane_overwrite_records_its_backup_before_the_original_moves(
+    tmp_path, monkeypatch, operation
+):
+    """The pane copy and move must journal the backup, or a killed overwrite is lost again."""
+    dual, _hub, journal, _source, destination = await make_dual(tmp_path)
+    (destination / TRANSFER_NAME).write_bytes(b"original")
+    recorded = []
+    real_mark_backup = journal.mark_backup
+
+    def mark_backup(tid, **paths):
+        assert (destination / TRANSFER_NAME).read_bytes() == b"original"
+        recorded.append(paths)
+        real_mark_backup(tid, **paths)
+
+    monkeypatch.setattr(journal, "mark_backup", mark_backup)
+    try:
+        run = dual.copy_across if operation == "copy" else dual.move_across
+        await run(on_conflict=ConflictResolution.OVERWRITE)
+
+        [paths] = recorded
+        assert Path(paths["destination"]) == (destination / TRANSFER_NAME).resolve()
+        assert Path(paths["backup"]).parent == destination.resolve()
+        assert (destination / TRANSFER_NAME).read_bytes() == b"payload"
+        assert active_journals(journal) == []
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
+async def test_a_history_retry_overwrite_records_its_backup(tmp_path, monkeypatch):
+    vm, dual, tid, _source, destination, _providers, _resolutions = await history_case(
+        tmp_path, attempted=True
+    )
+    journal = dual.transfer_runtime.journal
+    recorded = []
+    real_mark_backup = journal.mark_backup
+    real_mark_attempted = journal.mark_attempted
+
+    def mark_backup(transfer_id, **paths):
+        recorded.append(paths)
+        real_mark_backup(transfer_id, **paths)
+
+    def a_file_appears_after_the_last_check(transfer_id):
+        (destination / TRANSFER_NAME).write_bytes(b"appeared")
+        real_mark_attempted(transfer_id)
+
+    monkeypatch.setattr(journal, "mark_backup", mark_backup)
+    try:
+        inspection = await vm.recheck(tid)
+        assert inspection.retry_eligible
+        monkeypatch.setattr(journal, "mark_attempted", a_file_appears_after_the_last_check)
+
+        async def overwrite(_plan):
+            return ConflictResolution.OVERWRITE
+
+        await vm.retry(tid, overwrite)
+
+        [paths] = recorded
+        assert Path(paths["destination"]) == (destination / TRANSFER_NAME).resolve()
+        assert (destination / TRANSFER_NAME).read_bytes() == b"payload"
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="owner liveness uses POSIX signals")
+async def test_loading_history_puts_back_the_original_of_a_killed_overwrite(tmp_path, caplog):
+    """Startup loads history in a background worker; that pass restores the original."""
+    import subprocess
+    import sys
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    backup = ".aws-tui-backup-" + "0" * 32
+    vm, dual, tid, _source, destination, _providers, _resolutions = await history_case(
+        tmp_path, attempted=True
+    )
+    (destination / backup).write_bytes(b"original")
+    dual.transfer_runtime.journal._append(
+        tid,
+        {
+            "kind": "backup",
+            "destination": str(destination / TRANSFER_NAME),
+            "backup": str(destination / backup),
+            "stage": None,
+            "pid": dead.pid,
+            "ts": "2026-12-21T00:00:00+00:00",
+        },
+    )
+    try:
+        with caplog.at_level("WARNING", logger="aws_tui.vm.file_manager.transfer_history_vm"):
+            await vm.load()
+
+        assert (destination / TRANSFER_NAME).read_bytes() == b"original"
+        assert not (destination / backup).exists()
+        assert [record.id for record in vm.records] == [tid]
+        assert any(
+            "Put back" in message and TRANSFER_NAME in message for message in caplog.messages
+        )
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+async def test_history_publishes_each_change_on_its_own_observable_and_on_the_hub(tmp_path):
+    """The transfers overlay binds to the history VM, not to the shared hub."""
+    from vmx import PropertyChangedMessage
+
+    from tests.helpers import record_hub, record_properties
+
+    vm, dual, _tid, _, _, _, _ = await history_case(tmp_path)
+    hub = vm._hub
+    try:
+        with record_hub(hub) as hub_seen, record_properties(vm) as local:
+            await vm.load()
+        hub_names = [
+            m.property_name
+            for m in hub_seen
+            if isinstance(m, PropertyChangedMessage) and m.sender_object is vm
+        ]
+        assert local == ["load_state", "records", "load_state"]
+        assert hub_names == local
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+async def test_a_failing_overwrite_check_does_not_stop_history_from_loading(tmp_path, monkeypatch):
+    from aws_tui.vm.file_manager import transfer_history_vm
+
+    def broken(_journal):
+        raise RuntimeError("fixture")
+
+    monkeypatch.setattr(transfer_history_vm, "restore_interrupted_overwrites", broken)
+    vm, dual, tid, *_rest = await history_case(tmp_path, attempted=True)
+    try:
+        assert [record.id for record in vm.records] == [tid]
+        assert vm.load_state == "ready"
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+async def test_history_shutdown_and_dispose_complete_its_observable(tmp_path):
+    vm, dual, _tid, _, _, _, _ = await history_case(tmp_path)
+    completed: list[bool] = []
+    vm.on_property_changed.subscribe(on_completed=lambda: completed.append(True))
+    await vm.shutdown()
+    vm.dispose()
+    dual.dispose()
+    assert completed == [True]

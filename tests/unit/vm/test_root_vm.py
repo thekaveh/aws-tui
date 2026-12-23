@@ -17,7 +17,7 @@ from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.vm.messages import ConnectionChangedMessage
 from aws_tui.vm.root_vm import RootVM
 from aws_tui.vm.services_protocol import ServiceDescriptor, ServiceRegistry
-from tests.helpers import temporary_directory
+from tests.helpers import EVENT_TIMEOUT_SECONDS, temporary_directory
 
 
 class _FakeService:
@@ -726,7 +726,7 @@ async def test_source_adoption_rechecks_owner_after_outgoing_shutdown(monkeypatc
         )
     )
     try:
-        await asyncio.wait_for(entered.wait(), timeout=2)
+        await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         owns = False
         release.set()
         assert await asyncio.wait_for(swap, timeout=2) is False

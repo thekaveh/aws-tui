@@ -29,6 +29,7 @@ from aws_tui.vm.messages import (
     OpenS3LocationRequest,
 )
 from aws_tui.vm.service_source_vm import SelectionScope, ServiceSelectionStore
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.glue._fake_glue import (
     CancellationResistantGlue,
     InMemoryGlue,
@@ -1261,7 +1262,7 @@ async def test_filter_intent_survives_overlapping_reads(monkeypatch, view, overl
         latest = "STOPPING"
     task = asyncio.create_task(set_filter("RUNNING"))
     try:
-        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         if overlap == "refresh":
             await page.refresh_active()
             expected = "RUNNING"
@@ -1311,10 +1312,10 @@ async def test_old_crawler_filter_cannot_restore_previous_selection(monkeypatch)
     filtering = asyncio.create_task(page.set_crawler_state("RUNNING"))
     selecting = None
     try:
-        await asyncio.wait_for(filter_started.wait(), timeout=2)
+        await asyncio.wait_for(filter_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await page.refresh_active()
         selecting = asyncio.create_task(page.select_crawler("new-running-crawler"))
-        await asyncio.wait_for(detail_started.wait(), timeout=2)
+        await asyncio.wait_for(detail_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         filter_release.set()
         await filtering
         detail_release.set()
@@ -1397,7 +1398,7 @@ async def test_refresh_preserves_pending_selection_intent(monkeypatch, selection
     monkeypatch.setattr(fake, method, read)
     choosing = asyncio.create_task(operation(target))
     try:
-        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         assert live() == target
         await page.refresh_active()
         release.set()
@@ -1455,7 +1456,7 @@ async def test_exact_table_handoff_cannot_commit_after_same_name_database_switch
     monkeypatch.setattr(fake, "get_table", read)
     opening = asyncio.create_task(page.open_table(ref))
     try:
-        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
         await page.select_database("warehouse")
         assert page.catalog.selected_table_name == ref.table_name
         release.set()

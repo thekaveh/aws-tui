@@ -25,7 +25,7 @@ from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import (
     _format_log_file_label,
 )
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogsState
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
 
 
 def _make_vm() -> tuple[JobRunLogsVM, MessageHub[Message], _InMemoryEmr]:
@@ -163,9 +163,14 @@ async def test_queued_body_refresh_tolerates_child_teardown(
             vm.set_target("app-123", "run-456", "s3://bucket/logs/")
             vm._lines = ("line to keep",)
             vm._set_state(LogsState.READY)
-            await pilot.pause()
             body = pane.query_one("#logs-body", VerticalScroll)
-            assert "line to keep" in body.query_one(Log).lines
+            # The next body refresh must be queued fresh, so this one has to land first.
+            await wait_until(
+                lambda: (
+                    "line to keep" in body.query_one(Log).lines and not pane._body_refresh_pending
+                ),
+                what="ready logs body painted",
+            )
 
             queued: list[Callable[[], object]] = []
             screen = pilot.app.screen
@@ -513,12 +518,20 @@ async def test_large_log_load_keeps_event_loop_responsive(wide_unicode: bool) ->
             vm.set_target("app", "run", "s3://synthetic/logs/")
             await pilot.pause()
             ticker = asyncio.create_task(heartbeat())
+            content = pilot.app.query_one("#logs-content", Log)
             try:
                 await asyncio.sleep(0.05)
                 await vm.load()
-                await pilot.pause()
-                await pilot.app.workers.wait_for_complete()
-                await pilot.pause()
+                # Painting runs in later refreshes and in Log's width worker; the
+                # heartbeat must keep running through both.
+                await wait_until(
+                    lambda: (
+                        content.line_count >= len(vm.lines)
+                        and content.virtual_size.width > content.size.width
+                    ),
+                    what="loaded log painted at its full width",
+                )
+                await drain_workers(pilot.app)
             finally:
                 finished.set()
                 await ticker
@@ -528,7 +541,6 @@ async def test_large_log_load_keeps_event_loop_responsive(wide_unicode: bool) ->
                 assert sum(len(line.encode("utf-8")) for line in vm.lines) > 7_500_000
             else:
                 assert sum(map(len, vm.lines)) == 10_000_000
-            content = pilot.app.query_one("#logs-content", Log)
             assert content.line_count >= len(vm.lines)
             assert content.virtual_size.width > content.size.width
             if wide_unicode:
@@ -567,25 +579,58 @@ async def test_log_view_preserves_blank_lines_and_supports_keyboard_horizontal_s
         vm.dispose()
 
 
+async def _log_width_settled(app: App[None], content: Log) -> None:
+    """Wait for Log's width worker and the scroll restore that the new width queues.
+
+    The pane writes the lines and remembers the horizontal offset. The width worker
+    then sets the virtual width, which queues a restore, and the restore queues the
+    scroll itself, so two queued callbacks must run after the worker.
+    """
+    await drain_workers(app)
+    await wait_for_queued_callbacks(content)
+    await wait_for_queued_callbacks(content)
+
+
 async def test_log_append_preserves_horizontal_scroll_after_width_worker() -> None:
     vm, hub, _fake = _make_vm()
     vm._lines = tuple("x" * 2000 for _ in range(200))
     vm._set_state(LogsState.READY)
     try:
         async with _PaneApp(vm, hub).run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
             pane = pilot.app.query_one(JobRunLogsPane)
             content = pane.query_one("#logs-content", Log)
+            await wait_until(
+                lambda: content.virtual_size.width > content.size.width,
+                what="Log's width worker measured the long lines",
+            )
+            await _log_width_settled(pilot.app, content)
+            assert content.scroll_offset == (0, 0)
             content.scroll_to(x=100, y=100, animate=False, force=True)
-            await pilot.pause()
-            assert content.scroll_offset == (100, 100)
+            await wait_until(lambda: content.scroll_offset == (100, 100), what="log scrolled")
             vm._lines = (*vm.lines, "appended")
             pane._on_vm_property_changed("lines")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await wait_until(lambda: content.lines[-1:] == ["appended"], what="append painted")
+            await _log_width_settled(pilot.app, content)
             assert content.scroll_offset == (100, 100)
     finally:
         await vm.shutdown()
         vm.dispose()
+
+
+async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later refresh of the log body.
+    """
+    from textual.screen import ModalScreen
+
+    vm, hub, _fake = _make_vm()
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunLogsPane)
+        await wait_until(lambda: not pane._body_refresh_pending, what="first body refresh")
+        pane._body_refresh_pending = True  # its queued callback was lost
+
+        pilot.app.push_screen(ModalScreen[None]())
+        pilot.app.pop_screen()
+
+        await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")

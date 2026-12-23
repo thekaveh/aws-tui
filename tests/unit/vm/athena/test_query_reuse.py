@@ -10,6 +10,7 @@ from aws_tui.domain.filesystem import ProviderError, ValidationError
 from aws_tui.domain.query import QueryState
 from aws_tui.domain.sql_policy import ReadOnlySqlPolicy
 from aws_tui.vm.athena.query_vm import AthenaQueryVM
+from tests.helpers import EVENT_TIMEOUT_SECONDS
 from tests.unit.vm.athena.test_query_vm import (
     _CONTEXT,
     InMemoryAthena,
@@ -144,7 +145,7 @@ async def test_explicit_cancel_of_pending_submission_retires_accepted_request_to
     execute = asyncio.create_task(vm.execute())
     cancel = None
     try:
-        await asyncio.wait_for(fake.start_started.wait(), 1)
+        await asyncio.wait_for(fake.start_started.wait(), EVENT_TIMEOUT_SECONDS)
         cancel = asyncio.create_task(vm.cancel())
         await asyncio.sleep(0)
         fake.release_start.set()
@@ -169,7 +170,7 @@ async def test_edit_during_pending_submission_keeps_new_options_after_old_comple
     vm.set_reuse_options(enabled=True, max_age_minutes=0)
     execute = asyncio.create_task(vm.execute())
     try:
-        await asyncio.wait_for(fake.start_started.wait(), 1)
+        await asyncio.wait_for(fake.start_started.wait(), EVENT_TIMEOUT_SECONDS)
         vm.set_reuse_options(enabled=True, max_age_minutes=10080)
         fake.release_start.set()
         await asyncio.wait_for(execute, 2)
@@ -221,7 +222,7 @@ async def test_context_switch_during_enabled_submission_cleans_old_ref(changed):
     execute = asyncio.create_task(vm.execute())
     change = None
     try:
-        await asyncio.wait_for(fake.start_started.wait(), 1)
+        await asyncio.wait_for(fake.start_started.wait(), EVENT_TIMEOUT_SECONDS)
         new_context = replace(_CONTEXT, **changed)
         change = asyncio.create_task(vm.set_context(new_context))
         await asyncio.sleep(0)

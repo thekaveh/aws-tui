@@ -10,7 +10,7 @@ from textual.widgets import Button, Static, TextArea
 
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.vm.athena.page_vm import AthenaPageVM
-from tests.helpers import drain_workers, seed_athena_sql
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, seed_athena_sql
 from tests.integration.test_athena_drafts import mounted_draft_app
 from tests.integration.test_credential_recovery import _connected_probe
 from tests.integration.test_glue_page import open_service
@@ -109,7 +109,7 @@ async def test_source_rollback_restores_exact_editor_context_and_provenance(
         monkeypatch.setattr(app, "_mount_service_view", controlled_mount)
         switch = asyncio.create_task(app.action_swap_source())
         try:
-            await asyncio.wait_for(target_started.wait(), timeout=3)
+            await asyncio.wait_for(target_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             assert source._disposed
             if outcome == "cancelled_mount":
                 switch.cancel()
@@ -267,7 +267,7 @@ async def test_mount_waiting_for_transfer_drain_cannot_replace_newer_navigation(
         monkeypatch.setattr(app, "_cancel_transfer_workers_before_content_swap", controlled_drain)
         stale = asyncio.create_task(app._mount_service_view("athena", required_connection=prior))
         try:
-            await asyncio.wait_for(entered.wait(), timeout=3)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             await open_service(ctx, pilot, "settings")
             await drain_workers(app)
             winner = ctx.root_vm.content_host.current
@@ -320,7 +320,7 @@ async def test_newer_input_wins_during_offscreen_source_rollback(tmp_path, monke
         monkeypatch.setattr(app, "_mount_service_view", failed_target_mount)
         switch = asyncio.create_task(app.action_swap_source())
         try:
-            await asyncio.wait_for(entered.wait(), timeout=3)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             target = ctx.root_vm.content_host.current
             assert isinstance(target, AthenaPageVM)
             assert target is not source
@@ -400,7 +400,7 @@ async def test_latest_settled_edit_is_captured_after_outgoing_setup_drain(tmp_pa
         monkeypatch.setattr(app, "_mount_service_view", failed_mount)
         switch = asyncio.create_task(app.action_swap_source())
         try:
-            await asyncio.wait_for(entered.wait(), timeout=3)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             latest = "SELECT 'typed while setup drains Ω'\n"
             await seed_athena_sql(
                 pilot, source.query, app.query_one("#athena-editor", TextArea), latest
@@ -453,10 +453,10 @@ async def test_repeated_cancellation_restores_after_outgoing_host_is_empty(tmp_p
         monkeypatch.setattr(service, "build_recovery_vm", controlled_build)
         switch = asyncio.create_task(app.action_swap_source())
         try:
-            await asyncio.wait_for(shutting_down.wait(), timeout=3)
+            await asyncio.wait_for(shutting_down.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             switch.cancel()
             release_shutdown.set()
-            await asyncio.wait_for(restoring.wait(), timeout=3)
+            await asyncio.wait_for(restoring.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             switch.cancel()
             await asyncio.sleep(0)
             assert not switch.done()
@@ -607,14 +607,14 @@ async def test_stale_rollback_cleanup_drains_before_disposal_despite_repeated_ca
         monkeypatch.setattr(app, "_mount_service_view", failed_mount)
         switch = asyncio.create_task(app.action_swap_source())
         try:
-            await asyncio.wait_for(preparing.wait(), timeout=3)
+            await asyncio.wait_for(preparing.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             ctx.root_vm.services_menu.switch_service_command.execute("settings")
             await pilot.pause()
             if cancel_at == "preflight":
                 switch.cancel()
             else:
                 release_prepare.set()
-            await asyncio.wait_for(closing.wait(), timeout=3)
+            await asyncio.wait_for(closing.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             switch.cancel()
             await asyncio.sleep(0)
             await asyncio.sleep(0)
@@ -668,7 +668,7 @@ async def test_new_navigation_during_target_shutdown_prevents_rollback_publicati
         monkeypatch.setattr(app, "_mount_service_view", failed_mount)
         switch = asyncio.create_task(app.action_swap_source())
         try:
-            await asyncio.wait_for(entered.wait(), timeout=3)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             ctx.root_vm.services_menu.switch_service_command.execute("settings")
             await pilot.pause()
             release.set()
@@ -891,7 +891,7 @@ async def test_new_navigation_during_credential_shutdown_prevents_stale_adoption
         )
         recovery = asyncio.create_task(app.action_authenticate())
         try:
-            await asyncio.wait_for(entered.wait(), timeout=3)
+            await asyncio.wait_for(entered.wait(), timeout=EVENT_TIMEOUT_SECONDS)
             ctx.root_vm.services_menu.switch_service_command.execute("settings")
             await pilot.pause()
             release.set()

@@ -73,9 +73,13 @@ def test_crash_modal(theme: str, snap_compare) -> None:
 # that the modal-specific text actually appears. One catches drift on
 # any single theme before the trap can hide it.
 
+# Text that only the palette body renders. The SVG window title is the app's
+# class name, ``CommandPaletteApp``, so a word such as "Palette" is always present.
+_PALETTE_BODY_TEXT = ["kaveh-dev", "minio-local"]
+
 # Each entry: (snapshot stem, list of substrings that MUST be present)
 _MODAL_GUARDS: list[tuple[str, list[str]]] = [
-    ("test_command_palette", ["Palette"]),
+    ("test_command_palette", _PALETTE_BODY_TEXT),
     ("test_confirm_modal_danger", ["Delete", "Cancel"]),
     ("test_confirm_modal_copy_paths", ["Copy", "Cancel"]),
     ("test_quick_look", ["voidline"]),  # the seeded preview text lists theme names
@@ -98,3 +102,29 @@ def test_modal_renders_expected_text(stem: str, needles: list[str], theme: str) 
             f"snapshot {stem}[{theme}] is missing required text {needle!r}; "
             f"the modal may have failed to render (parity-match trap)."
         )
+
+
+@pytest.mark.parametrize(
+    ("with_entries", "open_palette", "renders_body", "anchor"),
+    [
+        (True, True, True, "kaveh-dev"),
+        (False, True, False, "command..."),
+        (True, False, False, "aws-tui&#160;main&#160;view"),
+    ],
+    ids=["palette-with-entries", "empty-palette", "no-palette"],
+)
+async def test_command_palette_guard_fails_without_the_palette_body(
+    with_entries: bool, open_palette: bool, renders_body: bool, anchor: str
+) -> None:
+    """The palette guard's text must vanish with the palette body, or the guard cannot fail.
+
+    ``anchor`` is text each screen must show once it has rendered: an entry label,
+    the empty palette's input placeholder, or the view behind the palette. Waiting for
+    it keeps the absence check from passing on a screen that has not painted yet.
+    """
+    app = CommandPaletteApp(with_entries=with_entries, open_palette=open_palette)
+    async with app.run_test(size=TERMINAL_SIZE):
+        await wait_until(lambda: anchor in app.export_screenshot(), what=f"{anchor!r} rendered")
+        svg = app.export_screenshot()
+    present = [needle for needle in _PALETTE_BODY_TEXT if needle in svg]
+    assert present == (_PALETTE_BODY_TEXT if renders_body else [])

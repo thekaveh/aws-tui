@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final, Literal
 
+import reactivex as rx
 from reactivex.abc import DisposableBase
 from vmx import (
     NULL_MESSAGE_HUB,
@@ -32,6 +34,7 @@ from aws_tui.domain.filesystem import (
     PathRef,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
+from aws_tui.domain.overwrite_recovery import restore_interrupted_overwrites
 from aws_tui.domain.transfer_history import (
     FailureReason,
     TransferConnectionIdentity,
@@ -39,7 +42,7 @@ from aws_tui.domain.transfer_history import (
     TransferHistoryRecord,
 )
 from aws_tui.domain.transfer_journal import TransferJournal
-from aws_tui.vm._observable import send_value_free
+from aws_tui.vm._observable import ObserverSafeSubject, send_value_free
 from aws_tui.vm.file_manager.transfer_runtime import (
     HistoryWriteError,
     TransferRuntime,
@@ -97,6 +100,7 @@ def original_path(uri: str) -> PathRef:
     return PathRef.from_posix(uri)
 
 
+_LOGGER = logging.getLogger(__name__)
 _LOAD_STATE: Final[dict[AsyncResourceStatus, Literal["idle", "loading", "ready", "error"]]] = {
     AsyncResourceStatus.IDLE: "idle",
     AsyncResourceStatus.LOADING: "loading",
@@ -133,6 +137,14 @@ class TransferHistoryVM:
         self._history_sub: DisposableBase = self._history.property_changed.subscribe(
             on_next=self._on_history_state
         )
+        # Per-VM Observable: views bind here instead of filtering the shared hub.
+        self._on_property_changed: ObserverSafeSubject[str] = ObserverSafeSubject[str]()
+        self._observable_closed = False
+
+    @property
+    def on_property_changed(self) -> rx.Observable[str]:
+        """Names of the properties this VM changes: load_state, error_text, records, inspection."""
+        return self._on_property_changed
 
     @contextlib.asynccontextmanager
     async def _owned_operation(self) -> AsyncIterator[None]:
@@ -169,9 +181,20 @@ class TransferHistoryVM:
             return await self._retry(tid, decide_conflict)
 
     def _notify(self, property_name: str) -> None:
+        """Publish on BOTH the shared hub and this VM's own Observable."""
         send_value_free(
             self._hub, PropertyChangedMessage.create(self, "transfer_history", property_name)
         )
+        if not self._observable_closed:
+            self._on_property_changed.on_next(property_name)
+
+    def _close_observable(self) -> None:
+        """Complete the Observable once; a late ``_notify`` then reaches the hub only."""
+        if self._observable_closed:
+            return
+        self._observable_closed = True
+        self._on_property_changed.on_completed()
+        self._on_property_changed.dispose()
 
     def _visible(
         self, records: tuple[TransferHistoryRecord, ...]
@@ -200,12 +223,39 @@ class TransferHistoryVM:
         owned = frozenset(self.runtime.owned_ids)
         pending = self.runtime.begins_pending
         async with self._metadata_lock:
+            await self._restore_interrupted_overwrites()
             records = await self.runtime.disk.call(self._journal.load_history)
         return tuple(
             record
             for record in self._visible(records)
             if record.id not in owned and not (pending and record.finished_at is None)
         )
+
+    async def _restore_interrupted_overwrites(self) -> None:
+        """Put back originals that a killed overwrite left aside; never fails the load."""
+        try:
+            outcomes = await self.runtime.disk.call(restore_interrupted_overwrites, self._journal)
+        except Exception:
+            _LOGGER.warning("Interrupted overwrites could not be checked.", exc_info=True)
+            return
+        for outcome in outcomes:
+            stage = f"; its stage folder stays at {outcome.stage}" if outcome.stage else ""
+            if outcome.outcome == "restored":
+                _LOGGER.warning(
+                    "Put back %s from %s after an interrupted overwrite%s.",
+                    outcome.destination,
+                    outcome.backup,
+                    stage,
+                )
+            elif outcome.outcome in {"kept", "failed", "refused"}:
+                _LOGGER.warning(
+                    "An interrupted overwrite left %s beside %s (%s)%s. %s",
+                    outcome.backup,
+                    outcome.destination,
+                    outcome.outcome,
+                    stage,
+                    outcome.detail,
+                )
 
     async def _load(self) -> None:
         if self._closed:
@@ -414,6 +464,7 @@ class TransferHistoryVM:
                 destination=destination.provider,
                 before_publication=before_publication,
                 file_progress_transform=file_progress,
+                before_backup=self.runtime.backup_hook(new_id),
             )
             if await self.runtime.run_one(
                 operation=copier.copy,
@@ -453,6 +504,7 @@ class TransferHistoryVM:
         for operation in tuple(self._operations):
             operation.cancel()
         self.runtime.dispose()
+        self._close_observable()
 
     async def shutdown(self) -> None:
         self._closed = True
@@ -467,3 +519,4 @@ class TransferHistoryVM:
                 with contextlib.suppress(Exception, asyncio.CancelledError):
                     await asyncio.shield(operation)
         self.runtime.dispose()
+        self._close_observable()
