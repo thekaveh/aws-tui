@@ -1141,9 +1141,11 @@ async def test_query_buttons_recover_owned_query_after_poll_failure(recovery: st
         async with app.run_test(size=(120, 40)) as pilot:
             editor = app.query_one("#athena-editor", TextArea)
             await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
-            await pilot.click("#athena-execute")
             stop = app.query_one("#athena-cancel", Button)
             run = app.query_one("#athena-execute", Button)
+            # The view enables Run for the seeded SQL in a later refresh.
+            await wait_until(lambda: not run.disabled, what="Run enabled for the seeded SQL")
+            await pilot.click("#athena-execute")
             await wait_until(
                 lambda: (
                     bool(vm.query.error_text)
