@@ -1,5 +1,20 @@
 $error: $danger;
 
+/* Every scroll area takes the theme's scrollbar colours. Textual's defaults
+   come from its own dark palette, which the aws-tui themes do not set, so a
+   scroll area without this rule had a dark scrollbar in the light themes too.
+   The thumb uses $text-dim: $rule-dim is too close to $bg-elev to see in some
+   themes (the same colour in gruvbox-dark). */
+Widget {
+    scrollbar-background: $bg-elev;
+    scrollbar-background-hover: $bg-elev;
+    scrollbar-background-active: $bg-elev;
+    scrollbar-color: $text-dim;
+    scrollbar-color-hover: $text-muted;
+    scrollbar-color-active: $accent;
+    scrollbar-corner-color: $bg;
+}
+
 /* Shared help overlay surface */
 HelpModal > #help-frame {
     color: $text;
@@ -211,13 +226,6 @@ WorkspaceLibraryModal OptionList,
 WorkspaceLibraryModal TextArea,
 WorkspaceLibraryModal Input {
     background: $bg; color: $text;
-    scrollbar-background: $bg-elev;
-    scrollbar-background-hover: $bg-elev;
-    scrollbar-background-active: $bg-elev;
-    scrollbar-color: $rule-dim;
-    scrollbar-color-hover: $text-muted;
-    scrollbar-color-active: $accent;
-    scrollbar-corner-color: $bg;
 }
 
 _FileOperationModal DataTable > .datatable--even-row,

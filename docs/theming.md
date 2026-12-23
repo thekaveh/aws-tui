@@ -114,13 +114,13 @@ The Carbon palette uses these tokens:
 |---|---|---|
 | `bg` | `#0d0e10` | Frame background |
 | `bg-alt` | `#17191e` | Zebra stripe on odd listing rows |
-| `bg-elev` | `#14161a` | Elevated chrome (breadcrumb, footer, modals) |
+| `bg-elev` | `#14161a` | Elevated chrome (breadcrumb, footer, modals) and scrollbar tracks |
 | `bg-sel` | `#1c303b` | Selected row tint |
 | `rule-dim` | `#2a2d33` | Thin dividers |
 | `rule-accent` | `#6fb8ff` | Active-input border (command palette) |
 | `text` | `#e6e8eb` | Primary values |
 | `text-muted` | `#8a8e96` | Secondary values |
-| `text-dim` | `#5e6470` | Labels |
+| `text-dim` | `#5e6470` | Labels and scrollbar thumbs |
 | `accent` | `#6fb8ff` | Focused/actionable glyphs |
 | `accent-soft` | `#cfe4ff` | Secondary accent surfaces |
 | `accent-hot` | `#c9a0ff` | Command palette `:` glyph |
