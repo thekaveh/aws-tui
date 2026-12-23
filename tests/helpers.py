@@ -203,6 +203,24 @@ async def wait_until(
         await asyncio.sleep(0.01)
 
 
+async def wait_for_queued_callbacks(
+    widget: Widget,
+    *,
+    timeout: float = EVENT_TIMEOUT_SECONDS,
+) -> None:
+    """Return after the callbacks that ``widget`` queued with ``call_after_refresh`` have run.
+
+    Textual runs one widget's after-refresh callbacks in the order the widget queued
+    them, so this queues one more and waits for it. Use it where a test proves what a
+    queued refresh does, or that it does nothing: ``pilot.pause()`` does not wait for
+    such a refresh. The new callback goes through the widget's message queue, so the
+    messages already posted to that widget are handled first as well. Callbacks that
+    other widgets queued are not covered, and neither are callbacks queued while a
+    different screen was active.
+    """
+    await asyncio.wait_for(widget.wait_for_refresh(), timeout=timeout)
+
+
 async def focus_and_settle(
     widget: Widget,
     *,

@@ -108,16 +108,18 @@ async def test_each_resource_projects_its_own_failure_and_refresh_restores_count
             await drain_workers(pilot.app)
             await pilot.pause()
             expected_count = "0" if failed == "partitions" else "1"
+
+            def row() -> str:
+                lines = _detail_lines(pilot.app)
+                return next((line for line in lines if line.startswith(failed.title())), "")
+
+            # A repaint mounts new rows before Textual has pruned the old ones, so
+            # wait until the first row with this title is the new one.
             await wait_until(
-                lambda: any(
-                    line.split(maxsplit=1)[1] == expected_count
-                    for line in _detail_lines(pilot.app)
-                    if line.startswith(failed.title())
-                ),
+                lambda: row().split(maxsplit=1)[1:] == [expected_count],
                 what="successful retry count rendered",
             )
-            row = next(line for line in _detail_lines(pilot.app) if line.startswith(failed.title()))
-            assert row.split(maxsplit=1)[1] == expected_count
+            assert row().split(maxsplit=1)[1] == expected_count
             assert pilot.app.query_one(GluePage) is page
     finally:
         await vm.shutdown()

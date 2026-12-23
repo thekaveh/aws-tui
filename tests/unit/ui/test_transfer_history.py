@@ -140,7 +140,11 @@ async def test_retry_explicit_conflict_decisions_use_registered_progress_worker(
             lambda: type(app.screen).__name__ == "RetryConflictModal",
             what="fresh retry conflict decision",
         )
-        assert app.focused.button_id == "error"
+        # The decision screen focuses its default button in a later refresh.
+        await wait_until(
+            lambda: getattr(app.focused, "button_id", None) == "error",
+            what="the safe decision has focus",
+        )
         assert NAME in app.screen.query_one("#retry-endpoints").text
         assert len(resolutions) == 2
         choice = next(
