@@ -106,10 +106,15 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
         if index >= len(self._rows):
             return
         self._pending = True
+        # Disabling the panel during the save drops the focus from the button.
+        # Remember it, so the keyboard user can press Enter again afterwards.
+        refocus = event.button.id if event.button.has_focus else None
         self.disabled = True
-        self._run_lifecycle_worker(lambda: self._save(index), group="connection-protection-save")
+        self._run_lifecycle_worker(
+            lambda: self._save(index, refocus=refocus), group="connection-protection-save"
+        )
 
-    async def _save(self, index: int) -> None:
+    async def _save(self, index: int, *, refocus: str | None = None) -> None:
         row = self._rows[index]
         try:
             await self._vm.set_protected(row, not row.protected)
@@ -122,3 +127,12 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
         finally:
             self._pending = False
             self.disabled = False
+            self._restore_focus(refocus)
+
+    def _restore_focus(self, button_id: str | None) -> None:
+        # Only when the save dropped the focus: a user who moved it elsewhere
+        # keeps it there.
+        if button_id is None or not self._is_live() or self.app.focused is not None:
+            return
+        for button in self.query(f"#{button_id}").results(Button):
+            button.focus()

@@ -68,6 +68,11 @@ _NON_PRIORITY_ACTIONS: frozenset[str] = frozenset(
         "pane.fuzzy_find",
         "pane.sort",
         "pane.clear_filter",
+        # Shift+Up/Down select text in a focused editor (the Athena SQL editor,
+        # dialog text areas). File panes take no Textual focus, so the keys
+        # still reach the App and extend the marked rows there.
+        "pane.mark_up",
+        "pane.mark_down",
     }
 )
 

@@ -879,7 +879,10 @@ class AthenaPage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
         if not self._contains_focus(focused):
             return False
         if isinstance(focused, TextArea):
-            focused.insert("\n")
+            # Replace the selection, as Enter does in any editor and in dialogs
+            # (``AwsTuiApp`` Enter routing); a read-only editor stays unchanged.
+            if not focused.read_only:
+                focused.replace("\n", *focused.selection, maintain_selection_offset=False)
         elif isinstance(focused, ServiceTabStrip):
             focused.action_select()
         elif isinstance(focused, ServiceSourceHeader | ContextPicker):

@@ -5,7 +5,7 @@ from textual.widgets import Input, Static
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.ui.widgets.pane import EntryRow, Pane
-from tests.helpers import capture_ui, drain_workers
+from tests.helpers import capture_ui, drain_workers, wait_until
 from tests.integration.test_copy_delete_actions import _use_injected_s3_connection
 from tests.integration.test_keyboard_selection import seeded
 
@@ -250,6 +250,32 @@ async def test_find_result_keyboard_navigation_and_sort_click(app_context_factor
         await pilot.pause()
         assert len(app.screen_stack) == 1
         assert pane.viewmodel.sort_status_text
+
+
+@pytest.mark.asyncio
+async def test_find_arrows_move_the_result_highlight_while_typing(app_context_factory):
+    """Up and Down choose a result while the search field keeps the focus."""
+    from textual.widgets import OptionList
+
+    ctx = app_context_factory(fs=await seeded())
+    _use_injected_s3_connection(ctx)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await drain_workers(app)
+        pane = app._focused_file_pane()
+        await pilot.press("ctrl+p")
+        editor = app.screen.query_one("#listing-input", Input)
+        choices = app.screen.query_one("#find-results", OptionList)
+        assert app.focused is editor
+        assert choices.highlighted == 0
+        await pilot.press("down")
+        assert choices.highlighted == 1
+        await pilot.press("down", "up")
+        assert choices.highlighted == 1
+        assert app.focused is editor
+        await pilot.press("enter")
+        await wait_until(lambda: len(app.screen_stack) == 1, what="Find closes on Enter")
+        assert pane.selected_entry.name == choices.get_option_at_index(1).prompt.plain
 
 
 @pytest.mark.asyncio
