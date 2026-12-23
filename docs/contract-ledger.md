@@ -894,12 +894,12 @@ These macOS checks do not establish native Windows/Linux behavior, live AWS comp
 
 
 This entry records current pins. Earlier dated passes retain their historical pins and evidence.
-The declared dependency ranges are unchanged, including the DuckDB `<2` cap, except two changes of 2026-12-21:
-the sqlglot floor is 30.23.0 and the exact regex pin is 2026.12.19.
+The declared dependency ranges are unchanged, including the DuckDB `<2` cap, except two changes of 2026-12-21 and
+one of 2026-12-23: the sqlglot floor is 30.23.0, the exact regex pin is 2026.12.19, and reactivex may be 6.x (`<7`).
 
 | Consumer | Current locked versions |
 | --- | --- |
-| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.16.0`, `sqlglot==30.41.0`, `pyarrow==26.0.1`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.12.19` |
+| Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==6.1.2`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.16.0`, `sqlglot==30.41.0`, `pyarrow==26.0.1`, `anyio==4.16.0`, `aiofiles==25.1.0`, `regex==2026.12.19` |
 | Optional local preview | `duckdb==1.5.5` |
 | Developer tooling | `pip==26.3.1`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `ruff==0.17.8`, `mypy==2.5.0`, `pre-commit==4.7.0`, `hatchling==1.33.0`, `testcontainers==4.15.0`, `textual-dev==1.8.0` |
 | Documentation glyph rendering | `fonttools==4.68.0` |
@@ -937,6 +937,12 @@ to 0.17.8, mypy to 2.5.0 and pip to 26.3.1. The regex releases fix hangs and cra
 a log filter with full case folding, such as `(?f).+ss` against `ß`, timed out; a test now covers it. mypy 2.5.0
 found that the log formatter treated a record's `exc_info=False` as a traceback; that is fixed.
 
+On 2026-12-23, reactivex moved to 6.1.2, docutils to 0.23.1 (it closes two open security alerts), mkdocs-material
+to 9.8.3, pyyaml to 6.0.5, and the Pages upload and Homebrew PR actions to the refs below. The only breaking change in
+reactivex 6.0 is that it no longer supports Python 3.10, which aws-tui already requires. VMx 3.23.0 declares
+`reactivex>=4.0.4` with no upper bound, so the declared range now admits 6.x (`>=4,<7`). The full local suite passes
+with 6.1.2.
+
 AnyIO supplies filesystem operations, thread ownership and cancellation, and Athena polling sleeps.
 The existing descriptor claims/drains and preview engine-owner shielding remain required:
 canceling an awaiter does not prove its native worker stopped. Production Athena polling
@@ -949,7 +955,9 @@ The immutable tool refs are `astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897
 `ruff-pre-commit@580f4ecf88124e8226fb96231fe92f115d14b339` (`v0.17.8`),
 `pre-commit-hooks@3e8a8703264a2f4a69428a0aa4dcb512790b2c8c` (`v6.0.0`),
 and `taplo-pre-commit@ade0f95ddcf661c697d4670d2cfcbe95d0048a0a` (`v0.9.3`).
-The Homebrew PR action is `peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1` (`v8.1.3`).
+The Homebrew PR action is `peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03` (`v8.1.4`).
+The Pages upload action is `actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf` (`v5.0.1`).
+Both refs match their release tags (`git ls-remote`, 2026-12-23).
 The reviewed upstream release refs and complete PyPI artifact records inform these pins;
 they do not establish independent cryptographic signature verification.
 Workflows retain explicit `uv==0.13.4` and the
