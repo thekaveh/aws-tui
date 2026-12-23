@@ -367,7 +367,7 @@ with `uv run pytest`. Opt into the S3-compatible tier with
 default `addopts` filter excludes (`-m 'not integration'`).
 
 ## 6. Layer-rule check
-`scripts/check-layers.sh` parses Python imports with `ast` across six subfolders: the five layers' `ui`, `vm`, `services`, `domain` and `infra`, plus `demo`. It resolves relative imports to absolute module names and matches them against the banned-import rules inlined in the script.
+`scripts/check-layers.sh` parses Python imports with `ast` across six subfolders: the five layers' `ui`, `vm`, `services`, `domain` and `infra`, plus `demo`. It resolves relative imports to absolute module names and matches them against the banned-import rules inlined in the script. For `from package import name`, it also checks `package.name`, because the name can be a module.
 Modules at the `src/aws_tui/` top level, including the composition root and `app.py`, are not inspected.
 
 ## 7. Where to start reading the code

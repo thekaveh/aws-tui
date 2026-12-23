@@ -145,12 +145,10 @@ jobs:
         run: uv python install 3.11
       - name: sync
         run: uv sync --locked --python 3.12
-      - name: layer rules
-        run: ./scripts/check-layers.sh
       # Surfaces every hook defined in .pre-commit-config.yaml:
-      # ruff, ruff-format, mypy, end-of-file-fixer, trailing-whitespace,
-      # check-yaml, check-toml, mixed-line-ending, taplo-format,
-      # taplo-lint. Single source of truth — when a hook fails CI fails;
+      # ruff, ruff-format, mypy, check-layers, end-of-file-fixer,
+      # trailing-whitespace, check-yaml, check-toml, mixed-line-ending,
+      # taplo-format, taplo-lint. Single source of truth — when a hook fails CI fails;
       # a contributor who skips ``pre-commit install`` or commits with
       # ``--no-verify`` is still gated. Previously CI ran ruff / ruff
       # format / mypy as dedicated steps AND again via this hook

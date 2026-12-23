@@ -11,6 +11,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Changed
 
+- Maintenance: the layer check also catches a banned module imported by name (`from aws_tui.infra import aws_session`), runs without syncing the development environment, and runs once per CI gate instead of twice. The release workflow loses its unused tag-push branches.
 - Opening another folder while a listing is still loading now stops the older listing call instead of letting it run to the end (#620). A cancelled listing still waits until the provider call has ended.
 - `config.toml` refuses a key or table that aws-tui does not know, and the setup screen and Settings name it. Before, a misspelled `protected` was ignored and the connection stayed unprotected. A file with extra keys must be repaired once; keep notes as `#` comments.
 - A change made in the app keeps the comments and layout of `config.toml`. Before, every save rewrote the file without them.
