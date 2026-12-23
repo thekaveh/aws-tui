@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -663,3 +664,87 @@ async def test_cross_bucket_rename_refuses_before_opening_mutation_client(monkey
     with pytest.raises(ProviderError, match="cross-bucket rename"):
         await fs.rename(source, destination)
     session.client.assert_not_called()
+
+
+class _RetriedCompletionClient(_CopyClient):
+    """A multipart copy whose CompleteMultipartUpload comes back as an error after a retry.
+
+    ``other_object`` makes the destination someone else's object instead of the one the
+    completed parts produce.
+    """
+
+    def __init__(self, *, code: str, retries: int, other_object: bool = False) -> None:
+        self._other_object = other_object
+        super().__init__()
+        self.upload_part_copy = AsyncMock(
+            side_effect=lambda **kwargs: {
+                "CopyPartResult": {
+                    "ETag": f'"{hashlib.md5(str(kwargs["PartNumber"]).encode()).hexdigest()}"'
+                }
+            }
+        )
+        self.complete_multipart_upload = AsyncMock(
+            side_effect=ClientError(
+                {
+                    "Error": {"Code": code, "Message": "fixture"},
+                    "ResponseMetadata": {"RetryAttempts": retries},
+                },
+                "CompleteMultipartUpload",
+            )
+        )
+
+    @property
+    def destination_etag(self) -> str:
+        if self._other_object:
+            return '"someone-else-2"'
+        digests = b"".join(
+            bytes.fromhex(self._part_etag(call.kwargs["PartNumber"]))
+            for call in self.upload_part_copy.await_args_list
+        )
+        return f'"{hashlib.md5(digests).hexdigest()}-{len(self.upload_part_copy.await_args_list)}"'
+
+    @destination_etag.setter
+    def destination_etag(self, _value: str) -> None:
+        return
+
+    @staticmethod
+    def _part_etag(part_number: int) -> str:
+        return hashlib.md5(str(part_number).encode()).hexdigest()
+
+
+@pytest.mark.parametrize("code", ["PreconditionFailed", "NoSuchUpload"])
+async def test_multipart_rename_whose_completion_response_was_lost_succeeds(
+    monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    """A retried completion found its own earlier success and the rename reported a failure.
+
+    The destination already holds the object these parts produce, so the rename finishes
+    and deletes the source.
+    """
+    client = _RetriedCompletionClient(code=code, retries=1)
+
+    await _rename_with_size(monkeypatch, client, 5 * 1024**3 + 1)
+
+    client.abort_multipart_upload.assert_not_awaited()
+    client.delete_object.assert_awaited_once_with(
+        Bucket="bucket", Key="source", IfMatch='"source-etag"'
+    )
+
+
+@pytest.mark.parametrize(
+    ("retries", "other_object"),
+    [(0, False), (1, True)],
+    ids=["first-attempt-refusal", "another-writers-object"],
+)
+async def test_multipart_rename_completion_refusal_still_conflicts(
+    monkeypatch: pytest.MonkeyPatch, retries: int, other_object: bool
+) -> None:
+    client = _RetriedCompletionClient(
+        code="PreconditionFailed", retries=retries, other_object=other_object
+    )
+
+    with pytest.raises(ConflictError):
+        await _rename_with_size(monkeypatch, client, 5 * 1024**3 + 1)
+
+    client.abort_multipart_upload.assert_awaited_once()
+    client.delete_object.assert_not_awaited()

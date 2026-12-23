@@ -27,6 +27,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 ### Removed
 
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
+- The transfer journal no longer contains code to record and replay multipart upload parts. Nothing in the app used it, and multipart resume stays unsupported.
 
 ### Fixed
 
@@ -35,6 +36,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - `Shift+Up` and `Shift+Down` now select text in the Athena SQL editor and in text fields of dialogs. Before, the app took the keys to mark file rows, so you could not select lines with the keyboard.
 - `Enter` in the Athena SQL editor now replaces the selected text with a new line, as the keybindings guide says. Before, it added the new line and kept the selected text.
 - In **Settings**, turning connection protection on or off with `Enter` keeps the focus on the button, so a second `Enter` reverses it. Before, the focus was lost while the change was saved.
+- An overwrite to a local folder that stopped halfway, for example after a power loss, no longer leaves the original only in a hidden `.aws-tui-backup-<id>` entry that nothing finds. The transfer journal records the backup before the original is moved, and the next start moves the backup back when the destination is missing. It never deletes or replaces an entry, and it acts only after the process that started the overwrite has exited (not on Windows). See the cookbook, section 4.4.
+- An S3 rename no longer fails as a conflict when its copy succeeded but the response was lost, for example on a dropped connection. The SDK sent the copy again, the second copy found the first one, and the rename stopped with the source and a duplicate left behind. The rename now finishes when the destination has the ETag and size of its own copy.
+- A move to a local folder deletes the source only after the new file is on the disk. Before, the app only flushed the file to the operating system, so a power loss soon after the move could leave an empty file and no source. Copies to a local folder are flushed in the same way. On macOS, the drive's own cache is flushed once for each published file or folder, not once for each file, so a folder copy stays fast.
+- The Iceberg **Partitions** view now reads a partition value that contains a comma or a bracket, such as `Smith, John (Ltd.)`. Before, one such value failed the whole view with "invalid Iceberg metadata value".
 - **S3 object details** chosen from the command palette no longer refuses with "Select a focused S3 object to inspect its details" when the window was resized while the palette was open. Near the end of a long list, the resize shows the selected file in another row, and the app took that for a different selection.
 - **Swap source** (`Shift+S`) and choosing an S3 source in the command palette now read the secrets of that source only. Before, each `Shift+S` read every keychain-stored secret, also when it switched to local, and each read can block the screen. A source whose secrets cannot be read now stops only the switch to it.
 - The EMR Serverless runs list no longer stays in its wide layout, with every run name 0 cells wide, when it opens in a narrow window. This happened now and then on a busy machine: Textual sent the list no resize event, and the list chose its layout only from that event.

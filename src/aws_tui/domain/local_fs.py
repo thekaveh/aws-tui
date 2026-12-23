@@ -50,6 +50,7 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.preview_limits import PreviewBudget, PreviewRequestKind
 from aws_tui.domain.recursive_upload import UploadSourceChangedError
+from aws_tui.fsync import fsync_directory_descriptor
 
 # Default streaming chunk size. 8 MiB matches S3 multipart minimum-friendly
 # blocks and keeps memory bounded on slow disks.
@@ -976,8 +977,13 @@ class LocalFS:
                                 bytes_total=total_size,
                             )
                         )
+                # The data must reach the drive before anything can treat the write as done:
+                # a move deletes its source, and an overwrite its backup, right after. The
+                # publish then flushes the drive's cache once (``F_FULLFSYNC`` on macOS) for
+                # all of its files; doing that per file made a 200-file copy 4x slower.
+                await fh.flush()
+                await _run_drained(_fsync_file, fd)
                 if stage_claim is not None:
-                    await fh.flush()
                     stage_claim(_open_file_revision(fd, str(host)))
         except FileExistsError as exc:
             raise ConflictError(host.as_posix()) from exc
@@ -998,6 +1004,29 @@ class LocalFS:
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
+
+
+def _fsync_file(fd: int) -> None:
+    """Hand a written file's data to the drive (see ``write_stream``)."""
+    os.fsync(fd)
+
+
+async def _run_drained(function: Callable[[int], None], fd: int) -> None:
+    """Run blocking descriptor work on a worker thread and never abandon it.
+
+    A cancelled caller closes the descriptor next, so wait for the worker to finish with
+    it first. Cancellation stays primary over a failure of the drained work.
+    """
+    work = asyncio.ensure_future(anyio.to_thread.run_sync(function, fd))
+    try:
+        await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():
+            with suppress(Exception, asyncio.CancelledError):
+                await asyncio.shield(work)
+        if not work.cancelled():
+            work.exception()
+        raise
 
 
 def _open_file_revision(fd: int, path: str) -> str:
@@ -2569,6 +2598,7 @@ def _rooted_atomic_publish_no_replace(
             descriptor_relative=True,
         )
         _rename_no_replace_at(src_fd, src_name, dst_fd, dst_name)
+        fsync_directory_descriptor(dst_fd)
         published = os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
         return _local_etag(published)
 
@@ -2649,9 +2679,54 @@ def _rooted_atomic_publish_directory_no_replace(
         # validates that private tree and performs the atomic no-replace rename.
         observed = _rooted_stage_manifest(src_fd, src_name)
         _validate_stage_manifest(observed, expected_manifest, src)
+        _rooted_sync_stage_directories(src_fd, src_name)
         _rename_no_replace_at(src_fd, src_name, dst_fd, dst_name)
+        fsync_directory_descriptor(dst_fd)
         published = os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
         return _local_etag(published)
+
+
+def _rooted_sync_stage_directories(parent_fd: int, name: str) -> None:
+    """Flush every folder of a staged tree, so the entries of its files survive a crash.
+
+    The files themselves were flushed when they were written.
+    """
+    directory_fd = _open_nofollow(name, os.O_RDONLY | _O_DIRECTORY, dir_fd=parent_fd)
+    try:
+        for child in os.listdir(directory_fd):  # noqa: PTH208 - descriptor-relative API
+            if stat.S_ISDIR(os.stat(child, dir_fd=directory_fd, follow_symlinks=False).st_mode):
+                _rooted_sync_stage_directories(directory_fd, child)
+        # The publish's full flush of the destination folder makes this durable.
+        fsync_directory_descriptor(directory_fd, full=False)
+    finally:
+        os.close(directory_fd)
+
+
+def _sync_parent_directory(path: str) -> None:
+    """Flush the folder that holds ``path`` after a rename into it; best effort."""
+    try:
+        parent_fd = os.open(Path(path).parent, os.O_RDONLY | _O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        fsync_directory_descriptor(parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _unrooted_sync_stage_directories(path: Path) -> None:
+    """Unrooted counterpart of ``_rooted_sync_stage_directories``."""
+    for child in path.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            _unrooted_sync_stage_directories(child)
+    try:
+        directory_fd = os.open(path, os.O_RDONLY | _O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        fsync_directory_descriptor(directory_fd, full=False)
+    finally:
+        os.close(directory_fd)
 
 
 def _unrooted_claim_directory(path: str) -> str:
@@ -2674,6 +2749,7 @@ def _unrooted_atomic_publish_no_replace(
         descriptor_relative=False,
     )
     _rename_no_replace(src, dst)
+    _sync_parent_directory(dst)
     return _local_etag(os.lstat(dst))
 
 
@@ -2685,7 +2761,9 @@ def _unrooted_atomic_publish_directory_no_replace(
     source = Path(src)
     observed = _unrooted_stage_manifest(source)
     _validate_stage_manifest(observed, expected_manifest, PathRef.from_posix(src))
+    _unrooted_sync_stage_directories(source)
     _rename_no_replace(src, dst)
+    _sync_parent_directory(dst)
     return _local_etag(os.lstat(dst))
 
 
@@ -2716,6 +2794,32 @@ def _rename_no_replace(src: str, dst: str) -> None:
     if result != 0:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code), dst)
+
+
+def restore_overwrite_backup(
+    backup: Path, destination: Path
+) -> Literal["restored", "kept", "gone", "refused"]:
+    """Move an interrupted overwrite's backup back to its destination; never replace. POSIX.
+
+    ``kept`` means the destination exists, so nothing moved. ``refused`` means the backup is
+    not a regular file or folder.
+    """
+    try:
+        observed = os.lstat(backup)
+    except FileNotFoundError:
+        return "gone"
+    if not (stat.S_ISREG(observed.st_mode) or stat.S_ISDIR(observed.st_mode)):
+        return "refused"
+    if os.path.lexists(destination):
+        return "kept"
+    try:
+        _rename_no_replace(str(backup), str(destination))
+    except FileExistsError:
+        return "kept"
+    except FileNotFoundError:
+        return "gone"
+    _sync_parent_directory(str(destination))
+    return "restored"
 
 
 def _supports_atomic_directory_publish(*, descriptor_relative: bool) -> bool:
@@ -2760,4 +2864,4 @@ def _map_os_error(exc: OSError, target: str) -> ProviderError:
     return ProviderError(f"{os.strerror(exc.errno or 0)}: {target}")
 
 
-__all__ = ["LocalFS"]
+__all__ = ["LocalFS", "restore_overwrite_backup"]

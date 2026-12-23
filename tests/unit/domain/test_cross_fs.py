@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import os
+import stat
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -29,6 +31,9 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.local_fs import LocalFS
 from aws_tui.domain.s3_fs import S3FS
+
+if sys.platform != "win32":
+    import fcntl
 
 # moto_server + s3_endpoint fixtures come from tests/unit/domain/conftest.py.
 
@@ -2867,3 +2872,307 @@ async def test_an_interrupt_while_the_drained_task_runs_reports_its_failure(
     [record] = [r for r in caplog.records if "after its caller was interrupted" in r.getMessage()]
     assert record.exc_info is not None
     assert isinstance(record.exc_info[1], RuntimeError)
+
+
+def _record_syncs_and_source_deletes(
+    monkeypatch: pytest.MonkeyPatch,
+    source: LocalFS,
+    published: Path,
+) -> list[tuple[str, int, bool]]:
+    """Record every fsync (file or directory inode) and every source delete, in order.
+
+    A directory sync also records whether ``published`` already exists, to tell a sync
+    after the publishing rename from one before it.
+    """
+    events: list[tuple[str, int, bool]] = []
+    real_fsync = os.fsync
+
+    def note(fd: int) -> None:
+        observed = os.fstat(fd)
+        kind = "dir-sync" if stat.S_ISDIR(observed.st_mode) else "file-sync"
+        events.append((kind, observed.st_ino, published.exists()))
+
+    def recording_fsync(fd: int) -> None:
+        note(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", recording_fsync)
+    if hasattr(fcntl, "F_FULLFSYNC"):
+        real_fcntl = fcntl.fcntl
+
+        def recording_fcntl(fd: int, cmd: int, *args: object) -> object:
+            if cmd == fcntl.F_FULLFSYNC:
+                note(fd)
+            return real_fcntl(fd, cmd, *args)
+
+        monkeypatch.setattr(fcntl, "fcntl", recording_fcntl)
+
+    real_delete = source.delete
+
+    async def recording_delete(path: PathRef, *, expected_etag: str | None = None) -> None:
+        events.append(("delete", 0, published.exists()))
+        await real_delete(path, expected_etag=expected_etag)
+
+    monkeypatch.setattr(source, "delete", recording_delete)
+    return events
+
+
+def _synced_before_delete(events: list[tuple[str, int, bool]], kind: str, inode: int) -> bool:
+    first_delete = next(index for index, event in enumerate(events) if event[0] == "delete")
+    return any(event[:2] == (kind, inode) for event in events[:first_delete])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="directory fsync exists on POSIX only")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "absolute"])
+async def test_move_to_local_disk_makes_the_destination_durable_before_deleting_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rooted: bool
+) -> None:
+    """A move deleted the source after only a flush of the new file.
+
+    After a power loss soon after the move, the destination could be empty and the source
+    gone. The file's data and the directory entry that publishes it must reach stable
+    storage before the source is deleted.
+    """
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    (src_root / "a.txt").write_bytes(b"payload")
+    source = LocalFS(root=src_root)
+    destination = LocalFS(root=dst_root) if rooted else LocalFS()
+    target = PathRef.from_posix("/a.txt") if rooted else PathRef.from_posix(str(dst_root / "a.txt"))
+    events = _record_syncs_and_source_deletes(monkeypatch, source, dst_root / "a.txt")
+
+    moved = await CrossFsMove(source=source, destination=destination).move(
+        PathRef.from_posix("/a.txt"), target
+    )
+
+    assert moved is True
+    assert (dst_root / "a.txt").read_bytes() == b"payload"
+    assert not (src_root / "a.txt").exists()
+    file_inode = (dst_root / "a.txt").stat().st_ino
+    parent_inode = dst_root.stat().st_ino
+    assert _synced_before_delete(events, "file-sync", file_inode), events
+    assert any(
+        event == ("dir-sync", parent_inode, True)
+        for event in events[: events.index(("delete", 0, True))]
+    ), f"the destination folder was not synced after the publishing rename: {events}"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="directory fsync exists on POSIX only")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "absolute"])
+async def test_folder_move_to_local_disk_syncs_every_new_file_and_folder_before_deleting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rooted: bool
+) -> None:
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    (src_root / "tree" / "sub").mkdir(parents=True)
+    (src_root / "tree" / "top.txt").write_bytes(b"top")
+    (src_root / "tree" / "sub" / "leaf.txt").write_bytes(b"leaf")
+    dst_root.mkdir()
+    source = LocalFS(root=src_root)
+    destination = LocalFS(root=dst_root) if rooted else LocalFS()
+    target = PathRef.from_posix("/tree") if rooted else PathRef.from_posix(str(dst_root / "tree"))
+    events = _record_syncs_and_source_deletes(monkeypatch, source, dst_root / "tree")
+
+    moved = await CrossFsMove(source=source, destination=destination).move(
+        PathRef.from_posix("/tree"), target
+    )
+
+    assert moved is True
+    assert not (src_root / "tree").exists()
+    for file in ("tree/top.txt", "tree/sub/leaf.txt"):
+        assert _synced_before_delete(events, "file-sync", (dst_root / file).stat().st_ino), file
+    for folder in ("tree", "tree/sub"):
+        assert _synced_before_delete(events, "dir-sync", (dst_root / folder).stat().st_ino), folder
+    first_delete = next(index for index, event in enumerate(events) if event[0] == "delete")
+    assert ("dir-sync", dst_root.stat().st_ino, True) in events[:first_delete], events
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or not hasattr(fcntl, "F_FULLFSYNC"),
+    reason="F_FULLFSYNC exists on macOS only",
+)
+async def test_a_folder_move_flushes_the_drive_cache_once_per_publish_not_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drive-cache flush costs about 5 ms; one per file made a 200-file copy 4x slower.
+
+    Each file is fsynced to the drive; one ``F_FULLFSYNC`` after the publishing rename
+    then makes all of it durable before the move deletes its source.
+    """
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    (src_root / "tree" / "sub").mkdir(parents=True)
+    for index in range(10):
+        (src_root / "tree" / f"f{index}.txt").write_bytes(b"x")
+    (src_root / "tree" / "sub" / "leaf.txt").write_bytes(b"leaf")
+    dst_root.mkdir()
+    source = LocalFS(root=src_root)
+    full_flushes: list[tuple[int, bool]] = []
+    real_fcntl = fcntl.fcntl
+
+    def recording_fcntl(fd: int, cmd: int, *args: object) -> object:
+        if cmd == fcntl.F_FULLFSYNC:
+            full_flushes.append((os.fstat(fd).st_ino, (dst_root / "tree").exists()))
+        return real_fcntl(fd, cmd, *args)
+
+    monkeypatch.setattr(fcntl, "fcntl", recording_fcntl)
+    deletes_after: list[int] = []
+    real_delete = source.delete
+
+    async def recording_delete(path: PathRef, *, expected_etag: str | None = None) -> None:
+        deletes_after.append(len(full_flushes))
+        await real_delete(path, expected_etag=expected_etag)
+
+    monkeypatch.setattr(source, "delete", recording_delete)
+
+    moved = await CrossFsMove(source=source, destination=LocalFS(root=dst_root)).move(
+        PathRef.from_posix("/tree"), PathRef.from_posix("/tree")
+    )
+
+    assert moved is True
+    assert full_flushes == [(dst_root.stat().st_ino, True)], full_flushes
+    assert deletes_after
+    assert deletes_after[0] == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX errno semantics")
+async def test_a_failed_file_sync_refuses_the_move_and_keeps_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    (src_root / "a.txt").write_bytes(b"payload")
+
+    def failing_fsync(fd: int) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    if hasattr(fcntl, "F_FULLFSYNC"):
+        real_fcntl = fcntl.fcntl
+
+        def failing_fcntl(fd: int, cmd: int, *args: object) -> object:
+            if cmd == fcntl.F_FULLFSYNC:
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_fcntl(fd, cmd, *args)
+
+        monkeypatch.setattr(fcntl, "fcntl", failing_fcntl)
+
+    with pytest.raises(ProviderError):
+        await CrossFsMove(source=LocalFS(root=src_root), destination=LocalFS(root=dst_root)).move(
+            PathRef.from_posix("/a.txt"), PathRef.from_posix("/a.txt")
+        )
+
+    assert (src_root / "a.txt").read_bytes() == b"payload"
+    assert sorted(entry.name for entry in dst_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+async def test_local_overwrite_records_its_backup_before_moving_the_original_aside(
+    tmp_path: Path, kind: str
+) -> None:
+    """A killed overwrite left the original only in a hidden backup that nothing found again.
+
+    The overwrite now hands the backup's host path to ``before_backup`` before the original
+    is moved aside, so a later start can put it back.
+    """
+    from aws_tui.domain.cross_fs import OverwriteBackup
+
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    if kind == "file":
+        (src_root / "item").write_bytes(b"new")
+        (dst_root / "item").write_bytes(b"old")
+    else:
+        (src_root / "item").mkdir()
+        (src_root / "item" / "child.txt").write_bytes(b"new")
+        (dst_root / "item").mkdir()
+        (dst_root / "item" / "child.txt").write_bytes(b"old")
+    recorded: list[OverwriteBackup] = []
+
+    async def before_backup(backup: OverwriteBackup) -> None:
+        assert (dst_root / "item").exists(), "the original moved before its backup was recorded"
+        assert not backup.backup.exists()
+        recorded.append(backup)
+
+    await CrossFsCopy(
+        source=LocalFS(root=src_root),
+        destination=LocalFS(root=dst_root),
+        before_backup=before_backup,
+    ).copy(
+        PathRef.from_posix("/item"),
+        PathRef.from_posix("/item"),
+        on_conflict=ConflictResolution.OVERWRITE,
+    )
+
+    [backup] = recorded
+    real_root = dst_root.resolve()
+    assert backup.destination == real_root / "item"
+    assert backup.backup.parent == real_root
+    assert backup.backup.name.startswith(".aws-tui-backup-")
+    assert backup.stage is not None
+    assert backup.stage.parent == real_root
+    assert backup.stage.name.startswith(".aws-tui-stage-")
+    new = dst_root / "item" if kind == "file" else dst_root / "item" / "child.txt"
+    assert new.read_bytes() == b"new"
+    assert [entry.name for entry in dst_root.iterdir()] == ["item"]
+
+
+async def test_a_failed_backup_record_refuses_the_overwrite_and_keeps_the_original(
+    tmp_path: Path,
+) -> None:
+    from aws_tui.domain.cross_fs import OverwriteBackup
+
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    (src_root / "a.txt").write_bytes(b"new")
+    (dst_root / "a.txt").write_bytes(b"old")
+
+    async def before_backup(_backup: OverwriteBackup) -> None:
+        raise ProviderError("journal is full")
+
+    with pytest.raises(ProviderError, match="journal is full"):
+        await CrossFsMove(
+            source=LocalFS(root=src_root),
+            destination=LocalFS(root=dst_root),
+            before_backup=before_backup,
+        ).move(
+            PathRef.from_posix("/a.txt"),
+            PathRef.from_posix("/a.txt"),
+            on_conflict=ConflictResolution.OVERWRITE,
+        )
+
+    assert (dst_root / "a.txt").read_bytes() == b"old"
+    assert (src_root / "a.txt").read_bytes() == b"new"
+    assert [entry.name for entry in dst_root.iterdir()] == ["a.txt"]
+
+
+async def test_an_overwrite_without_host_paths_records_no_backup() -> None:
+    """An in-memory destination keeps nothing after a crash, so there is nothing to record."""
+    from aws_tui.domain.cross_fs import OverwriteBackup
+
+    src = InMemoryFS()
+    dst = InMemoryFS()
+    for fs, data in ((src, b"new"), (dst, b"old")):
+        await fs.mkdir(PathRef.from_posix("/tree"))
+        await _put_file(fs, PathRef.from_posix("/tree/a.txt"), data)
+    recorded: list[OverwriteBackup] = []
+
+    async def before_backup(backup: OverwriteBackup) -> None:
+        recorded.append(backup)
+
+    await CrossFsCopy(source=src, destination=dst, before_backup=before_backup).copy(
+        PathRef.from_posix("/tree"),
+        PathRef.from_posix("/tree"),
+        on_conflict=ConflictResolution.OVERWRITE,
+    )
+
+    assert recorded == []
+    assert await _read_file(dst, PathRef.from_posix("/tree/a.txt")) == b"new"

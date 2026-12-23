@@ -10,6 +10,7 @@ from aws_tui.domain.transfer_journal import TransferJournal
 from aws_tui.vm.file_manager.s3_versions_vm import VersionTransferRequest
 from aws_tui.vm.file_manager.transfer_runtime import TransferRuntime
 from aws_tui.vm.messages import TransferCancelRequestedMessage, TransferProgressMessage
+from tests.helpers import active_journals
 from tests.s3_versions_support import ReadGate, VersionsFS
 
 
@@ -47,7 +48,7 @@ async def test_download_uses_exact_version_progress_and_releases_all_runtime_own
         assert "versionId=old+%2B%2F%3D" in rows[0].source_label
         assert not runtime.owned_ids
         assert not runtime.cancel_events
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
         assert fs.stream_closed == 1
     finally:
         subscription.dispose()

@@ -36,7 +36,7 @@ def sweep_orphaned_stages(directory: Path, prefix: str, suffix: str = "") -> int
         if not name.startswith(prefix) or (suffix and not name.endswith(suffix)):
             continue
         pid_text = name[len(prefix) :].partition("-")[0]
-        if not (pid_text.isascii() and pid_text.isdigit()) or not _owner_has_exited(int(pid_text)):
+        if not (pid_text.isascii() and pid_text.isdigit()) or not owner_has_exited(int(pid_text)):
             continue
         if entry.is_symlink() or not entry.is_file():
             continue
@@ -46,7 +46,11 @@ def sweep_orphaned_stages(directory: Path, prefix: str, suffix: str = "") -> int
     return removed
 
 
-def _owner_has_exited(pid: int) -> bool:
+def owner_has_exited(pid: int) -> bool:
+    """Tell whether process ``pid`` has certainly exited. POSIX only.
+
+    Any doubt, such as a pid that is running, unknown or not ours to signal, answers False.
+    """
     # A digit string too large for a pid is not a live process of ours; it is never swept.
     if pid <= 0 or pid >= 2**31 or pid == os.getpid():
         return False

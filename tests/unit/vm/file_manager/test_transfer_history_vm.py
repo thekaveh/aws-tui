@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -29,7 +30,7 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
-from tests.helpers import local_transfer_filename, wait_until
+from tests.helpers import active_journals, local_transfer_filename, wait_until
 
 TRANSFER_NAME = local_transfer_filename()
 
@@ -1495,4 +1496,125 @@ async def test_no_live_label_is_dropped_when_every_remembered_label_is_live(tmp_
         assert len(runtime._labels) == len(live)
     finally:
         await dual.shutdown()
+        dual.dispose()
+
+
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_a_pane_overwrite_records_its_backup_before_the_original_moves(
+    tmp_path, monkeypatch, operation
+):
+    """The pane copy and move must journal the backup, or a killed overwrite is lost again."""
+    dual, _hub, journal, _source, destination = await make_dual(tmp_path)
+    (destination / TRANSFER_NAME).write_bytes(b"original")
+    recorded = []
+    real_mark_backup = journal.mark_backup
+
+    def mark_backup(tid, **paths):
+        assert (destination / TRANSFER_NAME).read_bytes() == b"original"
+        recorded.append(paths)
+        real_mark_backup(tid, **paths)
+
+    monkeypatch.setattr(journal, "mark_backup", mark_backup)
+    try:
+        run = dual.copy_across if operation == "copy" else dual.move_across
+        await run(on_conflict=ConflictResolution.OVERWRITE)
+
+        [paths] = recorded
+        assert Path(paths["destination"]) == (destination / TRANSFER_NAME).resolve()
+        assert Path(paths["backup"]).parent == destination.resolve()
+        assert (destination / TRANSFER_NAME).read_bytes() == b"payload"
+        assert active_journals(journal) == []
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
+async def test_a_history_retry_overwrite_records_its_backup(tmp_path, monkeypatch):
+    vm, dual, tid, _source, destination, _providers, _resolutions = await history_case(
+        tmp_path, attempted=True
+    )
+    journal = dual.transfer_runtime.journal
+    recorded = []
+    real_mark_backup = journal.mark_backup
+    real_mark_attempted = journal.mark_attempted
+
+    def mark_backup(transfer_id, **paths):
+        recorded.append(paths)
+        real_mark_backup(transfer_id, **paths)
+
+    def a_file_appears_after_the_last_check(transfer_id):
+        (destination / TRANSFER_NAME).write_bytes(b"appeared")
+        real_mark_attempted(transfer_id)
+
+    monkeypatch.setattr(journal, "mark_backup", mark_backup)
+    try:
+        inspection = await vm.recheck(tid)
+        assert inspection.retry_eligible
+        monkeypatch.setattr(journal, "mark_attempted", a_file_appears_after_the_last_check)
+
+        async def overwrite(_plan):
+            return ConflictResolution.OVERWRITE
+
+        await vm.retry(tid, overwrite)
+
+        [paths] = recorded
+        assert Path(paths["destination"]) == (destination / TRANSFER_NAME).resolve()
+        assert (destination / TRANSFER_NAME).read_bytes() == b"payload"
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="owner liveness uses POSIX signals")
+async def test_loading_history_puts_back_the_original_of_a_killed_overwrite(tmp_path, caplog):
+    """Startup loads history in a background worker; that pass restores the original."""
+    import subprocess
+    import sys
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    backup = ".aws-tui-backup-" + "0" * 32
+    vm, dual, tid, _source, destination, _providers, _resolutions = await history_case(
+        tmp_path, attempted=True
+    )
+    (destination / backup).write_bytes(b"original")
+    dual.transfer_runtime.journal._append(
+        tid,
+        {
+            "kind": "backup",
+            "destination": str(destination / TRANSFER_NAME),
+            "backup": str(destination / backup),
+            "stage": None,
+            "pid": dead.pid,
+            "ts": "2026-12-21T00:00:00+00:00",
+        },
+    )
+    try:
+        with caplog.at_level("WARNING", logger="aws_tui.vm.file_manager.transfer_history_vm"):
+            await vm.load()
+
+        assert (destination / TRANSFER_NAME).read_bytes() == b"original"
+        assert not (destination / backup).exists()
+        assert [record.id for record in vm.records] == [tid]
+        assert any(
+            "Put back" in message and TRANSFER_NAME in message for message in caplog.messages
+        )
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+async def test_a_failing_overwrite_check_does_not_stop_history_from_loading(tmp_path, monkeypatch):
+    from aws_tui.vm.file_manager import transfer_history_vm
+
+    def broken(_journal):
+        raise RuntimeError("fixture")
+
+    monkeypatch.setattr(transfer_history_vm, "restore_interrupted_overwrites", broken)
+    vm, dual, tid, *_rest = await history_case(tmp_path, attempted=True)
+    try:
+        assert [record.id for record in vm.records] == [tid]
+        assert vm.load_state == "ready"
+    finally:
+        await vm.shutdown()
         dual.dispose()

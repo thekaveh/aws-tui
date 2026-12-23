@@ -10,7 +10,13 @@ from typing import Any, TypeVar
 
 from vmx import Message, MessageHub, PropertyChangedMessage
 
-from aws_tui.domain.cross_fs import BeforePublication, ConflictResolution, FileProgressTransform
+from aws_tui.domain.cross_fs import (
+    BeforeBackup,
+    BeforePublication,
+    ConflictResolution,
+    FileProgressTransform,
+    OverwriteBackup,
+)
 from aws_tui.domain.filesystem import (
     ConflictError,
     NotFoundError,
@@ -344,6 +350,30 @@ class TransferRuntime:
             return TransferProgress(sum(observed_files.values()), None)
 
         return before_publication, file_progress
+
+    def backup_hook(self, tid: str) -> BeforeBackup:
+        """Durably journal an overwrite's backup before the original is moved aside.
+
+        A later start reads it to put the original back if this process dies before the
+        overwrite ends. A failed record refuses the overwrite.
+        """
+
+        async def before_backup(backup: OverwriteBackup) -> None:
+            try:
+                await self.disk.call(
+                    self.journal.mark_backup,
+                    tid,
+                    destination=str(backup.destination),
+                    backup=str(backup.backup),
+                    stage=None if backup.stage is None else str(backup.stage),
+                )
+            except _DiskCancelled:
+                raise
+            except Exception:
+                self._feedback()
+                raise HistoryWriteError("Transfer history could not be saved.") from None
+
+        return before_backup
 
     async def run_one(
         self,

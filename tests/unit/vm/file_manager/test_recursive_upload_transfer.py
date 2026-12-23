@@ -17,6 +17,7 @@ from aws_tui.vm.messages import (
     TransferProgressMessage,
     TransferState,
 )
+from tests.helpers import active_journals
 from tests.unit.domain.test_upload_batch import Destination
 
 
@@ -52,7 +53,7 @@ async def test_complete_batch_has_one_truthful_transfer_and_releases_runtime_own
         assert rows[-1].bytes_transferred == rows[-1].bytes_total == 40
         assert not runtime.owned_ids
         assert not runtime.cancel_events
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
     finally:
         subscription.dispose()
         await runtime.shutdown()
@@ -72,7 +73,7 @@ async def test_failed_child_is_failed_aggregate_and_successes_are_retained(tmp_p
             -1
         ].state == TransferState.FAILED
         assert not runtime.owned_ids
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
     finally:
         subscription.dispose()
         await runtime.shutdown()
@@ -92,7 +93,7 @@ async def test_existing_transfer_cancel_message_stops_batch_and_drains_workers(t
         assert len(destination.writes) == 4
         assert not destination.active
         assert not runtime.owned_ids
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
     finally:
         await runtime.shutdown()
         runtime.dispose()
@@ -124,7 +125,7 @@ async def test_late_cancel_retains_successful_publication_and_completed_journal(
             -1
         ].state == TransferState.COMPLETED
         assert not runtime.owned_ids
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
     finally:
         subscription.dispose()
         await runtime.shutdown()
@@ -145,7 +146,7 @@ async def test_parent_cancellation_releases_history_and_all_provider_workers(tmp
         assert batches[-1].snapshot.finished
         assert not destination.active
         assert not runtime.owned_ids
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
     finally:
         await runtime.shutdown()
         runtime.dispose()
@@ -181,7 +182,7 @@ async def test_failed_progress_observer_does_not_orphan_published_batch_or_journ
         assert batch.snapshot.status == UploadStatus.SUCCEEDED
         assert len(destination.objects) == 8
         assert not runtime.owned_ids
-        assert not journal.find_unfinished()
+        assert not active_journals(journal)
     finally:
         subscription.dispose()
         await runtime.shutdown()

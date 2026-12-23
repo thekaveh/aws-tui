@@ -404,6 +404,8 @@ Startup scans current-schema interrupted journals in a background worker and sho
 including persisted upload IDs, remain unsupported; see the
 [cookbook](cookbook.md#4-inspect-transfer-history-and-recovery-after-a-restart) for
 inspection and cleanup.
+The same scan puts back the original of a local overwrite that stopped
+halfway; see [An overwrite that stopped halfway](cookbook.md#44-an-overwrite-that-stopped-halfway).
 
 Recovery does not replace a service while an Athena query or EMR cancellation is active.
 Edits and selection changes made during its verification read invalidate the candidate.

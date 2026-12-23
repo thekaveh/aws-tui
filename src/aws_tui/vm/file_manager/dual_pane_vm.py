@@ -415,6 +415,7 @@ class DualPaneVM(IsolatedComponentVM):
                         destination=destination_provider,
                         before_publication=before_publication,
                         file_progress_transform=file_progress,
+                        before_backup=self.transfer_runtime.backup_hook(transfer_id),
                     )
                     completed = await self._run_one_transfer(
                         operation=copier.copy,
@@ -491,6 +492,7 @@ class DualPaneVM(IsolatedComponentVM):
                         destination=destination_provider,
                         before_publication=before_publication,
                         file_progress_transform=file_progress,
+                        before_backup=self.transfer_runtime.backup_hook(transfer_id),
                     )
                     completed = await self._run_one_transfer(
                         operation=mover.move,
