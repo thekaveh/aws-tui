@@ -14,13 +14,19 @@ from aws_tui.domain.emr_serverless import (
     ApplicationState,
     ApplicationSummary,
     JobRunState,
+    JobRunSummary,
 )
-from aws_tui.domain.filesystem import ProviderUnreachableError
+from aws_tui.domain.filesystem import (
+    AuthRequiredError,
+    PermissionDeniedError,
+    ProviderError,
+    ProviderUnreachableError,
+)
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.emr_serverless.service import EmrServerlessService
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.emr_serverless.job_run_logs_vm import LogsState
-from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
+from aws_tui.vm.emr_serverless.page_vm import EmrCredentialRecoverySnapshot, EmrServerlessPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.service_source_vm import SelectionScope, ServiceSelectionStore
 
@@ -84,6 +90,140 @@ async def test_credential_recovery_restores_a_selected_run_that_the_state_filter
     for vm in (candidate, page):
         await vm.shutdown()
         vm.dispose()
+
+
+_READ_FAILURES = pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (AuthRequiredError("expired"), PaneState.AUTH_REQUIRED),
+        (PermissionDeniedError("denied"), PaneState.FORBIDDEN),
+        (ProviderUnreachableError("network blip"), PaneState.UNREACHABLE),
+    ],
+    ids=["auth", "forbidden", "unreachable"],
+)
+
+
+async def _recovery_snapshot_for_run(
+    fake: _InMemoryEmr, run_id: str
+) -> EmrCredentialRecoverySnapshot:
+    page, _ = _make(fake=fake)
+    await page.setup()
+    await page.select_job_run(run_id)
+    snapshot = page.export_credential_recovery_snapshot()
+    assert (snapshot.application_id, snapshot.job_run_id) == ("a1", run_id)
+    await page.shutdown()
+    page.dispose()
+    return snapshot
+
+
+@_READ_FAILURES
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_returns_typed_applications_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+) -> None:
+    """A failed application re-read gave a bare ERROR, so the user got generic guidance."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+
+    async def fail_list_applications() -> list[ApplicationSummary]:
+        raise error
+
+    monkeypatch.setattr(fake, "list_applications", fail_list_applications)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
+@_READ_FAILURES
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_returns_typed_job_runs_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+) -> None:
+    """A failed job-runs re-read gave a bare ERROR, so the user got generic guidance."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+
+    async def fail_list_job_runs_page(
+        application_id: str, **_kwargs: object
+    ) -> tuple[list[JobRunSummary], str | None]:
+        raise error
+
+    monkeypatch.setattr(fake, "list_job_runs_page", fail_list_job_runs_page)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
+@_READ_FAILURES
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_returns_typed_job_runs_paging_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+) -> None:
+    """A failed read of a later runs page gave a bare ERROR, so the user got generic guidance."""
+    fake = _InMemoryEmr()
+    fake.page_size = 1
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r-old", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r-new", state=JobRunState.SUCCESS)
+    page, _ = _make(fake=fake)
+    await page.setup()
+    await page.load_more_job_runs()
+    target = next(run.job_run_id for run in page.job_runs.runs[1:])
+    await page.select_job_run(target)
+    snapshot = page.export_credential_recovery_snapshot()
+    await page.shutdown()
+    page.dispose()
+    original = fake.list_job_runs_page
+
+    async def fail_later_pages(
+        application_id: str, *, start_token: str | None = None, **kwargs: object
+    ) -> tuple[list[JobRunSummary], str | None]:
+        if start_token is not None:
+            raise error
+        return await original(application_id, start_token=start_token, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(fake, "list_job_runs_page", fail_later_pages)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "runs")
+
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_reports_a_vanished_run_as_error() -> None:
+    """A run that is gone after a successful re-read is not a credential failure."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(
+        replace(snapshot, job_run_id="r-gone"), "runs"
+    )
+
+    assert state is PaneState.ERROR
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
 
 
 @pytest.mark.asyncio

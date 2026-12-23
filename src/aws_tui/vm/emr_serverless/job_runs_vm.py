@@ -75,6 +75,7 @@ class JobRunsVM(IsolatedComponentVM):
         self._paging_identity: tuple[str | None, str | None] | None = None
         self._pager: BoundedTokenPagedComposition[JobRunSummary, str] = self._new_pager()
         self._has_more_suppressed: bool = False
+        self._paging_failure_state: PaneState | None = None
         self._state: PaneState = PaneState.EMPTY
         self._error_text: str | None = None
         self._state_filter: frozenset[JobRunState] = _ALL_STATES
@@ -143,6 +144,16 @@ class JobRunsVM(IsolatedComponentVM):
         return self._pager.has_more and not self._has_more_suppressed
 
     @property
+    def paging_failure_state(self) -> PaneState | None:
+        """Typed failure of the last ``load_more`` read, or ``None``.
+
+        A paging failure keeps ``state`` unchanged so the loaded rows stay
+        visible. Credential recovery still needs to know which kind of
+        read failed, so the failure kind is kept here until the next
+        refresh or application switch."""
+        return self._paging_failure_state
+
+    @property
     def limit_reached(self) -> bool:
         return self._pager.limit_reached
 
@@ -155,6 +166,7 @@ class JobRunsVM(IsolatedComponentVM):
         prior_selected_id = self.selected_id
         self._clear_items()
         self._has_more_suppressed = False
+        self._paging_failure_state = None
         # Clear the prior app's error text — without this the
         # window between set_application and refresh's next state
         # write briefly carries the OLD app's error_text alongside
@@ -225,6 +237,7 @@ class JobRunsVM(IsolatedComponentVM):
         target_app_id = self._application_id
         self._set_state(PaneState.LOADING)
         self._has_more_suppressed = False
+        self._paging_failure_state = None
         prior_items = self._items
         self._pager_refresh_existing_count = len(prior_items)
         self._paging_identity = (target_app_id, None)
@@ -302,8 +315,7 @@ class JobRunsVM(IsolatedComponentVM):
                 target_token,
             ):
                 return  # pagination identity changed mid-flight; drop the stale error
-            text = str(exc)
-            self._error_text = redact_text(text) if text else None
+            self._paging_failure_state, self._error_text = map_provider_error(exc)
             self._has_more_suppressed = True
             self._notify("runs")
             return
@@ -323,6 +335,7 @@ class JobRunsVM(IsolatedComponentVM):
             report_unexpected_service_error(
                 self._hub, service="emr-serverless", operation="list_job_runs", error=exc
             )
+            self._paging_failure_state = PaneState.ERROR
             self._has_more_suppressed = True
             self._notify("runs")
             return

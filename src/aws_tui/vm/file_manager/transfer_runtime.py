@@ -491,8 +491,20 @@ class TransferRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await cancel_task
 
-    async def settle_batch(self, entries: list[tuple[str, int | None]], consumed: set[str]) -> None:
-        """Drain all queued terminal writes despite repeated worker cancellation."""
+    async def settle_batch(
+        self,
+        entries: list[tuple[str, int | None]],
+        consumed: set[str],
+        *,
+        interrupted: bool = False,
+    ) -> None:
+        """Drain all queued terminal writes despite repeated worker cancellation.
+
+        An entry the batch never reached is recorded as cancelled. With
+        ``interrupted``, a failure stopped the batch, not the user, so the
+        record gives ``interrupted`` as the reason.
+        """
+        reason: FailureReason | None = "interrupted" if interrupted else None
 
         async def settle() -> None:
             for tid, total in entries:
@@ -501,7 +513,7 @@ class TransferRuntime:
                     if cleanup is not None:
                         await cleanup
                     if tid not in consumed:
-                        await self.finish(tid, "cancelled", 0, total)
+                        await self.finish(tid, "cancelled", 0, total, reason)
                         self.progress(tid, TransferState.CANCELLED, 0, total)
                 finally:
                     self.release(tid)

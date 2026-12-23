@@ -43,9 +43,11 @@ async def _seed_right() -> InMemoryFS:
     return fs
 
 
-async def _make_dual(tmp_path: Path) -> tuple[DualPaneVM, MessageHub[Message]]:
+async def _make_dual(
+    tmp_path: Path, *, left_fs: InMemoryFS | None = None
+) -> tuple[DualPaneVM, MessageHub[Message]]:
     hub = new_hub()
-    left_fs = await _seed_left()
+    left_fs = left_fs or await _seed_left()
     right_fs = await _seed_right()
     left = PaneVM(provider=left_fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="left")
     right = PaneVM(provider=right_fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="right")
@@ -261,7 +263,7 @@ async def test_dual_copy_rejects_oversized_batch_before_journaling(
         await dp.copy_across()
 
     assert active_journals(dp._journal) == []  # type: ignore[attr-defined]
-    assert dp._cancel_events == {}  # type: ignore[attr-defined]
+    assert dp.transfer_runtime.cancel_events == {}
     dp.dispose()
 
 
@@ -406,18 +408,19 @@ async def test_dual_copy_across_cancel_event_interrupts_in_flight_copy(
         # read_stream waiting on the blocking event.
         copy_task = asyncio.create_task(dp.copy_across())
 
-        # Wait for the cancel event to appear in DualPaneVM's registry
+        # Wait for the cancel event to appear in the runtime's registry
         # (it's populated synchronously by the pre-register loop, but
         # we need to yield to the loop so copy_across runs that far).
+        cancel_events = dp.transfer_runtime.cancel_events
         for _ in range(50):
             await asyncio.sleep(0.01)
-            if dp._cancel_events:
+            if cancel_events:
                 break
-        assert dp._cancel_events, "copy_across never populated _cancel_events"
+        assert cancel_events, "copy_across never populated the cancel events"
         await asyncio.wait_for(left_provider.read_started.wait(), timeout=2.0)
 
         # Fire the cancel-request as if the user clicked the chip.
-        transfer_id = next(iter(dp._cancel_events.keys()))
+        transfer_id = next(iter(cancel_events.keys()))
         hub.send(TransferCancelRequestedMessage(transfer_id=transfer_id))
 
         # copy_across should now return cleanly (cancel races the
@@ -426,7 +429,7 @@ async def test_dual_copy_across_cancel_event_interrupts_in_flight_copy(
         await asyncio.wait_for(copy_task, timeout=2.0)
 
         # Cancel event entry was cleaned up in the `finally` block.
-        assert transfer_id not in dp._cancel_events
+        assert transfer_id not in cancel_events
         # The critical assertion that distinguishes "the VM flipped
         # its state to CANCELLED" (pre-fix behaviour) from "the actual
         # in-flight copy task was interrupted" (post-fix behaviour).
@@ -603,7 +606,7 @@ async def test_transfer_repeated_cancellation_durably_drains_copy_task(tmp_path:
         destination_uri="local:///copy.txt",
         bytes_total=entry.entry.size,
     )
-    dp._cancel_events[transfer_id] = asyncio.Event()  # type: ignore[attr-defined]
+    dp.transfer_runtime.cancel_events[transfer_id] = asyncio.Event()
     operation_started = asyncio.Event()
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -652,7 +655,7 @@ async def test_user_cancel_then_worker_cancel_durably_drains_copy_task(tmp_path:
         bytes_total=entry.entry.size,
     )
     cancel_event = asyncio.Event()
-    dp._cancel_events[transfer_id] = cancel_event  # type: ignore[attr-defined]
+    dp.transfer_runtime.cancel_events[transfer_id] = cancel_event
     operation_started = asyncio.Event()
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -771,6 +774,79 @@ async def test_dual_delete_in_focused(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_dual_delete_in_focused_ignores_a_manually_marked_parent_link(
+    tmp_path: Path,
+) -> None:
+    class _RecordingFS(InMemoryFS):
+        def __init__(self) -> None:
+            super().__init__()
+            self.deleted: list[PathRef] = []
+
+        async def delete(self, path: PathRef, *, expected_etag: str | None = None) -> None:
+            self.deleted.append(path)
+            await super().delete(path, expected_etag=expected_etag)
+
+    fs = _RecordingFS()
+    await fs.mkdir(PathRef(("b",)))
+    await fs.write_stream(PathRef(("b", "nested.bin")), _astream(b"nested"))
+    dp, _ = await _make_dual(tmp_path, left_fs=fs)
+    try:
+        await dp.left.navigate_to(PathRef(("b",)))
+        assert dp.left.entries[0].is_parent_link
+        dp.left.entries[0].set_marked(True)
+
+        await dp.delete_in_focused()
+
+        assert fs.deleted == []
+        assert dp.left.entries[0].is_parent_link
+    finally:
+        dp.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dual_delete_in_focused_stays_in_the_directory_the_marks_came_from(
+    tmp_path: Path,
+) -> None:
+    """Navigating mid-delete must not redirect the batch.
+
+    The delete runs in a worker while the UI stays live. Resolving the pane's
+    path per item would send the remaining deletes into the newly entered
+    directory and destroy same-named files the user never marked.
+    """
+    fs = InMemoryFS()
+    await fs.mkdir(PathRef(("dirA",)))
+    await fs.mkdir(PathRef(("dirB",)))
+    for name in ("f1", "f2", "f3"):
+        await fs.write_stream(PathRef(("dirA", name)), _astream(b"x"))
+    for name in ("f2", "f3"):
+        await fs.write_stream(PathRef(("dirB", name)), _astream(b"y"))
+    dp, _ = await _make_dual(tmp_path, left_fs=fs)
+    deleted: list[str] = []
+    real_delete = fs.delete
+
+    async def spy(path: PathRef, **kwargs: object) -> None:
+        deleted.append(str(path))
+        if len(deleted) == 1:
+            await dp.left.navigate_to(PathRef(("dirB",)))
+        await real_delete(path, **kwargs)  # type: ignore[arg-type]
+
+    fs.delete = spy  # type: ignore[method-assign]
+    try:
+        await dp.left.navigate_to(PathRef(("dirA",)))
+        for index in range(len(dp.left.entries)):
+            dp.left.mark_at(index, marked=True)
+
+        await dp.delete_in_focused()
+
+        assert deleted == ["/dirA/f1", "/dirA/f2", "/dirA/f3"]
+        assert [entry.name for entry in await fs.list(PathRef(("dirA",)))] == []
+        # The unmarked files in the directory the pane moved to are untouched.
+        assert sorted(entry.name for entry in await fs.list(PathRef(("dirB",)))) == ["f2", "f3"]
+    finally:
+        dp.dispose()
+
+
+@pytest.mark.asyncio
 async def test_dual_focused_pane_property(tmp_path: Path) -> None:
     dp, _ = await _make_dual(tmp_path)
     assert dp.focused_pane is dp.left
@@ -831,19 +907,15 @@ async def test_cancelled_background_refresh_is_not_logged(
 
 
 @pytest.mark.asyncio
-async def test_dispose_releases_the_transfer_cancel_subscription(
+async def test_dispose_releases_the_owned_runtime_cancel_subscription(
     tmp_path: Path,
 ) -> None:
-    """The cancel subscription must not outlive the VM.
+    """The runtime is the one subscriber for cancel requests; it must not outlive the VM.
 
-    Same class as ``TransfersVM``: the handler short-circuits on a disposed
-    flag, so a leaked subscription is invisible behaviourally and dropping
-    ``self._cancel_sub.dispose()`` survived the whole repo suite. Assert the
-    disposable's own state.
+    Its handler is invisible after disposal, so assert the disposable's own state.
     """
     dp, _ = await _make_dual(tmp_path)
-    subscription = dp._cancel_sub  # type: ignore[attr-defined]
-    assert subscription is not None
+    subscription = dp.transfer_runtime._subscription  # type: ignore[attr-defined]
     assert not subscription.is_disposed
 
     dp.dispose()
@@ -861,9 +933,9 @@ async def test_dual_pane_vm_isolated_component_drives_both_panes(tmp_path: Path)
     dp.destruct()
     assert dp.left.status is ConstructionStatus.DESTRUCTED
     assert dp.right.status is ConstructionStatus.DESTRUCTED
-    assert dp._cancel_sub is None
     dp.construct()
-    assert dp._cancel_sub is not None
+    assert dp.left.status is ConstructionStatus.CONSTRUCTED
+    assert dp.right.status is ConstructionStatus.CONSTRUCTED
     dp.dispose()
     assert dp.left.status is ConstructionStatus.DISPOSED
     assert dp.right.status is ConstructionStatus.DISPOSED

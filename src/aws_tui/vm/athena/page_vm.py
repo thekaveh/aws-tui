@@ -1154,6 +1154,12 @@ class AthenaPageVM(IsolatedComponentVM):
             else snapshot.draft_recovery_error
         )
         context = snapshot.context_state
+        # A same-context restore keeps a failed read of the workgroup settings.
+        # The saved settings are not current, so they must not allow queries.
+        keep_failed_detail = (
+            context.context == self._context
+            and self._workgroup_detail_state in _RECOVERY_FAILURE_STATES
+        )
         self._context_generation += 1
         self._workgroup_list.generation += 1
         self._catalog_list.generation += 1
@@ -1163,9 +1169,12 @@ class AthenaPageVM(IsolatedComponentVM):
         self.tables.replace_context(self._context, notify=False)
         self._loaded_views = set(snapshot.loaded_views)
         self._active_view = snapshot.active_view
-        self._workgroup_detail = workgroup_detail
-        self._workgroup_detail_state = PaneState.IDLE
-        self._workgroup_detail_error_text = None
+        if keep_failed_detail:
+            self._workgroup_detail = None
+        else:
+            self._workgroup_detail = workgroup_detail
+            self._workgroup_detail_state = PaneState.IDLE
+            self._workgroup_detail_error_text = None
         workgroup_worker = self._replace_workgroup_worker()
         catalog_worker = self._replace_catalog_worker(
             context.context.workgroup,

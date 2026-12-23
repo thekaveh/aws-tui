@@ -118,6 +118,69 @@ async def test_real_operations_persist_truthful_history(tmp_path, operation, sta
         dual.dispose()
 
 
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_batch_items_after_a_failed_item_are_recorded_as_interrupted(tmp_path, operation):
+    """The items after a failed item never ran, and the user did not cancel them.
+
+    Before, their history records said "cancelled", as if the user had cancelled them.
+    """
+    dual, _, journal, source, destination = await make_dual(tmp_path)
+    for name in ("b.txt", "c.txt"):
+        (source / name).write_bytes(b"payload")
+    await dual.left.refresh()
+    dual.left.select_all_command.execute()
+    names = [entry.entry.name for entry in dual.left.marked_entries]
+    assert len(names) == 3
+    (destination / names[0]).write_bytes(b"existing")
+    try:
+        with pytest.raises(ConflictError):
+            await (dual.copy_across() if operation == "copy" else dual.move_across())
+        records = {record.source_uri: record for record in journal.load_history()}
+        assert records[f"/{names[0]}"].status == "failed"
+        assert records[f"/{names[0]}"].failure_reason == "conflict"
+        for name in names[1:]:
+            record = records[f"/{name}"]
+            assert (record.status, record.failure_reason, record.publication) == (
+                "cancelled",
+                "interrupted",
+                "never_attempted",
+            )
+        assert {path.name for path in source.iterdir()} == set(names)
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
+async def test_batch_items_already_registered_when_a_begin_fails_are_recorded_as_interrupted(
+    tmp_path, monkeypatch
+):
+    from aws_tui.vm.file_manager.transfer_runtime import HistoryWriteError
+
+    dual, _, journal, source, _ = await make_dual(tmp_path)
+    (source / "b.txt").write_bytes(b"payload")
+    await dual.left.refresh()
+    dual.left.select_all_command.execute()
+    names = [entry.entry.name for entry in dual.left.marked_entries]
+    assert len(names) == 2
+    original = journal.begin
+
+    def fail_second(**kwargs):
+        if kwargs["source_uri"] == f"/{names[1]}":
+            raise OSError("secret disk details")
+        return original(**kwargs)
+
+    monkeypatch.setattr(journal, "begin", fail_second)
+    try:
+        with pytest.raises(HistoryWriteError):
+            await dual.copy_across()
+        [record] = journal.load_history()
+        assert record.source_uri == f"/{names[0]}"
+        assert (record.status, record.failure_reason) == ("cancelled", "interrupted")
+    finally:
+        await dual.shutdown()
+        dual.dispose()
+
+
 @pytest.mark.parametrize("failure_count", [1, 2])
 async def test_delete_attempts_all_targets_and_aggregates_truthful_history(
     tmp_path, monkeypatch, failure_count
@@ -286,6 +349,7 @@ async def test_delete_history_refusal_aborts_batch_before_provider_mutation(tmp_
         assert records[f"/{TRANSFER_NAME}"].failure_reason == "persistence_error"
         assert records[f"/{TRANSFER_NAME}"].publication == "never_attempted"
         assert records["/b.txt"].status == "cancelled"
+        assert records["/b.txt"].failure_reason == "interrupted"
         assert records["/b.txt"].publication == "never_attempted"
         assert dual.transfer_runtime.error_text == "Transfer history could not be saved."
     finally:
@@ -902,6 +966,8 @@ async def test_repeated_cancellation_settles_every_unconsumed_pending_row(tmp_pa
     records = journal.load_history()
     assert len(records) == 3
     assert all(record.status == "cancelled" for record in records)
+    # The user cancelled the batch, so no record calls it interrupted.
+    assert all(record.failure_reason == "cancelled" for record in records)
     assert not dual.transfer_runtime.owned_ids
     dual.dispose()
 

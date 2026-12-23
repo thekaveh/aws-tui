@@ -1047,3 +1047,116 @@ async def test_update_async_and_remove_async_are_the_shipping_write_paths(
         assert all(tid != loop_thread for tid in seen), "credential I/O ran on the event loop"
     finally:
         vm.dispose()
+
+
+class _GatedKeychain(InMemoryKeychain):
+    """A keychain whose writes wait for the test, so a caller can be cancelled mid-write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gated = False
+        self.fail = False
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def _wait(self) -> None:
+        if not self.gated:
+            return
+        self.started.set()
+        assert self.release.wait(10), "the test never released the write"
+        if self.fail:
+            raise RuntimeError("keychain write failed")
+
+    def set(self, service: str, key: str, value: str) -> None:
+        self._wait()
+        super().set(service, key, value)
+
+    def delete(self, service: str, key: str) -> None:
+        self._wait()
+        super().delete(service, key)
+
+
+def _gated_vm(tmp_path: Path) -> tuple[S3ConnectionsVM, ConfigStore, _GatedKeychain, list[Message]]:
+    hub = new_hub()
+    store = ConfigStore(path=tmp_path / "config.toml")
+    keychain = _GatedKeychain()
+    resolver = ConnectionResolver(config_store=store, keychain=keychain)
+    vm = S3ConnectionsVM(
+        resolver=resolver,
+        config_store=store,
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        keychain=keychain,
+    )
+    vm.construct()
+    published: list[Message] = []
+    hub.messages.subscribe(published.append)
+    return vm, store, keychain, published
+
+
+@pytest.mark.parametrize("operation", ["added", "updated", "deleted"])
+async def test_cancelled_async_write_still_publishes_the_change_that_landed(
+    tmp_path: Path, operation: str
+) -> None:
+    """A worker thread cannot be stopped, so a cancelled caller lets the write land.
+
+    Before, the cancellation skipped the publish: the nav menu, the pane rebind
+    and protection kept the old connection list. Now the VM waits for the write,
+    publishes it, then passes the cancellation on.
+    """
+    import asyncio
+
+    from tests.helpers import wait_until
+
+    vm, store, keychain, published = _gated_vm(tmp_path)
+    try:
+        if operation != "added":
+            await vm.add_async(_entry("minio-local"))
+        published.clear()
+        keychain.gated = True
+        write = {
+            "added": lambda: vm.add_async(_entry("minio-local")),
+            "updated": lambda: vm.update_async("minio-local", _entry("minio-local", "eu-west-1")),
+            "deleted": lambda: vm.remove_async("minio-local"),
+        }[operation]
+        task = asyncio.create_task(write())
+        await wait_until(keychain.started.is_set, what="the keychain write started")
+
+        task.cancel()
+        await asyncio.sleep(0)
+        keychain.release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        changes = [m.change for m in published if isinstance(m, ConnectionListChangedMessage)]
+        assert changes == [operation]
+        expected = {"added": ["us-east-1"], "updated": ["eu-west-1"], "deleted": []}[operation]
+        assert [entry.region for entry in store.load().connections.values()] == expected
+    finally:
+        keychain.release.set()
+        vm.dispose()
+
+
+async def test_cancelled_async_write_that_fails_publishes_nothing(tmp_path: Path) -> None:
+    import asyncio
+
+    from tests.helpers import wait_until
+
+    vm, store, keychain, published = _gated_vm(tmp_path)
+    try:
+        keychain.gated = True
+        keychain.fail = True
+        task = asyncio.create_task(vm.add_async(_entry("minio-local")))
+        await wait_until(keychain.started.is_set, what="the keychain write started")
+
+        task.cancel()
+        await asyncio.sleep(0)
+        keychain.release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not any(isinstance(m, ConnectionListChangedMessage) for m in published)
+        assert store.load().connections == {}
+    finally:
+        keychain.release.set()
+        vm.dispose()

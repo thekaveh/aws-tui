@@ -28,6 +28,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 - Auto-discovered AWS profiles are no longer written into `config.toml`; the unreachable `materialize()` helper is removed.
 - The transfer journal no longer contains code to record and replay multipart upload parts. Nothing in the app used it, and multipart resume stays unsupported.
+- Dead code in the file panes: a second hub subscription for transfer cancel requests (the transfer runtime already handles them) and a set of active transfer IDs that nothing read. Cancelling a transfer works as before.
+- `PaneVM.delete_marked`, a second delete path that nothing in the app called. The file panes delete through `DualPaneVM.delete_in_focused`, whose tests now also cover a marked `..` row and a navigation during the delete.
 
 ### Fixed
 
@@ -60,12 +62,15 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - The Athena editor keeps the focus after a local draft is restored. Sometimes the **Drafts** button took it back, so typing did nothing.
 - An Athena restore, for example after a credential recovery, keeps the workgroup settings just read from AWS. Before, it put back the output location, scan limit and state saved earlier.
 - Opening a table or the S3 results from Athena works after the selected workgroup was disabled or its description edited in AWS. Before, the app refused until the workgroups were refreshed, with a message about an Athena operation that was not running.
+- An Athena page that restores its own earlier state keeps a failed read of the workgroup settings. Before, it put the saved settings back as current, so Run was allowed with settings that AWS had just refused to return.
 - A transfer is no longer reported as "history could not be saved" when only the final directory flush fails, which some network file systems refuse every time (#776). The record was already on disk.
 - A `--service glue` launch or a Glue credential recovery no longer fails when only the selected table's partitions or column statistics fail. Credential and network failures there still count; other failures show in those panes.
 - A launch without `--connection` or `--profile` that cannot resolve the default connection says so. Before, the error named `--connection`, a flag the user had not passed.
 - A Glue partitions page that loads after a failed one returns the pane from the error state to its rows.
 - Leaving Settings while the connection policies load no longer closes the app.
+- Leaving Settings while an S3-compatible connection or a protection change is being saved no longer leaves the app out of date. The change was saved, but the navigation menu, the open panes and the protection checks did not learn of it.
 - The workspace library reports **Deleted.** or **Renamed.** after those actions instead of **Saved.**
+- When a failure stops a copy, move or delete batch, the items that did not run now show the failure reason **interrupted** in History. Before, they showed **cancelled**, as if you had cancelled them.
 - A transfer that completes after the system clock stepped back is recorded as completed. Before, its history record failed validation and Recovery listed it as interrupted.
 - An Athena context refresh that reaches the 1,000-item list limit keeps the list and the current selection. Before, it showed the list as failed, and credential recovery reported a failure.
 - Opening an Athena history result no longer switches to an empty results view when another load or a reset replaced the request first.
@@ -73,6 +78,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - User theme names and picker tooltips that contain square brackets render literally. A theme file named `my[draft].tcss` showed as `my`, and a tooltip with `[/x]` could fail to render.
 - Cancelling a service switch no longer aborts the new page's load silently. Quitting during an S3 location handoff no longer rebuilds the previous page and reads AWS.
 - EMR Serverless credential recovery restores a selected job run that the state filter hides. Before, recovery paged through every run and then reported a failure.
+- EMR Serverless credential recovery now names the cause when the applications or job runs cannot be read again: expired credentials, missing permission or an unreachable endpoint. Before, it showed only general advice. Glue recovery already named the cause.
 - The read-only Athena SQL check also covers text inside a keyword of several words, such as `GROUP {# x #} BY`. sqlglot 30.32 and later hid that text from the check.
 - The read-only Athena SQL check rejects text that reads differently when block comments nest. It also rejects dollar-quoted text, escape strings (`E'a'`), `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE`. The Athena engines read these forms differently, so a write could pass as a query. For example, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`. A reader that does not nest comments sees `DROP TABLE t` in it.
 - Moving the pointer over the focused file pane no longer restyles the pane and every row on each move. Every built-in theme gave the focused pane a hover style through the dialog-button rules, so a large folder stopped responding while the pointer moved.

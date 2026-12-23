@@ -312,7 +312,7 @@ async def test_move_refreshes_partial_outcome_even_when_batch_history_settlement
 
     dual, _ = await _make_dual(tmp_path)
 
-    async def refused(*args):
+    async def refused(*args, **kwargs):
         raise ProviderError("controlled settlement failure")
 
     monkeypatch.setattr(dual.transfer_runtime, "settle_batch", refused)
