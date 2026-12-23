@@ -84,6 +84,91 @@ async def test_command_palette_renders_entries() -> None:
         hub.dispose()
 
 
+def _palette_vm(hub: MessageHub, count: int) -> CommandPaletteVM:
+    vm = CommandPaletteVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    for index in range(count):
+        vm.register_entry(
+            PaletteEntry(id=f"action.{index:02d}", label=f"action {index:02d}", category="x"),
+            lambda: None,
+        )
+    vm.open_command.execute()
+    return vm
+
+
+class _PaletteApp(App[None]):
+    def __init__(self, vm: CommandPaletteVM, hub: MessageHub) -> None:
+        super().__init__()
+        self._vm, self._hub = vm, hub
+
+    async def on_mount(self) -> None:
+        await self.push_screen(CommandPalette(self._vm, hub=self._hub))
+
+
+def _selected_positions(app: App[None]) -> list[int]:
+    items = list(app.screen.query(CommandPaletteItem))
+    return [index for index, item in enumerate(items) if item.has_class("-selected")]
+
+
+@pytest.mark.asyncio
+async def test_command_palette_arrow_moves_the_highlight_without_remounting_rows() -> None:
+    """A cursor move changes two rows' highlight; it once remounted every row."""
+    hub: MessageHub = MessageHub()
+    vm = _palette_vm(hub, 30)
+    try:
+        app = _PaletteApp(vm, hub)
+        async with app.run_test(size=(80, 40)) as pilot:
+            await wait_until(
+                lambda: len(app.screen.query(CommandPaletteItem)) == 30,
+                what="palette rows mounted",
+            )
+            await wait_until(lambda: _selected_positions(app) == [0], what="first row selected")
+            rows_before = list(app.screen.query(CommandPaletteItem))
+
+            await pilot.press("down")
+            await wait_until(
+                lambda: vm.selected_index == 1 and _selected_positions(app) == [1],
+                what="highlight moved to the second row",
+            )
+            await pilot.press("up")
+            await wait_until(lambda: _selected_positions(app) == [0], what="highlight back")
+
+            assert list(app.screen.query(CommandPaletteItem)) == rows_before, (
+                "an arrow press remounted the palette rows"
+            )
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_command_palette_binds_to_its_view_model_not_the_hub() -> None:
+    hub: MessageHub = MessageHub()
+    vm = _palette_vm(hub, 12)
+    hub_before = len(hub._subject.observers)
+    try:
+        app = _PaletteApp(vm, hub)
+        async with app.run_test(size=(80, 40)) as pilot:
+            await wait_until(
+                lambda: len(app.screen.query(CommandPaletteItem)) == 12,
+                what="palette rows mounted",
+            )
+            assert len(hub._subject.observers) == hub_before, "the palette filters the hub"
+
+            await pilot.press("1", "1")
+            await wait_until(
+                lambda: (
+                    [item.action_id for item in app.screen.query(CommandPaletteItem)]
+                    == ["action.11"]
+                ),
+                what="filtered list rebuilt from the view model",
+            )
+            assert _selected_positions(app) == [0]
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
 # ── ConfirmModal ────────────────────────────────────────────────────────────
 
 
@@ -381,6 +466,62 @@ async def test_quick_look_streams_content() -> None:
             )
             body = app.screen.query_one("#quicklook-body", Static)
             assert "Hello" in str(body.render())
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_quick_look_follows_its_view_model_not_the_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The modal binds to ``QuickLookVM.on_property_changed``, not to the shared hub."""
+    from textual.widgets import Static
+    from vmx import PropertyChangedMessage
+
+    hub: MessageHub = MessageHub()
+    vm = QuickLookVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    vm.open_command.execute(
+        QuickLookContent(
+            title="readme.md",
+            mime="text/markdown",
+            chunks=_bytes_iter(b"# Hello\n"),
+            line_count_estimate=1,
+        )
+    )
+    try:
+
+        class _App(App[None]):
+            async def on_mount(self) -> None:
+                await self.push_screen(QuickLook(vm, hub=hub))
+
+        app = _App()
+        async with app.run_test(size=(80, 24)) as pilot:
+            modal = app.screen
+            assert isinstance(modal, QuickLook)
+            await wait_until(
+                lambda: "Hello" in str(modal.query_one("#quicklook-body", Static).render()),
+                what="first preview rendered",
+            )
+            schedules: list[None] = []
+            monkeypatch.setattr(modal, "_schedule_preview", lambda: schedules.append(None))
+
+            hub.send(PropertyChangedMessage.create(vm, vm.name, "content"))
+            await pilot.pause()
+            assert schedules == [], "the modal still filters the shared hub"
+
+            vm.find_command.execute("Hello")
+            assert schedules == [], "the modal reacted to a property it never listened to"
+            vm.open_command.execute(
+                QuickLookContent(
+                    title="other.md",
+                    mime="text/markdown",
+                    chunks=_bytes_iter(b"other\n"),
+                    line_count_estimate=1,
+                )
+            )
+            assert schedules, "the modal did not follow its view model"
     finally:
         vm.dispose()
         hub.dispose()

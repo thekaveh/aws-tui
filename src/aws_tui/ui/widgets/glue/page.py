@@ -15,7 +15,6 @@ from vmx import Message, MessageHub
 
 from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.widgets._focus_guard import focus_rests_within, is_on_active_screen
-from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.context_picker import ContextOption, ContextPicker
 from aws_tui.ui.widgets.glue.catalog_view import GlueCatalogView
@@ -82,7 +81,7 @@ _ICEBERG_FOCUS_SLOTS = {
 }
 
 
-class GluePage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
+class GluePage(DeferredWorkerMixin, Widget):
     DEFAULT_CSS: ClassVar[str] = """
     GluePage {
         height: 1fr;
@@ -195,11 +194,9 @@ class GluePage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
     def on_mount(self) -> None:
         self._sync_view()
         self._sync_context()
-        self.subscribe_to_vm(
-            hub=self._hub,
-            vm=self._vm,
-            property_names=("active_view",),
-            on_property_changed=self._on_active_view_changed,
+        # Bind to the page VM's own Observable, not to the shared hub.
+        self._focus_subscriptions.append(
+            self._vm.on_property_changed.subscribe(on_next=self._on_active_view_changed)
         )
         iceberg_slots = frozenset(_ICEBERG_FOCUS_SLOTS.values())
         for child_vm, sensitive_slots in (
@@ -219,7 +216,6 @@ class GluePage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
 
     def on_unmount(self) -> None:
         self._picker_open_intent.cancel()
-        self.unsubscribe_from_vm()
         for subscription in self._focus_subscriptions:
             subscription.dispose()
         self._focus_subscriptions.clear()
@@ -604,8 +600,9 @@ class GluePage(DeferredWorkerMixin, HubSubscriberMixin, Widget):
     def _contains_focus(self, focused: Widget | None) -> bool:
         return focus_rests_within(self, focused)
 
-    def _on_active_view_changed(self, _property_name: str) -> None:
-        self.call_after_refresh(self._sync_view)
+    def _on_active_view_changed(self, property_name: str) -> None:
+        if property_name == "active_view":
+            self.call_after_refresh(self._sync_view)
 
     def _on_child_vm_changed(
         self,

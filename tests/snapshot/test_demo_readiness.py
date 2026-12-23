@@ -66,6 +66,12 @@ async def test_demo_timeout_reports_last_observed_columns_mismatch(
         assert observations == [first, last]
 
 
+def _is_pane_size_sync(message: Message) -> bool:
+    """Whether ``message`` is the pane's deferred width check after a new size."""
+    func = getattr(getattr(message, "callback", None), "func", None)
+    return getattr(func, "__name__", "") == "_sync_name_width_from_layout"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pending_stage", ["resize", "reflow"])
 async def test_demo_capture_waits_for_responsive_columns(
@@ -77,6 +83,7 @@ async def test_demo_capture_waits_for_responsive_columns(
     original_after_refresh = Pane.call_after_refresh
     original_animations = Pilot.wait_for_scheduled_animations
     held_resizes: dict[Pane, Resize] = {}
+    held_size_syncs: list[tuple[Pane, Message]] = []
     held_reflows: list[tuple[Pane, Callable[[], None]]] = []
     animations_drained = asyncio.Event()
     released = False
@@ -84,6 +91,11 @@ async def test_demo_capture_waits_for_responsive_columns(
     def hold_resize(pane: Pane, message: Message) -> bool:
         if not released and isinstance(message, Resize):
             held_resizes[pane] = message
+            return True
+        if not released and _is_pane_size_sync(message):
+            # The pane also takes its new width from its own size, because Textual
+            # can skip the Resize (#812). Hold that path too, or nothing is pending.
+            held_size_syncs.append((pane, message))
             return True
         return original_post(pane, message)
 
@@ -102,9 +114,12 @@ async def test_demo_capture_waits_for_responsive_columns(
         released = True
         for pane, event in held_resizes.items():
             assert original_post(pane, event)
+        for pane, message in held_size_syncs:
+            assert original_post(pane, message)
         for pane, callback in held_reflows:
             assert original_after_refresh(pane, callback)
         held_resizes.clear()
+        held_size_syncs.clear()
         held_reflows.clear()
 
     app = DemoModeApp(theme="github-light")

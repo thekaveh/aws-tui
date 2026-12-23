@@ -2,8 +2,9 @@
 
 A transfer is one of: upload (local → s3), download (s3 → local),
 local-copy (local → local), or s3-copy (s3 → s3). The row is a
-:class:`ComponentVMOf[TransferModel]`, so subscribers bind to model changes
-via :class:`PropertyChangedMessage` ("model") and to state changes ("state").
+:class:`ComponentVMOf[TransferModel]` that publishes "model" and "state" on
+the hub and on its own :attr:`TransferVM.on_property_changed`. A view binds to
+the latter; the hub messages remain for the app-level subscribers.
 """
 
 from __future__ import annotations
@@ -14,16 +15,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
 
+import reactivex as rx
 from vmx import (
     ComponentVMOf,
+    ConstructionStatus,
     Dispatcher,
     Message,
     MessageHub,
-    PropertyChangedMessage,
     RelayCommand,
 )
 
-from aws_tui.vm._observable import send_value_free
+from aws_tui.vm._observable import isolated, value_free_hub_sends
 from aws_tui.vm.messages import (
     TransferCancelRequestedMessage,
     TransferState,  # canonical: re-exported for callers
@@ -131,6 +133,20 @@ class TransferVM(ComponentVMOf[TransferModel]):
     def cancel_command(self) -> RelayCommand:
         return self._cancel_command
 
+    @property
+    def on_property_changed(self) -> rx.Observable[str]:
+        """Property names this transfer publishes, and nothing from other transfers.
+
+        The binding surface for one overlay row. A row that filtered the shared
+        hub instead held one observer on a stream that carries every message
+        in the app, so N rows made every message cost N callbacks. A disposed
+        transfer never changes again, so binding to one yields an empty stream
+        rather than the error VMx raises for a disposed subject.
+        """
+        if self.status is ConstructionStatus.DISPOSED:
+            return rx.empty()
+        return isolated(self.property_changed, self.name)
+
     # ── Mutators (driven by TransfersVM from the hub) ──────────────────────
 
     def apply_update(
@@ -194,8 +210,9 @@ class TransferVM(ComponentVMOf[TransferModel]):
         )
         if new == self.model:
             return
-        self.model = new
-        send_value_free(self.hub, PropertyChangedMessage.create(self, self.name, "state"))
+        with value_free_hub_sends():
+            self.model = new
+            self._notify_property_changed("state")
 
     # ── Command predicates / handlers ──────────────────────────────────────
 

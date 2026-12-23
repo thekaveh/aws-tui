@@ -300,7 +300,7 @@ async def test_actual_app_close_cancels_blocked_read_and_drains_session(app_cont
         assert not screen.is_attached
         assert not screen.vm.is_open
         assert screen._result is None
-        assert screen._hub_subscription is None
+        assert screen._vm_sub is None, "the closed modal still holds its view-model binding"
         assert fs.requests[-1][0] == "range"
         assert fs.body_closed.is_set()
         assert fs.writes == writes

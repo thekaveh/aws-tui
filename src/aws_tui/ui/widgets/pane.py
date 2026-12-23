@@ -533,7 +533,23 @@ class Pane(Widget):
     def on_resize(self, event: Resize) -> None:
         """Recompute NAME column width on resize and reflow the visible
         rows + header to fill the new pane width."""
-        new_width = _name_width_for(event.size.width)
+        self._sync_name_width(event.size.width)
+
+    def watch_virtual_size(self) -> None:
+        # Textual can send this pane no Resize for a new size: a layout map rebuilt
+        # between the mount (or a resize) and the next layout pass already holds the
+        # pane at its new size, so that pass finds nothing new or resized. The size
+        # still changes, and with it the virtual size, so decide here as well, once
+        # the layout pass has finished (the EMR runs list had the same trap, #812).
+        self.call_later(self._sync_name_width_from_layout)
+
+    def _sync_name_width_from_layout(self) -> None:
+        width = self.outer_size.width
+        if width:
+            self._sync_name_width(width)
+
+    def _sync_name_width(self, pane_width: int) -> None:
+        new_width = _name_width_for(pane_width)
         if new_width == self._name_column_width:
             return
         self._name_column_width = new_width

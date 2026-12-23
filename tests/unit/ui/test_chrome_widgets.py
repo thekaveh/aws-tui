@@ -126,6 +126,32 @@ class _HintApp(App[None]):
         self.dispatched_actions.append(action_id)
 
 
+@pytest.mark.asyncio
+async def test_hint_legend_follows_its_view_model_not_the_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The legend binds to ``HintLegendVM.on_property_changed``, not to the shared hub."""
+    from vmx import PropertyChangedMessage
+
+    vm, hub = _athena_hint_vm()
+    try:
+        async with _HintApp(vm, hub).run_test(size=(120, 24)) as pilot:
+            legend = pilot.app.query_one(HintLegend)
+            await wait_until(lambda: legend._initialized, what="legend initialized")
+            requests: list[None] = []
+            monkeypatch.setattr(legend, "_request_rebuild", lambda: requests.append(None))
+
+            hub.send(PropertyChangedMessage.create(vm, vm.name, "actions"))
+            await pilot.pause()
+            assert requests == [], "the legend still filters the shared hub"
+
+            vm.set_current_service("s3")
+            assert requests == [None]
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
 def _assert_hint_row_centered(legend: HintLegend) -> None:
     chips = list(legend.query(".hint-chip"))
     assert chips

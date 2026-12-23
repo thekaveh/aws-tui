@@ -3,10 +3,14 @@
 Renders as a centered overlay: a prompt-line input on top of a vertical
 list of palette items. ``Up`` / ``Down`` move the selection; ``Enter``
 executes; ``Esc`` closes.
+
+The screen binds to :attr:`CommandPaletteVM.on_property_changed`. A new
+filter result rebuilds the list; a cursor move only moves the highlight.
 """
 
 from __future__ import annotations
 
+from reactivex.abc import DisposableBase
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical
@@ -14,7 +18,6 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 from vmx import Message, MessageHub
 
-from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.vm.chrome.action_catalog import (
     ActionPresentation,
     format_effective_keys,
@@ -47,7 +50,7 @@ class CommandPaletteItem(Static):
         super().__init__(text, classes=classes)
 
 
-class CommandPalette(HubSubscriberMixin, ModalScreen[None]):
+class CommandPalette(ModalScreen[None]):
     """Modal palette screen."""
 
     DEFAULT_CSS = """
@@ -71,7 +74,10 @@ class CommandPalette(HubSubscriberMixin, ModalScreen[None]):
     ) -> None:
         super().__init__()
         self._vm: CommandPaletteVM = vm
+        # Retained, not subscribed to: the screen binds to the VM's own Observable.
         self._hub: MessageHub[Message] = hub
+        self._vm_sub: DisposableBase | None = None
+        self._rebuild_scheduled: bool = False
 
     @property
     def vm(self) -> CommandPaletteVM:
@@ -85,16 +91,13 @@ class CommandPalette(HubSubscriberMixin, ModalScreen[None]):
 
     async def on_mount(self) -> None:
         await self._rebuild_list()
-        self.subscribe_to_vm(
-            hub=self._hub,
-            vm=self._vm,
-            property_names=("filtered_entries", "selected_index"),
-            on_property_changed=self._on_vm_property_changed,
-        )
+        self._vm_sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
         self.query_one("#palette-input", Input).focus()
 
     def on_unmount(self) -> None:
-        self.unsubscribe_from_vm()
+        if self._vm_sub is not None:
+            self._vm_sub.dispose()
+            self._vm_sub = None
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._vm.filter_text = event.value
@@ -122,8 +125,37 @@ class CommandPalette(HubSubscriberMixin, ModalScreen[None]):
     # ── Internal ────────────────────────────────────────────────────────────
 
     def _on_vm_property_changed(self, property_name: str) -> None:
-        if property_name in {"filtered_entries", "selected_index"}:
-            self.call_after_refresh(self._rebuild_list)
+        if property_name == "filtered_entries":
+            self._schedule_rebuild()
+        elif property_name == "selected_index":
+            self.call_after_refresh(self._sync_selection)
+
+    def _schedule_rebuild(self) -> None:
+        if self._rebuild_scheduled:
+            return
+        self._rebuild_scheduled = self.call_after_refresh(self._run_scheduled_rebuild)
+
+    async def _run_scheduled_rebuild(self) -> None:
+        self._rebuild_scheduled = False
+        await self._rebuild_list()
+
+    def _sync_selection(self) -> None:
+        """Move the highlight to the selected row; the rows stay mounted.
+
+        Remounting every row for a cursor move cost about 50 ms of work per
+        arrow press with 120 commands. A queued rebuild applies the selection
+        itself, so this waits for it.
+        """
+        if self._rebuild_scheduled:
+            return
+        try:
+            container = self.query_one("#palette-list", Vertical)
+        except Exception:
+            return
+        selected = self._vm.selected_index
+        for index, item in enumerate(container.children):
+            item.set_class(index == selected, "-selected")
+        self._scroll_selected_into_view()
 
     async def _rebuild_list(self) -> None:
         try:

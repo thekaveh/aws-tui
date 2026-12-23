@@ -6,6 +6,7 @@ import asyncio
 from contextlib import suppress
 from functools import partial
 
+from reactivex.abc import DisposableBase
 from rich.cells import cell_len
 from rich.console import Group
 from rich.table import Table
@@ -26,12 +27,11 @@ from aws_tui.domain.preview_limits import (
     RAW_PREVIEW_BYTES,
 )
 from aws_tui.infra.redaction import redact_text
-from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.vm.chrome.quick_look_vm import QuickLookContent, QuickLookVM
 
 
-class QuickLook(HubSubscriberMixin, DeferredWorkerMixin, ModalScreen[None]):
+class QuickLook(DeferredWorkerMixin, ModalScreen[None]):
     """Quick Look modal; toggling never reloads the captured preview."""
 
     DEFAULT_CSS = """
@@ -51,7 +51,9 @@ class QuickLook(HubSubscriberMixin, DeferredWorkerMixin, ModalScreen[None]):
     def __init__(self, vm: QuickLookVM, *, hub: MessageHub[Message]) -> None:
         super().__init__()
         self._vm = vm
+        # Retained, not subscribed to: the modal binds to the VM's own Observable.
         self._hub = hub
+        self._vm_sub: DisposableBase | None = None
         self._generation = 0
         self._active = False
         self._result: PreviewResult | None = None
@@ -108,16 +110,12 @@ class QuickLook(HubSubscriberMixin, DeferredWorkerMixin, ModalScreen[None]):
 
     def on_mount(self) -> None:
         self._active = True
-        self.subscribe_to_vm(
-            hub=self._hub,
-            vm=self._vm,
-            property_names=("content", "is_open"),
-            on_property_changed=self._on_property_changed,
-        )
+        self._vm_sub = self._vm.on_property_changed.subscribe(on_next=self._on_property_changed)
         self._schedule_preview()
 
-    def _on_property_changed(self, _property: str) -> None:
-        self._schedule_preview()
+    def _on_property_changed(self, property_name: str) -> None:
+        if property_name in {"content", "is_open"}:
+            self._schedule_preview()
 
     def _invalidate_preview(self) -> None:
         # Invalidate first: cancellation may drain asynchronously or be suppressed.
@@ -253,7 +251,9 @@ class QuickLook(HubSubscriberMixin, DeferredWorkerMixin, ModalScreen[None]):
 
     async def on_unmount(self) -> None:
         self._active = False
-        self.unsubscribe_from_vm()
+        if self._vm_sub is not None:
+            self._vm_sub.dispose()
+            self._vm_sub = None
         self._invalidate_preview()
         # Keep worker handles until their engine finally blocks have drained.
         await asyncio.gather(
