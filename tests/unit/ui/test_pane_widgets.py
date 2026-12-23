@@ -2103,3 +2103,27 @@ async def test_name_column_fits_the_pane_width_without_a_resize_event(
     finally:
         vm.dispose()
         hub.dispose()
+
+
+async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later refresh, so the pane stopped repainting.
+    """
+    from textual.screen import ModalScreen
+
+    fs = _BrowseOmitFS(("/",))
+    await fs.mkdir(PathRef(("alpha",)))
+    holder: list[Any] = []
+    await _mount_browse_pane(fs, holder)
+    app = holder[0]
+    async with app.run_test(size=(120, 30)):
+        pane = app.query_one(Pane)
+        await wait_until(lambda: len(app.query(EntryRow)) == 1, what="rows mounted")
+        await wait_until(lambda: not pane._body_refresh_pending, what="first body refresh")
+        pane._body_refresh_pending = True  # its queued callback was lost
+
+        app.push_screen(ModalScreen[None]())
+        app.pop_screen()
+
+        await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")

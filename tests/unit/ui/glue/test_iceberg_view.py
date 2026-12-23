@@ -1318,3 +1318,24 @@ async def test_a_preview_column_with_brackets_shows_its_literal_name() -> None:
 
     assert "status[x]" in labels
     assert "a[/x]" in labels
+
+
+@pytest.mark.asyncio
+async def test_a_lost_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later refresh of the Iceberg view.
+    """
+    from textual.screen import ModalScreen
+
+    vm, _inspector = _build_vm(iceberg=True)
+    await vm.setup()
+    async with _GlueIcebergApp(vm).run_test() as pilot:
+        view = pilot.app.query_one(GlueIcebergView)
+        await wait_until(lambda: not view._refresh_pending, what="first refresh")
+        view._refresh_pending = True  # its queued callback was lost
+
+        pilot.app.push_screen(ModalScreen[None]())
+        pilot.app.pop_screen()
+
+        await wait_until(lambda: not view._refresh_pending, what="refresh queued again")

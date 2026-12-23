@@ -1125,6 +1125,51 @@ async def test_editor_and_execute_button_drive_the_query_vm() -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_is_enabled_again_when_the_view_repaints_before_the_command_settles() -> None:
+    """The VM publishes ``is_executing`` before the Run command clears its own flag.
+
+    A view refresh that runs between the two found the command still busy and
+    disabled Run. Only the command announced the later change, and the view did not
+    listen to it, so Run stayed disabled. This test runs every queued refresh at
+    once, so the last one lands at exactly that moment.
+    """
+
+    class PollFailureClient(PageClient):
+        async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+            if execution_id == "q-app-1":
+                raise ProviderUnreachableError("controlled polling failure")
+            return await super().get_query_execution(execution_id)
+
+    vm, _client = _build_vm(PollFailureClient())
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled for the seeded SQL")
+            view = app.query_one(AthenaQueryView)
+            # Every refresh the view queues during the run executes at once: the
+            # last one then lands while the command is still settling.
+            queue_refresh = view.call_after_refresh
+            view.call_after_refresh = lambda callback, *a, **k: callback(*a, **k) or True  # type: ignore[method-assign,func-returns-value]
+            try:
+                await vm.query.execute_command.execute_async()
+            finally:
+                view.call_after_refresh = queue_refresh  # type: ignore[method-assign]
+
+            assert vm.query.error_text
+            assert vm.query.execute_command.can_execute()
+            # Checked before anything else can repaint the view: a later, unrelated
+            # change used to hide the stuck button.
+            assert not run.disabled
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("recovery", ["stop", "rerun"])
 async def test_query_buttons_recover_owned_query_after_poll_failure(recovery: str) -> None:
     class PollFailureClient(PageClient):
@@ -2087,6 +2132,42 @@ async def test_results_refresh_when_activated_and_after_background_modal_changes
         await wait_until(lambda: table.row_count == 1, what="results refreshed after the modal")
         assert vm.results.selection is None
         assert calls == [("controls", None)]
+
+
+async def test_results_refresh_survives_a_dialog_that_closes_before_its_refresh_runs():
+    """A refresh queued under a dialog can go to that dialog's screen.
+
+    Textual drops a screen's queued callbacks when the screen closes first. The view
+    kept its pending flag set, so it never scheduled another refresh: the table
+    stopped repainting for good. This test drops every refresh the view queues
+    while the dialog is up, which is what Textual does to them in that case.
+    """
+    from textual.screen import ModalScreen
+
+    vm, _calls = await _loaded_result_controls_vm()
+    app = _AthenaApp(vm)
+    async with app.run_test() as pilot:
+        await vm.select_view("results")
+        table = app.query_one(DataTable)
+        await wait_until(lambda: table.row_count == 3, what="results populated")
+        view = app.query_one(AthenaResultsView)
+        await wait_until(lambda: not view._refresh_pending, what="first refresh ran")
+        dropped: list[object] = []
+        queue_refresh = view.call_after_refresh
+        view.call_after_refresh = lambda callback, *_a, **_k: dropped.append(callback) or True  # type: ignore[method-assign,func-returns-value]
+        modal = ModalScreen[None]()
+        app.push_screen(modal)
+        await wait_until(lambda: app.screen is modal, what="dialog shown")
+        vm.results.set_filter("tail")
+        await wait_until(lambda: bool(dropped), what="refresh queued under the dialog")
+        view.call_after_refresh = queue_refresh  # type: ignore[method-assign]
+
+        app.pop_screen()
+
+        await wait_until(lambda: table.row_count == 1, what="results repaint after the dialog")
+        vm.results.set_filter("")
+        await wait_until(lambda: table.row_count == 3, what="later changes still repaint")
+        await pilot.pause()
 
 
 @pytest.mark.parametrize("overlay", ["inspect", "filter"])
