@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -13,9 +12,6 @@ import pytest
 
 
 def api():
-    assert importlib.util.find_spec("aws_tui.infra.sql_authoring_store") is not None, (
-        "Bounded local SQL file storage is not implemented"
-    )
     return importlib.import_module("aws_tui.infra.sql_authoring_store")
 
 

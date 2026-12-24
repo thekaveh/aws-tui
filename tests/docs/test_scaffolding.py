@@ -141,10 +141,6 @@ jq() { echo UNEXPECTED_MERGE; return 0; }
     assert not (tmp_path / "merged-lifecycle.json").exists()
 
 
-def test_scripts_docs_package_imports():
-    import scripts.docs  # noqa: F401
-
-
 def test_pyyaml_available():
     import yaml
 

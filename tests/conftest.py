@@ -50,3 +50,22 @@ def _isolated_aws_environment(
         path = tmp_path / filename
         path.write_text("", encoding="utf-8")
         monkeypatch.setenv(variable, str(path))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_user_theme_files(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep themes independent of the developer's own theme files.
+
+    A ``ThemeStore()`` with default paths prefers a theme file in the user's
+    config folder and appends its ``theme.tcss`` overlay. Snapshot, theme and
+    whole-app tests build it that way, so a local ``themes/carbon.tcss`` changed
+    their CSS. The folder named here does not exist, so only built-in themes
+    load. Tests of user themes pass explicit paths.
+    """
+    from aws_tui.infra import theme_store
+
+    absent = tmp_path_factory.getbasetemp() / "no-user-config"
+    monkeypatch.setattr(theme_store, "_default_user_themes_dir", lambda: absent / "themes")
+    monkeypatch.setattr(theme_store, "_default_user_overlay", lambda: absent / "theme.tcss")

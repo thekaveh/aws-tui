@@ -389,3 +389,24 @@ class TestLoad:
         with pytest.raises(ThemeNotFound):
             store.load("race")
         assert replaced is True
+
+
+def test_tests_never_load_the_developers_own_theme_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local theme file or overlay changed the CSS of every default ``ThemeStore()``.
+
+    The suite-wide fixture in tests/conftest.py points the default user paths at a
+    folder that does not exist, whatever HOME and the platform config folder hold.
+    """
+    from aws_tui.infra import paths
+
+    user = tmp_path / "user-config"
+    (user / "themes").mkdir(parents=True)
+    (user / "themes" / "carbon.tcss").write_text("Screen { background: red; }\n")
+    (user / "theme.tcss").write_text("Screen { color: red; }\n")
+    monkeypatch.setattr(paths, "config_home", lambda: user)
+
+    store = ThemeStore()
+
+    assert store.load("carbon") == store.load_builtin("carbon")

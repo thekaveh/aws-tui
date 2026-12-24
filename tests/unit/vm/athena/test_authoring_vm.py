@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import importlib.util
 import subprocess
 import sys
 import textwrap
@@ -21,9 +20,6 @@ from tests.unit.vm.athena.test_query_vm import InMemoryAthena, make_query_vm
 
 
 def api():
-    assert importlib.util.find_spec("aws_tui.vm.athena.authoring_vm") is not None, (
-        "The authoring document owner is missing"
-    )
     return importlib.import_module("aws_tui.vm.athena.authoring_vm")
 
 

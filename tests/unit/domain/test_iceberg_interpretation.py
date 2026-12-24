@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -25,9 +24,6 @@ REF = TableRef("AwsDataCatalog", "db", "ice", "fixture", "eu-west-1")
 
 @pytest.fixture
 def interpretation():
-    assert importlib.util.find_spec("aws_tui.domain.iceberg_interpretation") is not None, (
-        "The loaded-metadata interpretation layer is missing"
-    )
     return importlib.import_module("aws_tui.domain.iceberg_interpretation")
 
 

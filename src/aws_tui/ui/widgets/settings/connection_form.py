@@ -559,32 +559,6 @@ class ConnectionFormInline(Widget):
         )
 
 
-# Keep the legacy helper exported so tests importing it still work;
-# implementation mirrors the validators supplied to the VMx FormVM builder.
-# Tests that import the function directly get
-# the standalone regex/URL behavior unchanged.
-def _validate_s3_form_value(field: str, value: str) -> str | None:
-    """Standalone validator preserved for tests that import it.
-
-    The widget supplies equivalent validators while constructing
-    :class:`S3ConnectionFormVM`. Tests that call this function against
-    arbitrary (field, value) pairs continue to work unchanged.
-    """
-    stripped = value.strip()
-    if field == "name":
-        return None if _NAME_RE.match(value) else "1-32 chars, alphanumeric + dash/underscore only"
-    if field == "endpoint_url":
-        if not stripped:
-            return "required"
-        error = validate_endpoint_url(value)
-        return None if error is None else error.removeprefix("is ")
-    if field == "session_token":
-        return None
-    if not stripped:
-        return "required"
-    return None
-
-
 __all__ = [
     "ConnectionFormCancelled",
     "ConnectionFormInline",

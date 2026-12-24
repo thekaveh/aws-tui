@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import threading
 from contextlib import asynccontextmanager
 
@@ -25,9 +24,6 @@ from tests.unit.vm.athena.test_page_vm import _accept_sql_replacement, make_page
 
 @asynccontextmanager
 async def mounted(tmp_path):
-    assert importlib.util.find_spec("aws_tui.ui.widgets.athena.authoring_dialogs") is not None, (
-        "SQL authoring controls are missing"
-    )
     fake = client()
     vm = make_page_vm(fake, sql_snippets=SqlSnippetStore(path=tmp_path / "snippets.json"))
     await vm.setup()

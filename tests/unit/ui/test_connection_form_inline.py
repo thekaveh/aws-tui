@@ -6,64 +6,68 @@ from pathlib import Path
 
 import pytest
 
-from aws_tui.ui.widgets.settings.connection_form import _validate_s3_form_value
+from aws_tui.ui.widgets.settings.connection_form import ConnectionFormInline
+
+
+def _error(field: str, value: str) -> str | None:
+    """Validate one field through the form's own view model, as the widget does."""
+    form = ConnectionFormInline._build_form_vm()
+    form.set_field(field, value)
+    return form.errors.get(field)
 
 
 def test_name_valid_simple() -> None:
-    assert _validate_s3_form_value("name", "minio-local") is None
+    assert _error("name", "minio-local") is None
 
 
 def test_name_invalid_empty() -> None:
-    assert _validate_s3_form_value("name", "") is not None
+    assert _error("name", "") is not None
 
 
 def test_name_invalid_chars() -> None:
-    assert _validate_s3_form_value("name", "has space") is not None
-    assert _validate_s3_form_value("name", "with/slash") is not None
+    assert _error("name", "has space") is not None
+    assert _error("name", "with/slash") is not None
 
 
 def test_name_invalid_too_long() -> None:
-    assert _validate_s3_form_value("name", "x" * 33) is not None
+    assert _error("name", "x" * 33) is not None
 
 
 def test_name_valid_max_length() -> None:
-    assert _validate_s3_form_value("name", "x" * 32) is None
+    assert _error("name", "x" * 32) is None
 
 
 def test_endpoint_url_valid() -> None:
-    assert _validate_s3_form_value("endpoint_url", "http://localhost:9000") is None
-    assert _validate_s3_form_value("endpoint_url", "https://minio.internal:443/path") is None
+    assert _error("endpoint_url", "http://localhost:9000") is None
+    assert _error("endpoint_url", "https://minio.internal:443/path") is None
 
 
 def test_endpoint_url_invalid() -> None:
-    assert _validate_s3_form_value("endpoint_url", "") is not None
-    assert _validate_s3_form_value("endpoint_url", "ftp://wrong") is not None
-    assert _validate_s3_form_value("endpoint_url", "no-scheme") is not None
-    assert _validate_s3_form_value("endpoint_url", "http://") is not None
-    assert _validate_s3_form_value("endpoint_url", "http://localhost:notaport") is not None
-    assert _validate_s3_form_value("endpoint_url", "http://localhost:99999") is not None
-    assert _validate_s3_form_value("endpoint_url", "https://user:pass@example.com") is not None
-    assert (
-        _validate_s3_form_value("endpoint_url", "https://example.com?X-Amz-Signature=sig")
-        is not None
-    )
-    assert _validate_s3_form_value("endpoint_url", "https://example.com#SECRETFRAG") is not None
+    assert _error("endpoint_url", "") is not None
+    assert _error("endpoint_url", "ftp://wrong") is not None
+    assert _error("endpoint_url", "no-scheme") is not None
+    assert _error("endpoint_url", "http://") is not None
+    assert _error("endpoint_url", "http://localhost:notaport") is not None
+    assert _error("endpoint_url", "http://localhost:99999") is not None
+    assert _error("endpoint_url", "https://user:pass@example.com") is not None
+    assert _error("endpoint_url", "https://example.com?X-Amz-Signature=sig") is not None
+    assert _error("endpoint_url", "https://example.com#SECRETFRAG") is not None
 
 
 @pytest.mark.parametrize("field", ["region", "access_key_id", "secret_access_key"])
 def test_required_field_rejects_empty(field: str) -> None:
-    assert _validate_s3_form_value(field, "") is not None
-    assert _validate_s3_form_value(field, "   ") is not None
+    assert _error(field, "") is not None
+    assert _error(field, "   ") is not None
 
 
 @pytest.mark.parametrize("field", ["region", "access_key_id", "secret_access_key"])
 def test_required_field_accepts_nonempty(field: str) -> None:
-    assert _validate_s3_form_value(field, "valid") is None
+    assert _error(field, "valid") is None
 
 
 @pytest.mark.parametrize("value", ["", "   ", "SESSION"])
 def test_session_token_is_optional(value: str) -> None:
-    assert _validate_s3_form_value("session_token", value) is None
+    assert _error("session_token", value) is None
 
 
 def test_construction_smoke() -> None:

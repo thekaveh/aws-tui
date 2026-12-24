@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
-import importlib.util
 from dataclasses import replace
 
 import pytest
@@ -23,9 +22,6 @@ CTX = QueryContext("fixture", "eu-west-1", "analytics", "catalog", "sales")
 
 
 def api():
-    assert importlib.util.find_spec("aws_tui.vm.athena.completion_vm") is not None, (
-        "Bounded completion controller is missing"
-    )
     return importlib.import_module("aws_tui.vm.athena.completion_vm")
 
 
