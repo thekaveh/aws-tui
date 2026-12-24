@@ -546,7 +546,9 @@ resume, multipart resume, or inference of prior success.
 validated owned history and interrupted metadata; corrupt, unowned and legacy
 artifacts are preserved. It does not remove source or destination bytes, delete
 remote multipart uploads, or cancel active transfers. Active operation metadata
-remains protected until the transfer settles.
+remains protected until the transfer settles. An interrupted overwrite whose
+backup no start has checked yet also stays, so that the next start can still
+restore the original ([4.4](#44-an-overwrite-that-stopped-halfway)).
 
 For S3 uploads interrupted outside aws-tui's normal cancel path, the
 [1-day MPU abort lifecycle rule](connections.md#6-recommended-1-day-mpu-abort-lifecycle-rule)

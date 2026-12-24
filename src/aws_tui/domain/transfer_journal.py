@@ -308,12 +308,17 @@ class TransferJournal:
         exclude_ids: frozenset[str] = frozenset(),
         exclude_interrupted: bool = False,
     ) -> None:
-        """Clear validated owned metadata only, preserving reserved operations."""
+        """Clear validated owned metadata only, preserving reserved operations.
+
+        A journal that still records an overwrite backup no start has dealt
+        with is kept: it is the pointer a later start uses to restore the
+        original file.
+        """
         with self._lock:
             self.history_store.clear(exclude_ids=exclude_ids)
             if not exclude_interrupted:
                 for path in self._dir.glob("*.jsonl"):
-                    if path.stem in exclude_ids:
+                    if path.stem in exclude_ids or self._backups_in(path):
                         continue
                     record = self._safe_state(path)
                     if record is not None and self._safe_state(path) == record:

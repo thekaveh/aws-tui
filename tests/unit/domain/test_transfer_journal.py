@@ -837,6 +837,31 @@ def test_a_recorded_overwrite_backup_keeps_the_journal_readable_and_settles(
     assert journal.load_history()[0].status == "failed"
 
 
+def test_clearing_history_keeps_a_journal_with_an_unchecked_overwrite_backup(
+    tmp_path: Path,
+) -> None:
+    """Clear must not delete the only pointer a later start uses to restore the original.
+
+    The restore runs at the next start and skips a backup whose owner is still alive,
+    or retries one that failed, so Clear can run while the backup is still unchecked.
+    """
+    journal = TransferJournal(base_dir=tmp_path)
+    pending, settled = safe_begin(journal), safe_begin(journal)
+    for tid, digit in ((pending, "0"), (settled, "1")):
+        journal.mark_attempted(tid)
+        journal.mark_backup(
+            tid, destination=f"/data/{digit}.csv", backup="/data/.aws-tui-backup-" + digit * 32
+        )
+    journal.mark_backup_checked(settled, backup="/data/.aws-tui-backup-" + "1" * 32, outcome="kept")
+
+    journal.clear_history()
+
+    [backup] = journal.interrupted_backups()
+    assert backup.transfer_id == pending
+    assert (tmp_path / f"{pending}.jsonl").exists()
+    assert not (tmp_path / f"{settled}.jsonl").exists()
+
+
 def test_backup_records_of_a_legacy_journal_are_found_too(tmp_path: Path) -> None:
     """Folder uploads and version transfers keep only a diagnostic journal; a backup matters there too."""
     journal = TransferJournal(base_dir=tmp_path)
