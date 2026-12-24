@@ -105,7 +105,7 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
         "Selection",
         service_ids=frozenset(("s3",)),
     ),
-    ActionSpec("app.themes", "Theme picker", "App"),
+    ActionSpec("app.themes", "Theme picker", "App", keywords=("themes",)),
     ActionSpec("app.transfer_history", "Transfer history and recovery", "App"),
     ActionSpec(
         "app.workspaces",
@@ -122,7 +122,7 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
         keywords=("watch", "jobs", "queries", "crawlers", "transfers"),
         key_source="unbound",
     ),
-    ActionSpec("app.cycle_theme", "Cycle theme", "App"),
+    ActionSpec("app.cycle_theme", "Cycle theme", "App", keywords=("next theme",)),
     ActionSpec(
         "app.swap_source",
         "Switch source",
@@ -149,6 +149,7 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
         "Next EMR application",
         "EMR Serverless",
         service_ids=frozenset(("emr-serverless",)),
+        keywords=("switch app",),
     ),
     ActionSpec(
         "glue.compare_tables", "Compare Glue tables", "Glue", service_ids=frozenset(("glue",))
@@ -331,7 +332,7 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
     ActionSpec("app.help", "Help", "App"),
     ActionSpec("app.quit", "Quit", "App"),
     ActionSpec("app.command_palette", "Command palette", "App"),
-    ActionSpec("pane.switch_focus", "Next focus target", "Navigation"),
+    ActionSpec("pane.switch_focus", "Next focus target", "Navigation", keywords=("switch pane",)),
     ActionSpec("pane.switch_focus_back", "Previous focus target", "Navigation"),
     ActionSpec("pane.move_up", "Move up", "Navigation"),
     ActionSpec("pane.move_down", "Move down", "Navigation"),
