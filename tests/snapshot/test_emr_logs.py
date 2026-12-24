@@ -301,7 +301,8 @@ def test_cloudwatch_compact_page_content(theme):
         "NAME",
         "ERROR CloudWatch demo failure",
         "CloudWatch: configured",
-        "filter: loaded data only",
+        # The narrow logs pane keeps the filter state ahead of the shortened hints.
+        "filter: loaded data only · on · f edit · F reset",
         "Start follow",
         "Stopped",
         "00:01:40 UTC",

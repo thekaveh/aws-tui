@@ -332,6 +332,27 @@ async def test_filter_row_uses_the_configured_filter_key() -> None:
         assert "ctrl+f edit" in str(pane.query_one("#logs-filter").render())
 
 
+@pytest.mark.parametrize(("mode", "indicator"), [("match", "on"), ("passthrough", "off")])
+async def test_narrow_filter_row_keeps_the_filter_state_after_the_caption(
+    mode: str, indicator: str
+) -> None:
+    """Under 75 cells the row dropped the active patterns or "off" altogether."""
+    from textual.widgets import Static
+
+    from aws_tui.domain.emr_logs import DEFAULT_LOG_FILTER, FilterMode, LogFilter
+
+    vm, hub, _fake = _make_vm()
+    vm.set_filter(LogFilter(DEFAULT_LOG_FILTER.patterns, mode=FilterMode(mode)))
+    app = _PaneApp(vm, hub)
+    async with app.run_test(size=(60, 24)) as pilot:
+        await pilot.pause()
+        pane = pilot.app.query_one(JobRunLogsPane)
+        assert pane.size.width < 75
+        text = str(pane.query_one("#logs-filter", Static).render())
+        assert text.startswith(f"filter: loaded data only · {indicator} · "), text
+        assert text.endswith("edit · F reset"), text
+
+
 async def test_left_and_right_select_exact_duplicate_kind_log_files() -> None:
     vm, hub, _fake = _make_vm()
     first = LogFile("logs/SPARK_EXECUTOR/1/stderr.gz", LogFileKind.EXECUTOR_STDERR)

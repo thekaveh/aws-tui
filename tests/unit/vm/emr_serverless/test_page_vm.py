@@ -1130,3 +1130,39 @@ async def test_backward_application_cycle_from_no_selection_lands_on_the_last_ap
     assert page.applications.selected_id == "a2"
     page.dispose()
     fake.dispose()
+
+
+@pytest.mark.asyncio
+async def test_runs_poll_keeps_a_selection_on_a_later_page_with_its_detail_and_logs() -> None:
+    """The poll cut the runs back to the first page, so the page selected the
+    newest run and moved the detail and logs away from the run the user chose."""
+    fake = _InMemoryEmr()
+    fake.page_size = 1
+    fake.add_application(app_id="a1", name="etl")
+    for run_id in ("r-old", "r-new"):
+        fake.add_job_run(application_id="a1", job_run_id=run_id, state=JobRunState.RUNNING)
+        fake.add_job_run_detail(
+            application_id="a1",
+            job_run_id=run_id,
+            s3_monitoring_log_uri=f"s3://logs/{run_id}/",
+        )
+    page, _ = _make(fake=fake)
+    try:
+        await page.setup()
+        await page.load_more_job_runs()
+        loaded = [run.job_run_id for run in page.job_runs.runs]
+        target = loaded[1]
+        await page.select_job_run(target)
+        assert page.job_run_logs.job_run_id == target
+
+        await page.refresh_job_runs()
+
+        assert [run.job_run_id for run in page.job_runs.runs] == loaded
+        assert page.job_runs.selected_id == target
+        assert page.job_run_detail.detail is not None
+        assert page.job_run_detail.detail.job_run_id == target
+        assert page.job_run_logs.job_run_id == target
+    finally:
+        await page.shutdown()
+        page.dispose()
+        fake.dispose()

@@ -124,8 +124,9 @@ class JobRunLogsPane(Widget, can_focus=True):
         margin: 0 1 0 0;
     }
     /* Filter row — sits between the file-chip row and the body so
-       the user always sees WHICH patterns are gating the lines and
-       how to edit / reset them. Single-line, ellipsizes on overflow.
+       the user always sees WHICH patterns are gating the lines (a
+       narrow pane shows whether the filter is on) and how to edit /
+       reset them. Single-line, ellipsizes on overflow.
        User feedback (post-PR-#92): "I don't see the keyword filters
        being applied to the log via grey mentioned anywhere or the
        ability to customize them". */
@@ -387,11 +388,14 @@ class JobRunLogsPane(Widget, can_focus=True):
 
     def _refresh_filter_row(self) -> None:
         """Render the always-visible filter affordance:
-        ``filter: <patterns…>  ·  <configured key> edit  ·  shift+f reset``. The
-        patterns list is comma-joined and ellipsized by the
+        ``filter: loaded data only · <configured key> edit · shift+f reset · <patterns…>``.
+        The patterns are joined with `` · `` and ellipsized by the
         text-overflow rule on ``.logs-filter-row``. In PASSTHROUGH
-        mode the label flips to ``filter: off`` so the user can
-        tell at a glance whether lines are being gated."""
+        mode the patterns flip to ``off`` so the user can tell at a
+        glance whether lines are being gated. Under 75 cells the reset
+        hint shortens to ``F`` and a compact ``on`` / ``off`` follows
+        the caption, ahead of the hints, so the ellipsis trims the
+        hints before the filter state."""
         try:
             row = self.query_one("#logs-filter", Static)
         except Exception:
@@ -399,16 +403,15 @@ class JobRunLogsPane(Widget, can_focus=True):
         f = self._vm.filter
         from aws_tui.domain.emr_logs import FilterMode
 
-        if f.mode is FilterMode.PASSTHROUGH or not f.patterns:
-            patterns_text = "off"
-        else:
-            patterns_text = " · ".join(f.patterns)
+        filtering = f.mode is not FilterMode.PASSTHROUGH and bool(f.patterns)
+        patterns_text = " · ".join(f.patterns) if filtering else "off"
         keys = self._keymap.resolve("emr.logs.filter")
         edit_hint = f" · {keys[0]} edit" if keys else ""
-        reset_hint = "shift+f" if self.size.width >= 75 else "F"
-        hint = f"{edit_hint} · {reset_hint} reset"
-        suffix = f" · {patterns_text}" if self.size.width >= 75 else ""
-        row.update(f"filter: loaded data only{hint}{suffix}")
+        if self.size.width >= 75:
+            row.update(f"filter: loaded data only{edit_hint} · shift+f reset · {patterns_text}")
+        else:
+            state = "on" if filtering else "off"
+            row.update(f"filter: loaded data only · {state}{edit_hint} · F reset")
 
     def on_resize(self) -> None:
         self._refresh_filter_row()

@@ -875,3 +875,77 @@ async def test_job_runs_vm_isolated_component_publishes_and_completes() -> None:
     vm.dispose()
     assert vm.status is ConstructionStatus.DISPOSED
     assert completed == [True]
+
+
+@pytest.mark.asyncio
+async def test_poll_keeps_pages_loaded_with_load_more_and_their_selection() -> None:
+    """Each poll cut the list back to its first page and cleared a selection beyond it."""
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(5):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.RUNNING)
+    vm.set_application("a1")
+    await vm.refresh()
+    await vm.load_more()
+    await vm.load_more()
+    loaded = [run.job_run_id for run in vm.runs]
+    assert len(loaded) == 5
+    vm.select_by_id(loaded[-1])
+    selected_row = vm._inner.current
+    try:
+        fake.add_job_run(
+            application_id="a1",
+            job_run_id="r-new",
+            state=JobRunState.RUNNING,
+            created_at=DEMO_NOW + timedelta(seconds=1),
+        )
+        with record_properties(vm) as events:
+            await vm.refresh()
+
+        assert [run.job_run_id for run in vm.runs] == ["r-new", *loaded]
+        assert vm.selected_id == loaded[-1]
+        assert vm._inner.current is selected_row
+        assert "selected_id" not in events
+        assert vm.state is PaneState.IDLE
+        assert vm.has_more is False
+    finally:
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_superseded_load_more_page_does_not_publish_into_the_new_list(monkeypatch) -> None:
+    """An application switch and back during a page read left the stale read to publish rows."""
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_application(app_id="b1", name="other")
+    fake.page_size = 1
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r2", state=JobRunState.SUCCESS)
+    vm.set_application("a1")
+    await vm.refresh()
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_list = fake.list_job_runs_page
+
+    async def blocked_list(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original_list(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "list_job_runs_page", blocked_list)
+    paging = asyncio.create_task(vm.load_more())
+    try:
+        await entered.wait()
+        vm.set_application("b1")
+        vm.set_application("a1")
+        with record_properties(vm) as events:
+            release.set()
+            await paging
+
+        assert events == []
+        assert vm.runs == ()
+        assert vm.state is PaneState.LOADING
+    finally:
+        release.set()
+        await asyncio.gather(paging, return_exceptions=True)
+        vm.dispose()

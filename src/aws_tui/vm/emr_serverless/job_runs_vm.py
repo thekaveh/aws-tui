@@ -214,13 +214,15 @@ class JobRunsVM(IsolatedComponentVM):
             await self._refresh_locked()
 
     async def _refresh_locked(self) -> None:
-        """Reset paging and fetch the first page of runs.
+        """Re-read the first page of runs, then the pages already loaded.
 
-        Wipes the accumulated cache + next-token, then drains one
-        boto page through :meth:`list_job_runs_page`. ``load_more``
-        is what walks subsequent pages — refresh is the "from
-        scratch" path triggered by application switch, manual ``r``,
-        or the periodic poller."""
+        An application switch arrives with an empty list, so it reads one
+        boto page through :meth:`list_job_runs_page`. A refresh of a loaded
+        list (manual ``r``, the periodic poller) replaces the list with the
+        fresh first page and then follows its continuation tokens until the
+        list again holds as many runs as before and the selected run. Pages
+        added with ``load_more`` and a selection on one of them survive the
+        poll; the rows are reconciled once, after the last page."""
         if self._application_id is None:
             self._clear_items()
             self._set_state(PaneState.EMPTY)
@@ -235,6 +237,7 @@ class JobRunsVM(IsolatedComponentVM):
         # groups, so ``exclusive=True`` does not protect against
         # cross-group interleaving.
         target_app_id = self._application_id
+        pager = self._pager
         self._set_state(PaneState.LOADING)
         self._has_more_suppressed = False
         self._paging_failure_state = None
@@ -242,9 +245,9 @@ class JobRunsVM(IsolatedComponentVM):
         self._pager_refresh_existing_count = len(prior_items)
         self._paging_identity = (target_app_id, None)
         try:
-            await self._pager.refresh_command.execute_async()
+            await pager.refresh_command.execute_async()
         except ProviderError as exc:
-            if self._application_id != target_app_id:
+            if not self._owns_paging(pager, target_app_id):
                 return  # target changed mid-flight; drop the stale error
             new_state, self._error_text = map_provider_error(exc)
             self._set_state(new_state)
@@ -255,7 +258,7 @@ class JobRunsVM(IsolatedComponentVM):
             # already has — without it the worker exception is
             # swallowed by Textual's run_worker and the runs pane
             # is permanently stuck on LOADING.
-            if self._application_id != target_app_id:
+            if not self._owns_paging(pager, target_app_id):
                 return
             self._error_text = redact_text(f"unexpected error: {exc}")
             report_unexpected_service_error(
@@ -265,16 +268,31 @@ class JobRunsVM(IsolatedComponentVM):
             return
         finally:
             self._paging_identity = None
-        if self._application_id != target_app_id:
+        # The rows are not reconciled yet, so the selection still names its row
+        # even when the fresh first page no longer holds it.
+        while (
+            self._owns_paging(pager, target_app_id)
+            and self.has_more
+            and (
+                len(self._items) < len(prior_items)
+                or (self.selected_id is not None and not self.has_loaded_run(self.selected_id))
+            )
+        ):
+            if not await self._append_page_locked(target_app_id):
+                break
+        if not self._owns_paging(pager, target_app_id):
             return  # target changed mid-flight; drop the stale response
 
         # An equal page may still carry a new token, which the pager retains.
-        if self._items != prior_items:
+        # A failed later page changes the load-more sentinel.
+        if self._items != prior_items or self._paging_failure_state is not None:
             self._reconcile_rows()
             self._notify("runs")
         # Success path — drop any error text carried forward from a
-        # prior failed poll (sibling parity with PaneVM._reload).
-        self._error_text = None
+        # prior failed poll (sibling parity with PaneVM._reload). A failed
+        # later page keeps its own text, as ``load_more`` does.
+        if self._paging_failure_state is None:
+            self._error_text = None
         # Provider emptiness is independent of the local state-filter projection.
         self._set_state(PaneState.IDLE if self._items else PaneState.EMPTY)
 
@@ -290,14 +308,31 @@ class JobRunsVM(IsolatedComponentVM):
         runs (no destructive reset on a paging failure)."""
         if self._application_id is None or not self.has_more:
             return
-        # Capture the app + token lineage before the await; concurrent
-        # refresh/application switches must not append stale pages.
+        # Capture the app and the pager before the await. An application
+        # switch replaces the pager, and its stale page or error must not land.
         target_app_id = self._application_id
-        target_token = self._pager.current_token
+        pager = self._pager
         prior_items = self._items
-        self._paging_identity = (target_app_id, target_token)
+        appended = await self._append_page_locked(target_app_id)
+        if not self._owns_paging(pager, target_app_id):
+            return  # pagination identity changed mid-flight; drop the stale response
+        if not appended or self._items == prior_items:
+            # A failed read drops the sentinel. An empty page or a stale no-op
+            # may still have changed the token.
+            self._notify("runs")
+            return
+        self._reconcile_rows()
+        self._notify("runs")
+
+    async def _append_page_locked(self, target_app_id: str) -> bool:
+        """Append the next page to the pager; return whether it was read.
+
+        The caller reconciles the rows. ``False`` means the read failed or
+        was superseded by an application switch."""
+        pager = self._pager
+        self._paging_identity = (target_app_id, pager.current_token)
         try:
-            await self._pager.load_more_command.execute_async()
+            await pager.load_more_command.execute_async()
         except ProviderError as exc:
             # load_more is APPEND-only — a failure on the next-page
             # fetch must NOT destroy the already-loaded rows by
@@ -310,15 +345,10 @@ class JobRunsVM(IsolatedComponentVM):
             # the token so the broken sentinel goes away. The user
             # can hit ``r`` to retry the whole list if they want
             # pagination back.
-            if (self._application_id, self._pager.current_token) != (
-                target_app_id,
-                target_token,
-            ):
-                return  # pagination identity changed mid-flight; drop the stale error
-            self._paging_failure_state, self._error_text = map_provider_error(exc)
-            self._has_more_suppressed = True
-            self._notify("runs")
-            return
+            if self._owns_paging(pager, target_app_id):
+                self._paging_failure_state, self._error_text = map_provider_error(exc)
+                self._has_more_suppressed = True
+            return False
         except Exception as exc:  # defensive
             # Non-ProviderError escape (botocore param-validation,
             # OSError from socket layer, programmer bug). Same
@@ -326,30 +356,23 @@ class JobRunsVM(IsolatedComponentVM):
             # it the worker exception is silently swallowed by
             # Textual's run_worker and PgDn appears to do nothing
             # with zero diagnostic.
-            if (self._application_id, self._pager.current_token) != (
-                target_app_id,
-                target_token,
-            ):
-                return
-            self._error_text = redact_text(f"unexpected error: {exc}")
-            report_unexpected_service_error(
-                self._hub, service="emr-serverless", operation="list_job_runs", error=exc
-            )
-            self._paging_failure_state = PaneState.ERROR
-            self._has_more_suppressed = True
-            self._notify("runs")
-            return
+            if self._owns_paging(pager, target_app_id):
+                self._error_text = redact_text(f"unexpected error: {exc}")
+                report_unexpected_service_error(
+                    self._hub, service="emr-serverless", operation="list_job_runs", error=exc
+                )
+                self._paging_failure_state = PaneState.ERROR
+                self._has_more_suppressed = True
+            return False
         finally:
             self._paging_identity = None
-        if (self._application_id, target_token) != (target_app_id, target_token):
-            return  # pagination identity changed mid-flight; drop the stale response
-        if self._items == prior_items:
-            # Server returned an empty page or a stale no-op; just refresh the
-            # sentinel if the token changed.
-            self._notify("runs")
-            return
-        self._reconcile_rows()
-        self._notify("runs")
+        return self._owns_paging(pager, target_app_id)
+
+    def _owns_paging(
+        self, pager: BoundedTokenPagedComposition[JobRunSummary, str], app_id: str
+    ) -> bool:
+        """Whether ``pager`` still holds the list of ``app_id``."""
+        return self._pager is pager and self._application_id == app_id
 
     def has_active_runs(self) -> bool:
         """Used by the page-VM poller to choose between the active
