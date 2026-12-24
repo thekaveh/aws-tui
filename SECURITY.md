@@ -33,7 +33,7 @@ libraries should be filed with those projects.
 
 The in-TUI Settings form stores secrets in the OS keychain through the Python
 `keyring` library and persists only a `keychain:` reference in
-`<config-dir>/config.toml` (see `docs/platforms.md` for the exact OS path). Credential updates write to the inactive one of two bounded revision services before the configuration reference changes. Thus, the previous committed credentials remain available if persistence fails.
+`<config-dir>/config.toml` (see [Supported Platforms](docs/platforms.md#1-quick-reference) for the exact OS path). Credential updates write to the inactive one of two bounded revision services before the configuration reference changes. Thus, the previous committed credentials remain available if persistence fails.
 
 Hand-authored
 `credentials = "static"` entries

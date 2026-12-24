@@ -11,6 +11,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Changed
 
+- Maintenance: tests no longer read the theme files of the user who runs them; the generated MkDocs configuration fails a strict build on an unrecognized relative link; the install guide says where to get `uv` and how to update it; the unused `AthenaPageVM.refresh_for_credential_recovery` is removed.
 - Dependency updates: reactivex 6.1.2 (the declared range now admits 6.x), docutils 0.23.1, which closes two security alerts, mkdocs-material 9.8.3 and pyyaml 6.0.5. The Pages and release workflows use `actions/upload-pages-artifact` 5.0.1 and `peter-evans/create-pull-request` 8.1.4.
 - Maintenance: the layer check also catches a banned module imported by name (`from aws_tui.infra import aws_session`), runs without syncing the development environment, and runs once per CI gate instead of twice. The release workflow loses its unused tag-push branches.
 - Opening another folder while a listing is still loading now stops the older listing call instead of letting it run to the end (#620). A cancelled listing still waits until the provider call has ended.
@@ -36,7 +37,23 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
-- A view no longer stops repainting for good after a dialog that closed very quickly. A refresh queued while the dialog was open went to the dialog's screen, Textual dropped it when the dialog closed, and the view then waited for it forever. This could freeze the Athena results, a file pane, the Glue Iceberg view or the EMR log body until restart.
+- Leaving the Athena page while its export dialog is open no longer ends aws-tui with `NoMatches`. A refresh of the dialog that was queued before could run while the dialog was being removed.
+- The command palette finds **Execute Athena query** and **Cancel Athena query** when you type `run` or `stop`, the names the buttons and the Commands legend use.
+- During first run, the connection list stays disabled while a selection checks its credentials. Before, the list was rebuilt enabled, so a second click started a second check.
+- The EMR job-run detail header shows the arrow glyph for SUBMITTED, SCHEDULED and QUEUED runs, as the runs list does. Before, it showed `?`.
+- S3 file-manager and EMR Serverless requests carry the `aws-tui/<version>` user agent, as Athena and Glue requests already did, so CloudTrail and S3 access logs can attribute them.
+- **Clear history** keeps an interrupted overwrite whose backup no start has checked yet, so the next start can still restore the original file. Before, Clear deleted that record, and the original stayed only in the hidden `.aws-tui-backup-<id>` entry.
+- Editing an S3-compatible connection whose keys cannot be read no longer ends aws-tui. The pane keeps its current source, and a notice says that authentication is required. Before, the app exited, and the other pane was not reloaded.
+- Up and Down now move the focused list or scroll area of a dialog that has no keys of its own, for example the SQL authoring choices, the move review paths, the EMR clone review and the EMR dashboard. In **Workspaces**, Up and Down move the list highlight while you type a name. Before, the keys did nothing.
+- `Enter` in a field of the EMR **Clone** or **New job** dialog opens the review, as the EMR guide says. Before, it showed "Review the clone before submitting".
+- With `pane.switch_focus` mapped to another key, `Tab` in the Athena query controls reaches the **Reuse** button and leaves it again. Before, Tab skipped Reuse, and on Reuse it did nothing.
+- A Glue or Athena page whose loading a rejected source change interrupted now finishes loading. Before, it could stay at "loading" until a manual refresh.
+- An Athena `SHOW` or `DESCRIBE` result keeps a first row that equals the column name, for example `SHOW COLUMNS` on a table whose first column is named `field`. Before, that row was dropped as if it were a header.
+- After a CloudWatch read fails and a later reload finds no log stream, the EMR logs pane no longer shows the old error as the reason.
+- When a fatal error causes more errors while aws-tui closes, the crash summary and the dump path that aws-tui prints name the first error. Before, they named the last one.
+- The transfers box, the Athena workgroup cutoff and the EMR logs status name byte sizes in binary units (KiB, MiB, GiB), which match their 1024-based values. Before, the transfers box showed `kB` and `MB`.
+- A save of the SQL snippet library or the workspace library that was killed no longer leaves its stage file behind for good: on macOS and Linux, the next save removes stages whose writer has exited. A save also flushes the folder, so the new file survives a crash.
+- A view no longer stops repainting for good after a dialog that closed very quickly. A refresh queued while the dialog was open went to the dialog's screen, Textual dropped it when the dialog closed, and the view then waited for it forever. This could freeze the Athena results, a file pane, the Glue Iceberg view, the EMR log body, the Commands legend or the transfers box until restart. The legend then kept the commands of the previous service, and running transfers did not appear.
 - After an Athena query fails while aws-tui polls its status, **Run** no longer can stay disabled. The page repainted just before the Run command had settled, and nothing repainted it again.
 - A delete of more than 1,000 selected entries now says that delete batches support at most 1,000 entries. Before, the message named copy and move batches.
 - Scrollbars now use the theme's colours everywhere: the track takes `$bg-elev` and the thumb `$text-dim`. Before, most scroll areas, such as the Help dialog, Settings and the Athena and Glue pages, showed Textual's own dark blue scrollbar, also in the light themes. The few dialogs that had theme scrollbars used `$rule-dim` for the thumb, which is invisible in gruvbox-dark.
@@ -177,7 +194,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - After restoring an Athena draft, focus returns to the editor even when the editor is briefly not focusable; it no longer stays on the drafts control.
 - Seeded demo objects list, download, and preview at their declared sizes, not the 4 KiB stored pad.
 - A SQL authoring message such as a format result no longer stays on the Athena status line after the editor text changes, so the query state shows.
-- A config, SQL or export save that was killed mid-write leaves a staging file; the next save of the same file removes it once its writer has exited.
+- A config, SQL or export save that was killed mid-write leaves a staging file; on macOS and Linux, the next save of the same file removes it once its writer has exited.
 - Sending Athena results to S3 is refused, with a notice, when the Athena page cannot be captured; it no longer starts a handoff without a rollback.
 - A copy that reached its destination before its cancel took effect is recorded as completed in transfer history; the live row still shows cancelled.
 - A folder whose S3 listing has a prefix with an empty path component lists its other entries and names the omitted prefix in a notice, instead of showing an error. Copy, move and delete still refuse such a tree.

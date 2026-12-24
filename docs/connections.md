@@ -157,13 +157,11 @@ For each SSO-backed AWS connection, aws-tui checks the cached SSO token
   60-second margin.
 - The result is `connected`, `expired` or `missing`.
 
-For non-SSO AWS profiles with no `sso_session` / `sso_start_url`, the offline
-probe returns `connected`; live boto calls then validate shared credentials,
-`credential_process`, env, or role-backed credentials.
-
 SSO-backed profiles use local AWS config and SSO cache reads only; no AWS
-network call. Non-SSO profiles return `connected` from the offline probe and
-are validated by the live boto path.
+network call. For non-SSO AWS profiles with no `sso_session` /
+`sso_start_url`, the offline probe returns `connected`; live boto calls then
+validate shared credentials, `credential_process`, env, or role-backed
+credentials.
 
 ### 3.1. Recovering credentials without relaunching
 
@@ -275,16 +273,17 @@ intentionally do not consult or mutate the S3 pane reachability set. Athena
 follows the same rule.
 
 Authentication and service API failures remain visible in the mounted service
-instead of filtering or removing the connection from that source ring.
+instead of filtering or removing the connection from that source ring. Only
+connection-level S3 pane failures mark a connection unreachable.
 
 The bordered EMR, Glue, and Athena picker displays an exact selectable source
 as `connection-name · profile · region`, omitting `profile` when it matches
 the connection name. EMR application selection plus Glue and Athena view/resource selections are scoped to service, connection name, and region. Switching back may restore a still-valid identifier without crossing account or regional boundaries. Use **`Shift+A`** to cycle EMR applications;
 **`Shift+S`** always switches the service source.
 
-Resolver order remains explicit `[connections.*]` entries first, followed by
-auto-discovered AWS profiles whose names do not collide. Source cycling follows
-that resolver order without alphabetical resorting. A Glue table's S3,
+Source cycling follows the resolver order of
+[section 4](#4-switching-between-connections-at-runtime) without alphabetical
+resorting. A Glue table's S3,
 Athena, or Iceberg handoff is stricter. The handoff carries the catalog,
 database, table, connection name and region. The app opens that exact
 connection name and requires its region to match.
@@ -295,9 +294,7 @@ Athena is AWS-only: it never participates in an S3-compatible source ring. Its w
 scoped to the active connection name and region. Switching source cancels local loaders and result fetches and requests cancellation for any app-owned active Athena query. It awaits page shutdown before disposing the old Athena page and mounting a fresh page.
 
 No old-profile rows are retained while
-the new source loads. Resolver order is
-unchanged: explicit `[connections.*]` entries first, then non-colliding
-auto-discovered AWS profiles, and `Shift+S` follows that order.
+the new source loads.
 
 Glue's Iceberg metadata requests use an Athena workgroup from the same
 connection name and region. A remembered workgroup is revalidated against the
@@ -307,9 +304,6 @@ database, table, snapshot, metadata rows, query history, results, and S3
 artifacts never cross a connection/region scope. `demo-dev`, `demo-prod`, and
 `demo-shared` intentionally contain disjoint Iceberg datasets to exercise this
 isolation.
-
-An access failure from a service API, such as EMR Serverless, Glue, or Athena `AccessDenied`, is service-scoped. It remains visible in that service page. It does not mark the connection unreachable or remove it from the source cycle. A connection is
-only marked unreachable by connection-level S3 pane failures.
 
 ## 5. Provider Configuration Patterns
 aws-tui enforces only the connection fields it passes to botocore: an HTTP(S)

@@ -205,6 +205,14 @@ markdown_extensions:
   - pymdownx.keys
   - toc:
       permalink: true
+# Without these keys MkDocs reports an omitted page, a broken anchor or an
+# unrecognized relative link only at INFO, which ``--strict`` does not fail.
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    unrecognized_links: warn
 nav:
 {nav}"""
 

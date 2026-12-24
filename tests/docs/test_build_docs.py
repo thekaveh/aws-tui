@@ -142,6 +142,18 @@ def test_render_mkdocs_yml_has_nav_and_no_repo_url(tmp_path):
     assert "cdn.jsdelivr.net" not in text
 
 
+def test_render_mkdocs_yml_makes_strict_builds_fail_on_bad_links(tmp_path):
+    """A broken anchor or an unrecognized relative link was only an INFO line."""
+    import yaml
+
+    m, _ = _fixture(tmp_path)
+    config = yaml.safe_load(render_mkdocs_yml(m))
+    assert config["validation"] == {
+        "nav": {"omitted_files": "warn"},
+        "links": {"anchors": "warn", "unrecognized_links": "warn"},
+    }
+
+
 def test_build_check_is_deterministic(tmp_path):
     _m, root = _fixture(tmp_path)
     (root / "docs" / "manifest.yaml").write_text(_manifest_yaml())
