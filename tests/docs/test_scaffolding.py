@@ -3,11 +3,15 @@
 import ast
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
+import botocore.session
 import pytest
 import yaml
+from botocore import xform_name
+from botocore.validate import validate_parameters
 
 from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
 from aws_tui.ui.widgets.glue.iceberg_view import _VIEW_LABELS as _ICEBERG_TAB_LABELS
@@ -139,6 +143,98 @@ jq() { echo UNEXPECTED_MERGE; return 0; }
     assert "UNEXPECTED" not in result.stdout
     assert (tmp_path / "current-lifecycle.json").read_text() == ""
     assert not (tmp_path / "merged-lifecycle.json").exists()
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="The lifecycle recipe merges with jq")
+def test_lifecycle_recipe_puts_only_rules_and_keeps_the_minimum_object_size(
+    tmp_path: Path,
+) -> None:
+    """The get output carries ``TransitionDefaultMinimumObjectSize`` next to ``Rules``.
+
+    That value comes from a response header. The put document accepts only
+    ``Rules``, so the recipe must leave the key out of the document and send
+    it back as its own option: dropping it would reset a
+    ``varies_by_storage_class`` bucket to the default.
+    """
+    section = _read("docs/connections.md").split(
+        "## 6. Recommended 1-Day MPU Abort Lifecycle Rule", 1
+    )[1]
+    recipe = _fenced_blocks(section, "bash")[0].replace("<name>", "test-bucket")
+    expire_logs = {
+        "ID": "expire-logs",
+        "Status": "Enabled",
+        "Filter": {"Prefix": "logs/"},
+        "Expiration": {"Days": 30},
+    }
+    (tmp_path / "get-response.json").write_text(
+        json.dumps(
+            {
+                "TransitionDefaultMinimumObjectSize": "varies_by_storage_class",
+                "Rules": [
+                    expire_logs,
+                    {
+                        "ID": "abort-incomplete-mpu",
+                        "Status": "Enabled",
+                        "Filter": {},
+                        "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+                    },
+                ],
+            }
+        )
+    )
+    stubs = """
+aws() {
+    case "$*" in
+        *get-bucket-lifecycle-configuration*) cat get-response.json; return 0 ;;
+        *put-bucket-lifecycle-configuration*) printf '%s\\n' "$@" > put-args.txt; return 0 ;;
+        *) echo UNEXPECTED_AWS_CALL; return 1 ;;
+    esac
+}
+"""
+    result = subprocess.run(
+        ["bash"],
+        input=stubs + recipe,
+        text=True,
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "UNEXPECTED" not in result.stdout
+
+    put_args = (tmp_path / "put-args.txt").read_text().splitlines()
+    assert put_args[:2] == ["s3api", "put-bucket-lifecycle-configuration"]
+    operation = (
+        botocore.session.get_session()
+        .get_service_model("s3")
+        .operation_model("PutBucketLifecycleConfiguration")
+    )
+    members_by_option = {
+        f"--{xform_name(name, '-')}": name for name in operation.input_shape.members
+    }
+    options = iter(put_args[2:])
+    params: dict[str, object] = {}
+    for option in options:
+        value = next(options)
+        if value.startswith("file://"):
+            value = json.loads((tmp_path / value.removeprefix("file://")).read_text())
+        params[members_by_option[option]] = value
+    # Raises ParamValidationError for any key that the put does not accept.
+    validate_parameters(params, operation.input_shape)
+
+    assert params["Bucket"] == "test-bucket"
+    assert params["TransitionDefaultMinimumObjectSize"] == "varies_by_storage_class"
+    assert params["LifecycleConfiguration"] == {
+        "Rules": [
+            expire_logs,
+            {
+                "ID": "abort-incomplete-mpu",
+                "Status": "Enabled",
+                "Filter": {},
+                "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1},
+            },
+        ]
+    }
 
 
 def test_pyyaml_available():

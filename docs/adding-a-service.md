@@ -12,7 +12,7 @@
 
 aws-tui's service-plugin spine keeps service construction additive: a
 new folder under `src/aws_tui/services/<name>/` and one registration
-call in `composition.py`. Today the app shell still owns the view factory. Non-`DualPane` services also need an explicit route in `AwsTuiApp._mount_initial_service_view` / `_mount_service_view` until the planned service-owned view-factory contract lands.
+call in `composition.py`. The app shell is not additive yet. It still owns the view factory. Non-`DualPane` services also need an explicit route in `AwsTuiApp._mount_initial_service_view` / `_mount_service_view` until the planned service-owned view-factory contract lands. Workspaces, bookmarks, credential recovery and default focus also match service IDs in fixed tables. Step 5 in §2 lists them.
 
 ## 1. The `Service` protocol
 Declared in `src/aws_tui/vm/services_protocol.py`, re-exported from
@@ -97,7 +97,28 @@ needs a `construct → destruct → dispose` surface.
    `AthenaPage`, and `s3` to `DualPane`. Add the matching widget factory branch and pass
    it from both app mount paths.
 
-5. **Reuse existing VM families** where possible:
+5. **Add the service ID to the app-shell routes.** These functions match
+   service IDs in fixed tables and branches. Without a route, the feature
+   fails for the new service:
+
+    - `SELECTORS` and `SERVICES` in `domain/navigation_workspace.py`.
+      `NavigationTarget` and `Workspace` reject a service ID that is not in
+      them, so saving a workspace or a bookmark raises
+      `WorkspaceError("invalid")`.
+    - The page-VM map in `capture_workspace` and the service map in
+      `_navigation_service` (`workspace_restore.py`), and the page-VM map in
+      `resolve_service_target` (`vm/workspace_navigation.py`). Without them,
+      capture and restore also raise `WorkspaceError("invalid")`.
+    - `AwsTuiApp._refresh_source_for_credential_recovery` and
+      `AwsTuiApp._stage_service_credential_recovery` in `app.py`. Without a
+      branch, **Retry active source credentials** shows "No open pane uses
+      this source; reopen it to retry."
+    - `AwsTuiApp.focus_active_service_pane` in `app.py`. Without a branch,
+      Enter on the service's rail row does not focus the page's default pane.
+    - Optional: `_prepare` in `overview_navigation.py`, for a service with
+      scoped-overview entries. Without a branch, its entries are unavailable.
+
+6. **Reuse existing VM families** where possible:
     - For storage-like services (lists with hierarchy), the file-manager VMs in `vm/file_manager/` work as-is. Write a new `FileSystemProvider` and reuse `PaneVM` + `DualPaneVM`. See `src/aws_tui/domain/filesystem.py` for the protocol, and §3 / §4 of the original design spec (`docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository) for the architectural shape.
     - For flat resource lists (EC2 instances, IAM users): write a new
       `ListPaneVM` under `vm/<service>/` and a corresponding widget
@@ -113,7 +134,7 @@ needs a `construct → destruct → dispose` surface.
       Extend `FocusCoordinatorVM` instead of creating another focus authority.
       Add an enclosing context frame only when multiple dependent controls form one coherent region. A standalone source control does not require a second frame.
 
-6. **Layer rules.** Services live one layer above domain, so they may
+7. **Layer rules.** Services live one layer above domain, so they may
     import from `domain/`, `infra/`, and the public VM surface
     (`vm/services_protocol.py`, `vm/messages.py`, and the file-manager
     VMs in `vm/file_manager/` for storage-like services that reuse
@@ -121,16 +142,16 @@ needs a `construct → destruct → dispose` surface.
     widget imports) and Textual itself — enforced by
     `scripts/check-layers.sh`. See §3 below for the full cheat-sheet.
 
-7. **Tests.** Add unit tests under `tests/unit/services/<name>/` and,
+8. **Tests.** Add unit tests under `tests/unit/services/<name>/` and,
     if your service touches AWS, integration tests under
     `tests/integration/test_<name>_*.py`. Use a modeled fake for deterministic
     behavior and a vendor container only where an independent implementation
     materially strengthens the contract.
 
-8. **Update docs.** Add any vendor / API quirks to
+9. **Update docs.** Add any vendor / API quirks to
    `docs/connections.md`. Update the README's features list.
 
-9. **Commands, palette, and cross-service state.** Declare service-specific
+10. **Commands, palette, and cross-service state.** Declare service-specific
    action IDs in `HintLegendVM`, including compact labels, complete shortcut /
    effect / execution / prerequisite tooltip metadata, and deterministic
    fitting priorities. The Commands pane remains one content row; reserve the

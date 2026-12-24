@@ -42,9 +42,10 @@ continue through the six page slots in either direction.
 Independent pollers refresh applications, runs, and active-run detail, with a
 slower cadence when no run is active and terminal-state suppression for
 detail. Application discovery requests at most 50 records per page and fails
-closed above 100 pages or 1,000 applications. The retained bulk job-run helper
-also requests at most 50 rows per page and stops above 100 pages. `r` refreshes
-the focused surface.
+closed above 100 pages or 1,000 applications. The runs list loads 50 runs per
+page. Load more adds pages up to 1,000 runs. At that limit, the last row shows
+`Showing first N runs · safety limit` instead of Load more. `r` refreshes the
+focused surface.
 
 Applications refresh every 60 seconds. Runs refresh every 60 seconds while
 active, or every sixth tick when none are active. Selected nonterminal run

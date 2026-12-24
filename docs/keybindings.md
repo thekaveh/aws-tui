@@ -128,7 +128,7 @@ first.
 | State filter chips | `1` `2` `3` `4` `5` | Multi-select toggles, one chip per state in this key order: `SUCCESS` / `RUNNING` / `PENDING` / `FAILED` / `CANCELLED`. The transient pre-terminal states `SUBMITTED` / `SCHEDULED` / `QUEUED` / `CANCELLING` are NOT chip-filterable — they always render (they're members of the initial all-on default filter set and have no toggle key). |
 | Cursor up / down | `↑` `↓` (also `k` / `j`) | Moves the LEFT-pane row cursor; master-detail follows the cursor (the RIGHT pane re-loads on every cursor move, not only on `Enter`). |
 | Scroll run details | `↑` / `↓`, `k` / `j`, `PageUp` / `PageDown`, `Home` / `End` | Focus detail with `Tab` from runs. Scroll lines, pages, or to the content boundaries without changing the selected run. |
-| Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. |
+| Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. Disabled at the list end or 1,000-run cap; at the cap, the last row shows **safety limit**. |
 | Select run (explicit) | `Enter` | Re-emits `RunSelected` for the cursor row. |
 | Refresh | `r` | Forces an immediate poll on the active pane (runs if LEFT focused on the runs list, detail if RIGHT focused). |
 | Open EMR dashboard | `U` (`Shift+U`) | `emr.dashboard.open`: review the selected Spark/Hive run and options, then choose Open or Copy. |
@@ -340,6 +340,13 @@ These actions always let a focused text field have their key: `app.quit`,
 Text fields use `ctrl+a`, `ctrl+c`, `ctrl+d`, `ctrl+e`, `ctrl+k`, `ctrl+u`,
 `ctrl+v`, `ctrl+w`, `ctrl+x`, `ctrl+y` and `ctrl+z` for editing. Do not move
 an action to one of these keys. The field would lose that editing command.
+
+The default map already binds `ctrl+k` to `app.command_palette`. `Ctrl+K`
+opens the palette from a text field, and the field does not receive its
+`ctrl+k` edit (delete to the end of the line). This is the default way to open
+the palette while a text field has focus: `:` goes into the field as text. To
+give `ctrl+k` back to text fields, bind the palette to `:` alone:
+`"app.command_palette" = ":"`. Then open the palette from outside the field.
 
 S3 object details defaults to `Ctrl+O`. To keep `Ctrl+O` for another action,
 move object details to a key that text fields do not use. For example, set

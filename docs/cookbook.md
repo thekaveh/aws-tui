@@ -445,6 +445,11 @@ For a fallback list (try `Ctrl+K` first, fall back to `:`):
 "app.command_palette" = ["Ctrl+K", ":"]
 ```
 
+`Ctrl+K` is also a text-field editing key. With this binding, the palette takes
+`Ctrl+K` from a focused text field, and the field loses that edit. To keep the
+edit, bind the palette to `:` alone. See
+[Keybindings](keybindings.md#2-customizing).
+
 ### 3.1. Disable a default binding
 Set the action to an empty list:
 

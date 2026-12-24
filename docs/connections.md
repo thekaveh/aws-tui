@@ -328,7 +328,7 @@ current rules and add this one. Review the merged result. Then put the merged do
 # 1. Fetch the current rules. Only a bucket with no lifecycle configuration
 #    (NoSuchLifecycleConfiguration) may start from an empty rule list; any
 #    other failure aborts so an auth or network error cannot masquerade as
-#    "no rules" and wipe the bucket's policies in step 3. Run these steps as
+#    "no rules" and wipe the bucket's policies in step 4. Run these steps as
 #    a script. `exit 1` stops execution on other failures.
 if ! aws s3api get-bucket-lifecycle-configuration --bucket <name> \
         > current-lifecycle.json 2> get-lifecycle.err; then
@@ -339,17 +339,30 @@ fi
 
 # 2. Append the abort rule to the existing Rules array. jq keeps every
 #    other rule intact and replaces a previous abort-incomplete-mpu rule, so
-#    the step is safe to rerun.
-jq '.Rules |= (map(select(.ID != "abort-incomplete-mpu")) + [{
+#    the step is safe to rerun. The merged document holds only Rules: the
+#    put rejects the other key that the get output can carry,
+#    TransitionDefaultMinimumObjectSize.
+jq '{Rules: (.Rules | map(select(.ID != "abort-incomplete-mpu")) + [{
       "ID": "abort-incomplete-mpu",
       "Status": "Enabled",
       "Filter": {},
       "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
-    }])' current-lifecycle.json > merged-lifecycle.json || exit 1
+    }])}' current-lifecycle.json > merged-lifecycle.json || exit 1
 
-# 3. Review merged-lifecycle.json, then apply the merged document.
+# 3. Keep the bucket's TransitionDefaultMinimumObjectSize. The put sets it
+#    with its own option. Without the option, the put resets it to the
+#    default.
+size_args=()
+min_size=$(jq -r '.TransitionDefaultMinimumObjectSize // empty' \
+    current-lifecycle.json) || exit 1
+if [ -n "$min_size" ]; then
+    size_args=(--transition-default-minimum-object-size "$min_size")
+fi
+
+# 4. Review merged-lifecycle.json, then apply the merged document.
 aws s3api put-bucket-lifecycle-configuration \
-    --bucket <name> --lifecycle-configuration file://merged-lifecycle.json
+    --bucket <name> --lifecycle-configuration file://merged-lifecycle.json \
+    "${size_args[@]}"
 ```
 
 For a bucket with no existing rules the merged document is exactly:
