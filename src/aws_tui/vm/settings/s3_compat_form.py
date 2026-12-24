@@ -30,16 +30,5 @@ class S3CompatForm:
             f"force_path_style={self.force_path_style!r}, verify_tls={self.verify_tls!r})"
         )
 
-    def is_valid(self) -> bool:
-        return all(
-            (
-                self.name.strip(),
-                self.endpoint_url.strip(),
-                self.region.strip(),
-                self.access_key_id.strip(),
-                self.secret_access_key.strip(),
-            )
-        )
-
 
 __all__ = ["S3CompatForm"]

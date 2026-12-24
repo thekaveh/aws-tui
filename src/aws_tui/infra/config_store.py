@@ -707,8 +707,8 @@ class ConfigStore:
             # Catching BaseException (rather than Exception) is
             # intentional: KeyboardInterrupt and SystemExit must also
             # trigger tempfile cleanup before we re-raise, otherwise a
-            # Ctrl-C mid-write leaves a stray ``config.toml.XXXX`` on
-            # disk. We always re-raise — this is cleanup-then-propagate,
+            # Ctrl-C mid-write leaves a stray ``.config-<pid>-XXXX.toml.tmp``
+            # on disk. We always re-raise — this is cleanup-then-propagate,
             # not error swallowing.
             with contextlib.suppress(FileNotFoundError):
                 tmp_path.unlink()

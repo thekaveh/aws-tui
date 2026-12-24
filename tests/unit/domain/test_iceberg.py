@@ -935,7 +935,7 @@ async def test_partition_queries_reject_a_table_outside_the_active_context(
     `_inspect`'s identical `_validate_table` call IS covered, so the protection
     looked tested. Deleting the one in `_partition_result` left the whole repo
     suite green while a foreign `TableRef` built and submitted
-    `SELECT * FROM "OtherCatalog"."finance"."payroll$partitions" LIMIT 500`
+    `SELECT * FROM "AwsDataCatalog"."finance"."payroll$partitions" LIMIT 501`
     through the CURRENT connection's workgroup — reading another catalog's
     metadata under this connection's credentials.
     """
