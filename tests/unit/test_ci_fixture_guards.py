@@ -4,7 +4,12 @@ import threading
 
 import pytest
 
-from tests.integration.conftest import _s3_compat_unavailable, _start_s3mock_or_unavailable
+from tests.integration.conftest import (
+    _S3MOCK_IMAGE,
+    _s3_compat_unavailable,
+    _s3mock_container,
+    _start_s3mock_or_unavailable,
+)
 from tests.unit.domain.conftest import _start_moto_server
 
 
@@ -50,6 +55,26 @@ def test_failed_s3mock_startup_stops_partial_container(
         _start_s3mock_or_unavailable(container)
 
     assert container.stopped is True
+
+
+def test_s3mock_is_published_on_the_loopback_interface_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/contract-ledger.md: the S3-compatible harness is exposed only on 127.0.0.1."""
+    from docker.utils import convert_port_bindings
+    from testcontainers.core import container as testcontainers
+    from testcontainers.core.wait_strategies import HttpWaitStrategy
+
+    # Building the container normally connects to Docker; only its configuration is read here.
+    monkeypatch.setattr(testcontainers, "DockerClient", lambda **kwargs: None)
+
+    configured = _s3mock_container(testcontainers.DockerContainer, HttpWaitStrategy)
+
+    assert configured.image.endswith(_S3MOCK_IMAGE)
+    # The form Docker receives: host address 127.0.0.1 and a random host port.
+    assert convert_port_bindings(configured.ports) == {
+        "9090/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]
+    }
 
 
 def test_moto_startup_has_a_hard_timeout() -> None:

@@ -230,6 +230,47 @@ def test_glue_snapshot_content_guards(theme: str) -> None:
     assert "43" in snapshots
     assert "append" in snapshots
 
+    focused = _snapshot("test_glue_focused_tab_snapshot", theme)
+    assert source in focused
+    for tab in ("1&#160;catalog", "2&#160;jobs", "3&#160;crawlers"):
+        assert tab in focused
+    assert "events" in focused
+    assert "s3://warehouse/analytics/events/" in focused
+
+
+def test_glue_compact_and_narrow_snapshot_content_guards() -> None:
+    def compact(view: str, fixture: str) -> str:
+        return _snapshot(f"test_glue_compact_snapshot[{view}-{fixture}]")
+
+    catalog = compact("catalog", "populated")
+    assert "analytics-prod·us-west-2" in catalog
+    assert "1&#160;catalog" in catalog
+    assert "EXTERNAL_TABLE" in catalog
+    assert "s3://warehouse/analytics/events/" in catalog
+    jobs = compact("jobs", "populated")
+    assert "nightly" in jobs
+    assert "RUNNING" in jobs
+    assert "jr-20260725" in jobs
+    crawlers = compact("crawlers", "populated")
+    assert "ready-crawler" in crawlers
+    assert "running-crawler" in crawlers
+    assert "READY" in crawlers
+    forbidden = compact("catalog", "forbidden")
+    assert "permission&#160;denied" in forbidden
+    assert "events" not in forbidden
+    empty = compact("catalog", "empty")
+    assert "no&#160;databases" in empty
+    assert "events" not in empty
+
+    narrow_jobs = _snapshot("test_glue_service_narrow_snapshot[jobs]")
+    assert "nightly" in narrow_jobs
+    assert "RUNNING" in narrow_jobs
+    assert "GlueRole" in narrow_jobs
+    narrow_crawlers = _snapshot("test_glue_service_narrow_snapshot[crawlers]")
+    assert "ready-crawler" in narrow_crawlers
+    assert "READY" in narrow_crawlers
+    assert "CrawlerRole" in narrow_crawlers
+
 
 def test_glue_iceberg_metadata_content_guards() -> None:
     history = _snapshot("test_glue_iceberg_metadata_snapshot[history]")

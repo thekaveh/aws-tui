@@ -119,10 +119,15 @@ async def test_journey_1_silent_sso(
         )
 
     monkeypatch.setattr(app_context.aws_session, "probe_token", _probe)
+    # A loaded machine can stretch the boot attempt past the 0.5 s grace window, which then
+    # narrates it with "trying" and "connected" toasts. That narration has its own tests.
+    monkeypatch.setattr(AwsTuiApp, "_ATTEMPT_TOAST_GRACE_SECONDS", 60.0)
 
     app = AwsTuiApp(app_context)
     async with app.run_test(size=(120, 40)) as pilot:
         await _wait_until(lambda: app_context.root_vm.content_host.current is not None)
+        # Any boot-chain toast is raised before the chain ends.
+        await _wait_until(lambda: not app._boot_in_flight)
         # Deliver startup messages before checking that launch emitted no toast.
         await pilot.pause()
         # No toast was raised on launch.

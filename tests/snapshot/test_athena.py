@@ -325,6 +325,10 @@ def test_athena_compact_snapshot_content_guards(theme: str) -> None:
     history = _compact_snapshot("history", theme)
     saved = _compact_snapshot("saved", theme)
     rebound = _compact_snapshot("focused-rebound-tabs", theme)
+    running = _compact_snapshot("running", theme)
+    failure = _compact_snapshot("failure-detail", theme)
+    forbidden = _compact_snapshot("forbidden", theme)
+    missing = _compact_snapshot("missing-result-config", theme)
 
     assert "analytics-prod·" in empty
     assert "us-west-2" in empty
@@ -335,6 +339,12 @@ def test_athena_compact_snapshot_content_guards(theme: str) -> None:
     assert "Event&#160;count" in saved
     assert "7&#160;query" in rebound
     assert "1&#160;query" not in rebound
+    assert "q-20260726-running" in running
+    assert "RUNNING" in running
+    assert "TABLE_NOT_FOUND" in failure
+    assert "Error&#160;category" in failure
+    assert "Athena&#160;access&#160;is&#160;forbidden" in forbidden
+    assert "result&#160;configuration&#160;is&#160;required" in missing
 
 
 def _loaded_footer_is_rendered(svg: str) -> bool:
