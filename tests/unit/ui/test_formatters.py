@@ -1,4 +1,4 @@
-"""Byte labels roll over to the next unit when the displayed value reaches 1024."""
+"""Byte labels roll over at the displayed 1024 boundary and use binary (IEC) units."""
 
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ from aws_tui.ui.formatters import humanize_bytes
     [
         (0, "0 B"),
         (1023, "1023 B"),
-        (1024, "1.0 kB"),
-        (1048525, "1.0 MB"),
-        (1048575, "1.0 MB"),
-        (1048576, "1.0 MB"),
+        (1024, "1.0 KiB"),
+        (1048525, "1.0 MiB"),
+        (1048575, "1.0 MiB"),
+        (1048576, "1.0 MiB"),
+        (5 * 1024**5, "5.0 PiB"),
         (None, "?"),
     ],
 )

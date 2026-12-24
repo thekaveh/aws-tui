@@ -640,16 +640,14 @@ class JobRunLogsPane(Widget, can_focus=True):
         status.styles.height = 1
         status.tooltip = None
         if state is LogsState.READY:
-            text = f"READY · {self._vm.bytes_read / 1024 / 1024:.1f} MB · {_match_label(self._vm)}"
+            text = f"READY · {self._vm.bytes_read / 1024 / 1024:.1f} MiB · {_match_label(self._vm)}"
             status.update(text)
         elif state is LogsState.TRUNCATED:
-            text = (
-                f"TRUNCATED · {self._vm.bytes_read / 1024 / 1024:.1f} MB · {_match_label(self._vm)}"
-            )
+            text = f"TRUNCATED · {self._vm.bytes_read / 1024 / 1024:.1f} MiB · {_match_label(self._vm)}"
             status.update(text)
         elif state is LogsState.LOADING:
             text = (
-                f"LOADING · {self._vm.bytes_read / 1024 / 1024:.1f} MB · {_match_label(self._vm)}"
+                f"LOADING · {self._vm.bytes_read / 1024 / 1024:.1f} MiB · {_match_label(self._vm)}"
             )
             status.update(text)
         else:
