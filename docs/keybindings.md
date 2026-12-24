@@ -492,7 +492,7 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `athena.save_sql_as` | `ctrl+alt+shift+s` | yes | Save to another local path |
 | `athena.insert_snippet` | none (`Unbound`) | yes | Insert a named local snippet at the cursor |
 | `athena.save_snippet` | none (`Unbound`) | yes | Store current SQL in the local snippet library |
-| `athena.load_more` | `l` | yes | Fetch the next available result page |
+| `athena.load_more` | `l` | yes | Fetch the next page of the focused Athena list or of the selected result |
 | `athena.inspect_cell` | `alt+enter` | yes | Inspect complete original selected cell |
 | `athena.export_results` | `alt+x` | yes | Review and export loaded or complete results to a local file |
 | `athena.copy_cell` | `alt+c` | yes | Copy original selected cell as JSON |
