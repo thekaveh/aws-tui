@@ -257,10 +257,16 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
 
     def action_commit_focused(self) -> None:
         expanded = self._expanded_select()
+        focused = self.focused
         if expanded is not None:
             expanded.query_one(OptionList).action_select()
-        elif isinstance(self.focused, Select):
-            self.focused.action_show_overlay()
+        elif isinstance(focused, Select):
+            focused.action_show_overlay()
+        elif isinstance(focused, Switch):
+            focused.toggle()
+        elif isinstance(focused, Input):
+            # Enter in the path field does what a click on Review does.
+            self.query_one("#athena-export-review", ModalButton).press()
 
     def action_cancel(self) -> None:
         self._vm.cancel()

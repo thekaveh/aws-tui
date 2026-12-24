@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from textual.widgets import TextArea
+from textual.widgets import Switch, TextArea
 from textual.widgets.text_area import Selection
 
 from aws_tui.app import AwsTuiApp
@@ -156,6 +156,37 @@ async def test_enter_in_modal_text_area_inserts_newline(
 
         assert app.screen is modal
         assert editor.text == "\n" + before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("switch_id", ["show-all-switch", "match-case-switch"])
+async def test_enter_on_a_log_filter_switch_toggles_it_and_keeps_the_dialog_open(
+    app_context_factory: AppContextBuilder, switch_id: str
+) -> None:
+    # Enter is the app's priority key; without the dialog's own handler it
+    # applied and closed the dialog with the switch unchanged.
+    ctx = app_context_factory()
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        modal = LogFilterModal(DEFAULT_LOG_FILTER)
+        await app.push_screen(modal)
+        switch = modal.query_one(f"#{switch_id}", Switch)
+        before = switch.value
+        await focus_and_settle(switch)
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: switch.value is (not before),
+            what="Enter to toggle the focused log filter switch",
+        )
+        await pilot.press("enter")
+        await wait_until(
+            lambda: switch.value is before,
+            what="a second Enter to toggle the switch back",
+        )
+
+        assert app.screen is modal
 
 
 @pytest.mark.asyncio

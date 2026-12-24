@@ -202,6 +202,40 @@ async def test_existing_export_requires_explicit_versioned_replacement(tmp_path,
         await pilot.press("escape")
 
 
+async def test_enter_in_the_path_field_reviews_and_enter_on_replace_toggles_it(tmp_path):
+    """Enter is the app's priority key; the dialog ignored it in the field and on the switch."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, client, pilot):
+        modal = await open_export(app, page, pilot)
+        path = tmp_path / "existing.csv"
+        path.write_bytes(b"prior")
+        field = modal.query_one("#athena-export-path", Input)
+        field.value = str(path)
+        await focus_and_settle(field)
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: not page.exports.busy and page.exports.review is not None,
+            what="Enter in the path field to review the export",
+        )
+        await pilot.pause()
+        assert path.read_bytes() == b"prior"
+
+        toggle = modal.query_one("#athena-export-replace", Switch)
+        write = modal.query_one("#athena-export-write")
+        assert not toggle.value
+        assert write.disabled
+        await focus_and_settle(toggle)
+        await pilot.press("enter")
+        await wait_until(
+            lambda: toggle.value and not write.disabled,
+            what="Enter on Replace to turn it on and enable Export",
+        )
+        assert app.screen is modal
+        assert path.read_bytes() == b"prior"
+        assert client.start_calls == []
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("first_attempt", ["success", "changed", "failure"])
 async def test_new_review_requires_fresh_replacement_acknowledgment(
     tmp_path, monkeypatch, first_attempt

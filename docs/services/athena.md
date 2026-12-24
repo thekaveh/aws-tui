@@ -244,6 +244,7 @@ current Results view and yield while typing in an editor or modal.
 Choose **Export** on Results, press `Alt+X`, or select **Export Athena results to a local file** in the command palette.
 Choose a scope, format and local destination. The parent directory must exist.
 Select **Review**, check the source, execution, scope and destination, then select **Export**.
+`Enter` in the destination field also selects **Review**.
 An existing file requires the separate replacement switch after review. **Edit** returns to the form.
 
 **Loaded view** exports a captured snapshot of the visible rows, including the current filter and sort order.
