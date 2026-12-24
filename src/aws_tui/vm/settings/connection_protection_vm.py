@@ -4,11 +4,14 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 
 import anyio
+import reactivex as rx
+from reactivex import operators as ops
 from vmx import Message, MessageHub
 
 from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
 from aws_tui.infra.connection_resolver import Connection, ConnectionResolver
-from aws_tui.vm.messages import ConnectionProtectionChangedMessage
+from aws_tui.vm._observable import isolated
+from aws_tui.vm.messages import ConnectionListChangedMessage, ConnectionProtectionChangedMessage
 from aws_tui.vm.settings._owned_write import write_then_publish
 
 
@@ -38,6 +41,23 @@ class ConnectionProtectionVM:
     @property
     def read_only(self) -> bool:
         return self._config.read_only
+
+    @property
+    def on_property_changed(self) -> rx.Observable[str]:
+        """Publish ``"rows"`` each time the connection list changes.
+
+        :class:`S3ConnectionsVM` announces an added, updated or removed
+        connection with :class:`ConnectionListChangedMessage`; the rows read
+        before it no longer match the list. The hub subscription lives only
+        as long as the observer's, so the view model holds nothing to dispose.
+        """
+        return isolated(
+            self._hub.messages.pipe(
+                ops.filter(lambda message: isinstance(message, ConnectionListChangedMessage)),
+                ops.map(lambda _message: "rows"),
+            ),
+            "settings.connection_protection",
+        )
 
     async def rows(self) -> tuple[ConnectionProtectionRow, ...]:
         connections = await anyio.to_thread.run_sync(self._resolver.list_metadata)

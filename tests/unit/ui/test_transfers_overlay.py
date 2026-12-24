@@ -92,6 +92,37 @@ async def test_cancel_button_is_disabled_for_finished_transfer() -> None:
         vm.dispose()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bytes_total", [None, 0])
+async def test_skipped_transfer_without_a_size_is_not_shown_as_streaming(
+    bytes_total: int | None,
+) -> None:
+    """A skipped folder or empty file read "0 B · streaming…" as if it still ran."""
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransferVM(
+        TransferModel(
+            id="transfer-1",
+            direction="upload",
+            source_label="folder",
+            destination_label="s3://reports/folder",
+            bytes_done=0,
+            bytes_total=bytes_total,
+            state=TransferState.SKIPPED,
+        ),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+    try:
+        async with _TransferRowApp(vm, hub=hub).run_test(size=(60, 12)) as pilot:
+            await pilot.pause()
+            row = pilot.app.query_one(TransferRowWidget)
+            assert str(row.query_one(".transfer-state-word", Static).render()) == "skipped"
+            assert str(row.query_one(".transfer-bytes", Static).render()) == ""
+    finally:
+        vm.dispose()
+
+
 async def test_expired_ids_are_pruned_with_bounded_transfer_history() -> None:
     hub = cast("MessageHub[Message]", MessageHub())
     vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)

@@ -6,11 +6,16 @@ and apply with Enter (mouse still works too). Binds to the existing
 
 Binding strategy: every navigation key is declared **both** as a
 ``priority=True`` binding AND handled in :meth:`on_key` as
-defense-in-depth. The priority binding wins the dispatch race against
-the App's own ``priority=True`` arrow bindings (Textual iterates the
-binding chain *reversed* for priority lookups, so the modal — being on
-top of the screen stack — fires first). The :meth:`on_key` fallback
-covers the edge case where a key isn't declared in the binding map.
+defense-in-depth. Textual checks priority bindings from the App down
+(``App._check_bindings`` walks the binding chain *reversed*), so the
+App's own priority bindings win: Up, Down and Enter reach this modal
+through ``AwsTuiApp._consumed_by_modal`` (``action_move_up`` /
+``action_move_down``) and ``AwsTuiApp.action_descend``
+(``action_apply``). The default keymap binds printable keys and
+Escape on the App without priority, so ``j`` / ``k`` / ``q`` / ``t``
+and Escape reach the modal's own priority bindings first. The
+:meth:`on_key` fallback covers the edge case where a key isn't
+declared in the binding map.
 """
 
 from __future__ import annotations
@@ -90,9 +95,11 @@ class ThemePickerModal(ModalScreen[None]):
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        # priority=True so these win against the App's own priority arrow
-        # bindings (Textual iterates the binding chain in reverse for
-        # priority lookups → modal at the top of the stack fires first).
+        # The App's priority bindings are checked first (Textual walks the
+        # binding chain in reverse for priority lookups), so Up / Down / Enter
+        # arrive through the App's forwarding to this modal's actions. These
+        # priority bindings handle j / k / q / t and Escape, which the default
+        # keymap binds on the App without priority.
         Binding("up,k", "move_up", "↑", show=False, priority=True),
         Binding("down,j", "move_down", "↓", show=False, priority=True),
         Binding("enter", "apply", "Apply", show=True, priority=True),

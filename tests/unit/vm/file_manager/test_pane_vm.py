@@ -703,6 +703,44 @@ async def test_pane_forbidden_state() -> None:
 
 
 @pytest.mark.asyncio
+async def test_local_forbidden_pane_gives_operating_system_advice() -> None:
+    """A local folder the OS refused showed AWS credential, IAM and SSO advice."""
+    pane = PaneVM(provider=_ForbiddenFS(), hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    pane.construct()
+    await pane.setup()
+    try:
+        assert pane.state is PaneState.FORBIDDEN
+        text = pane.viewmodel.placeholder_text or ""
+        assert text.startswith("access denied")
+        assert "operating system" in text
+        assert "permissions" in text
+        for aws_advice in ("AWS", "IAM", "s3:", "sso"):
+            assert aws_advice not in text, aws_advice
+    finally:
+        pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_s3_forbidden_pane_keeps_the_credential_and_iam_advice() -> None:
+    pane = PaneVM(
+        provider=_ForbiddenFS(),
+        hub=new_hub(),
+        dispatcher=NULL_DISPATCHER,
+        connection_key=("aws", "prod"),
+    )
+    pane.construct()
+    await pane.setup()
+    try:
+        assert pane.state is PaneState.FORBIDDEN
+        text = pane.viewmodel.placeholder_text or ""
+        assert "s3:ListBucket" in text
+        assert "aws sso login" in text
+        assert "operating system" not in text
+    finally:
+        pane.dispose()
+
+
+@pytest.mark.asyncio
 async def test_pane_auth_required_state_from_provider() -> None:
     pane = PaneVM(provider=_AuthRequiredFS(), hub=new_hub(), dispatcher=NULL_DISPATCHER)
     pane.construct()

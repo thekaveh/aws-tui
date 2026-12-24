@@ -25,6 +25,7 @@ right for.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from reactivex.abc import DisposableBase
 from rich.cells import cell_len, set_cell_size
@@ -43,6 +44,9 @@ from aws_tui.ui.widgets._row_window import row_window
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
+
+if TYPE_CHECKING:
+    from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 
 
 def _truncate(text: str, max_width: int) -> str:
@@ -274,14 +278,19 @@ class EntryRow(Widget):
           Cursor is also moved to the row so subsequent shift+clicks
           extend from a known anchor.
         - First click without shift: switch pane focus + move cursor.
-        - Click on the current row: delegates to
+        - Click on the current row of the focused pane: delegates to
           :meth:`PaneVM.activate`.
         """
         host = self._find_pane()
         if host is None:
             return
 
+        dual_vm = host._dual_pane_vm()
+        focused_before = dual_vm.focused if dual_vm is not None else None
         await host.on_click(event)
+        # A click that moved the focus to this pane is the "first click": it
+        # never activates the row, even when the cursor is already on it.
+        switched_focus = dual_vm is not None and dual_vm.focused is not focused_before
 
         filtered = host.vm.filtered_entries
         try:
@@ -306,6 +315,9 @@ class EntryRow(Widget):
 
         if not self._entry_vm.is_current:
             host.vm.move_cursor_to(target_index)
+            return
+
+        if switched_focus:
             return
 
         await host.vm.activate(target_index)
@@ -657,19 +669,23 @@ class Pane(Widget):
         if getattr(event, "widget", None) is self and offset is not None and offset.y == 0:
             self.copy_current_path()
             return
+        dual_vm = self._dual_pane_vm()
+        if dual_vm is None:
+            return
+        from aws_tui.vm.file_manager.dual_pane_vm import FocusedPane
+
+        want = FocusedPane.LEFT if self._vm is dual_vm.left else FocusedPane.RIGHT
+        if dual_vm.focused is not want:
+            dual_vm.switch_focus_command.execute()
+
+    def _dual_pane_vm(self) -> DualPaneVM | None:
+        """The view model of the enclosing ``DualPane``, or ``None`` outside one."""
         node: object | None = self
         while node is not None:
             if type(node).__name__ == "DualPane":
-                dual_vm = getattr(node, "vm", None)
-                if dual_vm is None:
-                    return
-                from aws_tui.vm.file_manager.dual_pane_vm import FocusedPane
-
-                want = FocusedPane.LEFT if self._vm is dual_vm.left else FocusedPane.RIGHT
-                if dual_vm.focused is not want:
-                    dual_vm.switch_focus_command.execute()
-                return
+                return getattr(node, "vm", None)
             node = getattr(node, "parent", None)
+        return None
 
     # ── Internal ────────────────────────────────────────────────────────────
 

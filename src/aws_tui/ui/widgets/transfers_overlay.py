@@ -289,12 +289,12 @@ class TransferRowWidget(Widget):
         total = self._vm.model.bytes_total
         state = self._vm.state
         # Terminal-state messaging is honest about what we know:
-        # COMPLETED with no total → "✓ done"; FAILED / CANCELLED with
-        # no progress → just the state word (the bar + left bar already
-        # convey what happened).
+        # COMPLETED with no total → "✓ done"; SKIPPED / FAILED /
+        # CANCELLED with no progress → just the state word (the bar +
+        # left bar already convey what happened).
         if state is TransferState.COMPLETED and (total is None or total <= 0):
             return "✓ done"
-        if state in (TransferState.FAILED, TransferState.CANCELLED) and (
+        if state in (TransferState.SKIPPED, TransferState.FAILED, TransferState.CANCELLED) and (
             total is None or total <= 0
         ):
             return ""

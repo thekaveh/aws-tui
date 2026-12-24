@@ -327,6 +327,29 @@ async def test_move_refreshes_partial_outcome_even_when_batch_history_settlement
 
 
 @pytest.mark.asyncio
+async def test_copy_refreshes_partial_outcome_even_when_batch_history_settlement_fails(
+    tmp_path, monkeypatch
+):
+    """Copy refreshed the destination after the settlement, so a failed settlement skipped it."""
+    from tests.unit.vm.file_manager.test_dual_pane_vm import _make_dual
+
+    dual, _ = await _make_dual(tmp_path)
+
+    async def refused(*args, **kwargs):
+        raise ProviderError("controlled settlement failure")
+
+    monkeypatch.setattr(dual.transfer_runtime, "settle_batch", refused)
+    dual.left.mark_at(0)
+    try:
+        with pytest.raises(ProviderError, match="controlled settlement"):
+            await dual.copy_across()
+        assert {row.name for row in dual.left.entries} == {"alpha.txt", "beta.txt"}
+        assert {row.name for row in dual.right.entries} == {"alpha.txt"}
+    finally:
+        dual.dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["b", "a.txt"])
 async def test_new_folder_refuses_existing_entry_before_mkdir(monkeypatch, name):
     from aws_tui.domain.filesystem import ConflictError

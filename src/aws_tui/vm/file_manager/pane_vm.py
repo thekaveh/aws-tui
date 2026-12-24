@@ -248,6 +248,18 @@ _PLACEHOLDER_FOR_STATE: dict[PaneState, tuple[str, str]] = {
     PaneState.ERROR: ("error", "error"),
 }
 
+# A local pane has no AWS credentials or IAM policy behind it: the operating
+# system refused the listing.
+_LOCAL_FORBIDDEN_PLACEHOLDER: tuple[str, str] = (
+    "access denied\n\n"
+    "The operating system refused to list this folder.\n"
+    "  - Check the folder's owner and permissions.\n"
+    "  - On macOS, protected folders also need the terminal app\n"
+    "    to be allowed in System Settings > Privacy & Security.\n\n"
+    "Press r to retry. Press ? for the full keymap.",
+    "error",
+)
+
 
 _COLUMN_HEADER_TEXT: str = f"   {'NAME':<40} {'SIZE':>12}  {'MODIFIED':<18}"
 
@@ -800,7 +812,10 @@ class PaneVM(IsolatedComponentVM):
     def _placeholder_for_current_state(self) -> tuple[str | None, str]:
         if self._state == PaneState.IDLE:
             return None, ""
-        text, severity = _PLACEHOLDER_FOR_STATE.get(self._state, ("error", "error"))
+        if self._state is PaneState.FORBIDDEN and self._connection_key is None:
+            text, severity = _LOCAL_FORBIDDEN_PLACEHOLDER
+        else:
+            text, severity = _PLACEHOLDER_FOR_STATE.get(self._state, ("error", "error"))
         if self._error_text:
             text = f"{text}: {self._error_text}"
         return text, severity
@@ -1242,6 +1257,10 @@ class PaneVM(IsolatedComponentVM):
             if index is not None:
                 self.move_cursor_to(index)
 
+        # The refresh runs in its own task so that a cancellation of the caller
+        # is passed on to it and then waited out: ``_reload`` settles a cancelled
+        # listing, and a shutdown or content swap need not wait for the whole
+        # provider listing.
         task = asyncio.create_task(refresh())
         cancelled = False
         while not task.done():
@@ -1249,6 +1268,7 @@ class PaneVM(IsolatedComponentVM):
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 cancelled = True
+                task.cancel()
         task.result()
         if cancelled:
             raise asyncio.CancelledError

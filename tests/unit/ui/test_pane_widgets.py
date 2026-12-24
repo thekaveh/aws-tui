@@ -866,6 +866,64 @@ async def test_click_on_the_cursor_row_activates_it_once(
 
 
 @pytest.mark.asyncio
+async def test_first_click_on_the_other_panes_cursor_row_only_switches_focus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first click on the unfocused pane's cursor row also opened that row."""
+    hub: MessageHub[Message] = MessageHub()
+    left = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="left")
+    right = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="right")
+    dual = DualPaneVM(
+        left=left,
+        right=right,
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        transfer_journal=TransferJournal(base_dir=tmp_path / "journal"),
+    )
+    dual.construct()
+    activations: list[int] = []
+
+    async def record_activation(index: int) -> None:
+        activations.append(index)
+
+    monkeypatch.setattr(right, "activate", record_activation)
+    await dual.setup()
+    try:
+
+        class _App(App[None]):
+            def compose(self) -> ComposeResult:
+                yield DualPane(dual, hub=hub)
+
+        app = _App()
+        async with app.run_test(size=(120, 40)) as pilot:
+            right_pane = app.query_one("#pane-right", Pane)
+            await wait_until(
+                lambda: (
+                    len(right_pane.query(EntryRow)) == len(right.filtered_entries)
+                    and all(r.is_mounted and r.size.width > 0 for r in right_pane.query(EntryRow))
+                ),
+                what="right pane entry rows mounted and laid out",
+            )
+            row = next(r for r in right_pane.query(EntryRow) if r.entry_vm is right.selected_entry)
+            assert dual.focused is FocusedPane.LEFT
+
+            assert await pilot.click(row)
+            await pilot.pause()
+
+            assert dual.focused_pane is right
+            assert right.selected_entry is row.entry_vm
+            assert activations == []
+
+            assert await pilot.click(row)
+            await pilot.pause()
+
+            assert activations == [right.cursor_index]
+    finally:
+        dual.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
 async def test_the_view_layer_binds_per_view_model_and_never_to_the_hub() -> None:
     """The pane's hub fan-out must not scale with the number of rows — and,
     now that the pane binds too, must not exist at all.

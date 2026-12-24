@@ -9298,8 +9298,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     def _on_hub_message_cursor(self, msg: object) -> None:
         """Hub subscriber: when ANY PaneVM emits a cursor / entries
-        change, recompute which Commands chips are disabled based on
-        the focused pane's cursor target. Today's only rule: the
+        change, or the hosted DualPaneVM switches focus, recompute which
+        Commands chips are disabled based on the focused pane's cursor
+        target. Today's only rule: the
         ``..`` parent row disables ``pane.copy`` and ``pane.delete``
         (no source to copy/delete — the parent reference is
         navigation-only). EMR selection, detail, and busy events also
@@ -9349,6 +9350,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             athena_page.vm.results,
             athena_page.vm.saved,
         }:
+            self._recompute_hint_disables()
+            return
+        if msg.property_name == "focused" and msg.sender_object is self._dual_pane():
+            # A focus switch changes the pane whose cursor the chips describe.
             self._recompute_hint_disables()
             return
         if msg.property_name not in {"cursor_index", "viewmodel", "entries"}:

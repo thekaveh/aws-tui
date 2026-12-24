@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -14,11 +15,11 @@ from vmx import NULL_DISPATCHER, ConstructionStatus, Message, MessageHub
 
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.cross_fs import ConflictResolution
-from aws_tui.domain.filesystem import NotFoundError, PathRef, ProviderError
+from aws_tui.domain.filesystem import FileEntry, NotFoundError, PathRef, ProviderError
 from aws_tui.domain.transfer_journal import TransferJournal
 from aws_tui.vm._component import IsolatedComponentVM
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM, FocusedPane, _drain_refresh_exception
-from aws_tui.vm.file_manager.pane_vm import PaneVM
+from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
 from aws_tui.vm.messages import (
     TransferCancelRequestedMessage,
     TransferProgressMessage,
@@ -766,6 +767,45 @@ async def test_dual_shutdown_cancels_and_drains_owned_refresh_tasks(tmp_path: Pa
     assert not dp._refresh_tasks  # type: ignore[attr-defined]
     assert dp._schedule_owned_refresh(dp.right) is None
     dp.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dual_shutdown_cancels_and_drains_owned_mutation_refresh(tmp_path: Path) -> None:
+    """The refresh after a move shielded its listing, so shutdown waited for the whole listing."""
+    dp, _hub = await _make_dual(tmp_path)
+    provider = dp.right.provider
+    listing_started = asyncio.Event()
+    listing_cancelled = asyncio.Event()
+    release_cleanup = asyncio.Event()
+
+    async def _blocking_list(_path: PathRef) -> list[FileEntry]:
+        listing_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            listing_cancelled.set()
+            await release_cleanup.wait()
+            raise
+        raise AssertionError("the listing only ends by cancellation")
+
+    provider.list = _blocking_list  # type: ignore[method-assign]
+    try:
+        dp._schedule_owned_operation(  # type: ignore[attr-defined]
+            partial(dp.right.refresh_after_mutation, provider, dp.right.path)
+        )
+        await asyncio.wait_for(listing_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+
+        shutdown = asyncio.create_task(dp.shutdown())
+        await asyncio.wait_for(listing_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        assert not shutdown.done()
+        release_cleanup.set()
+        await asyncio.wait_for(shutdown, timeout=EVENT_TIMEOUT_SECONDS)
+
+        assert not dp._refresh_tasks  # type: ignore[attr-defined]
+        assert dp.right.state is not PaneState.LOADING
+    finally:
+        release_cleanup.set()
+        dp.dispose()
 
 
 @pytest.mark.asyncio

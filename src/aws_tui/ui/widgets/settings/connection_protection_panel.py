@@ -1,5 +1,8 @@
 """Connection-specific policy controls; persistence runs away from the UI loop."""
 
+import asyncio
+
+from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.css.query import NoMatches
@@ -26,6 +29,9 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
         self._vm = vm
         self._rows: tuple[ConnectionProtectionRow, ...] = ()
         self._pending = False
+        self._sub: DisposableBase | None = None
+        # A list change can reload while a save reloads; one read-and-show at a time.
+        self._load_lock = asyncio.Lock()
 
     def compose(self) -> ComposeResult:
         yield Static(
@@ -36,22 +42,34 @@ class ConnectionProtectionPanel(DeferredWorkerMixin, Widget):
         yield Vertical(id="connection-protection-rows")
 
     def on_mount(self) -> None:
+        self._sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
         self._run_lifecycle_worker(self._load, group="connection-protection-load")
 
+    def on_unmount(self) -> None:
+        if self._sub is not None:
+            self._sub.dispose()
+            self._sub = None
+
+    def _on_vm_property_changed(self, prop: str) -> None:
+        # A connection added, edited or removed elsewhere on the page changes the rows.
+        if prop == "rows" and self._is_live():
+            self._run_lifecycle_worker(self._load, group="connection-protection-load")
+
     async def _load(self) -> None:
-        try:
-            rows = await self._vm.rows()
-        except Exception:
-            self._set_status("Cannot read connection policies. Reopen Settings to retry.")
-            return
-        if not self._is_live():
-            return
-        try:
-            await self._show(rows)
-        except (NoMatches, MountError):
-            # Children can be removed before the parent lifecycle flags change. An
-            # exception here would end the app because the user left Settings.
-            return
+        async with self._load_lock:
+            try:
+                rows = await self._vm.rows()
+            except Exception:
+                self._set_status("Cannot read connection policies. Reopen Settings to retry.")
+                return
+            if not self._is_live():
+                return
+            try:
+                await self._show(rows)
+            except (NoMatches, MountError):
+                # Children can be removed before the parent lifecycle flags change. An
+                # exception here would end the app because the user left Settings.
+                return
 
     def _is_live(self) -> bool:
         # ``is_mounted`` alone stays true after the panel is removed.

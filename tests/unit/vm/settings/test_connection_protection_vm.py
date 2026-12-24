@@ -142,3 +142,35 @@ async def test_cancelled_protection_write_still_publishes_the_change_that_landed
         assert store.load().connections["saved"].protected is True
     finally:
         release.set()
+
+
+async def test_a_connection_list_change_asks_the_protection_view_for_new_rows(tmp_path):
+    """A connection added in the S3 section of Settings never reached the protection list."""
+    from aws_tui.vm.settings.connection_protection_vm import ConnectionProtectionVM
+    from tests.helpers import record_properties
+
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(ConnectionEntry(name="saved", kind="aws", region="us-east-1"))
+    resolver = ConnectionResolver(
+        config_store=store,
+        aws_config_path=tmp_path / "absent",
+        aws_credentials_path=tmp_path / "absent",
+    )
+    hub = MessageHub()
+    protection = ConnectionProtectionVM(config=store, resolver=resolver, hub=hub)
+    connections = S3ConnectionsVM(
+        config_store=store, resolver=resolver, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+
+    with record_properties(protection) as events:
+        connections.add(
+            ConnectionEntry(
+                name="objects",
+                kind="s3-compatible",
+                endpoint_url="https://objects.example.test",
+                credentials="env:SYNTHETIC_",
+            )
+        )
+
+    assert events == ["rows"]
+    assert [row.name for row in await protection.rows()] == ["saved", "objects"]

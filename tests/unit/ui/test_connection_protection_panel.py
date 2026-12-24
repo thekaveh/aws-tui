@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+import reactivex
 from textual.app import App, ComposeResult
 from textual.widgets import Button
 from vmx import MessageHub
@@ -101,6 +102,7 @@ async def test_a_policy_read_that_outlives_the_panel_children_does_not_end_the_a
 
     class SlowPolicies:
         read_only = False
+        on_property_changed = reactivex.never()
 
         async def rows(self):
             started.set()
@@ -125,3 +127,39 @@ async def test_a_policy_read_that_outlives_the_panel_children_does_not_end_the_a
         await wait_until(finished.is_set, what="late policy read")
         await drain_workers(app)
         await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_list_change_reloads_the_policy_rows(tmp_path):
+    """The rows loaded only on mount and after the panel's own save, so a
+    connection added, edited or removed elsewhere in Settings never showed."""
+    from textual.widgets import Static
+
+    from aws_tui.ui.widgets.settings.connection_protection_panel import ConnectionProtectionPanel
+    from aws_tui.vm.messages import ConnectionListChangedMessage
+    from aws_tui.vm.settings.connection_protection_vm import ConnectionProtectionVM
+
+    store = ConfigStore(path=tmp_path / "config.toml")
+    store.add_connection(ConnectionEntry(name="synthetic", kind="aws", region="us-east-1"))
+    resolver = ConnectionResolver(
+        config_store=store,
+        aws_config_path=tmp_path / "absent",
+        aws_credentials_path=tmp_path / "absent",
+    )
+    hub = MessageHub()
+    panel = ConnectionProtectionPanel(
+        vm=ConnectionProtectionVM(config=store, resolver=resolver, hub=hub)
+    )
+
+    class Host(App):
+        def compose(self) -> ComposeResult:
+            yield panel
+
+    async with Host().run_test() as pilot:
+        await wait_until(lambda: len(panel.query(Button)) == 1, what="policy row")
+        store.add_connection(ConnectionEntry(name="second", kind="aws", region="eu-west-1"))
+        hub.send(ConnectionListChangedMessage(names=("second",), change="added"))
+        await wait_until(lambda: len(panel.query(Button)) == 2, what="added connection row")
+        labels = " ".join(str(label.render()) for label in panel.query(Static))
+        assert "second · aws · eu-west-1 · Unprotected" in labels
+        await drain_workers(pilot.app)

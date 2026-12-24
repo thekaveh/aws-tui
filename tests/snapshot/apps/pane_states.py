@@ -28,6 +28,7 @@ class _PaneStateApp(App[None]):
         state: PaneState,
         error_text: str | None = None,
         listing_notice: str | None = None,
+        connection_key: tuple[str, str] | None = None,
     ) -> None:
         super().__init__()
         self.CSS = _load_css(theme)
@@ -40,6 +41,7 @@ class _PaneStateApp(App[None]):
             hub=self._hub,
             dispatcher=self._dispatcher,
             id_prefix="pane.state",
+            connection_key=connection_key,
         )
         self._target_state = state
         self._error_text = error_text
@@ -84,6 +86,8 @@ def make_forbidden_app(theme: str) -> _PaneStateApp:
         theme=theme,
         state=PaneState.FORBIDDEN,
         error_text="s3:GetObject denied on bucket-prod",
+        # An S3 pane: a local pane shows operating-system advice instead.
+        connection_key=("aws", "prod"),
     )
 
 
