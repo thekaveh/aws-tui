@@ -221,6 +221,22 @@ async def wait_for_queued_callbacks(
     await asyncio.wait_for(widget.wait_for_refresh(), timeout=timeout)
 
 
+async def settled_screenshot(app: Any, *, timeout: float = EVENT_TIMEOUT_SECONDS) -> str:
+    """Return a screenshot once two frames, one screen refresh apart, are the same.
+
+    A counted ``pilot.pause()`` is not a wait: under load a dialog's controls can still
+    be mounting when the screenshot is taken, and the frame differs from the golden.
+    """
+    previous = app.export_screenshot()
+    for _ in range(100):
+        await asyncio.wait_for(app.screen.wait_for_refresh(), timeout=timeout)
+        current = app.export_screenshot()
+        if current == previous:
+            return str(current)
+        previous = current
+    raise AssertionError("the screen never rendered the same frame twice")
+
+
 async def focus_and_settle(
     widget: Widget,
     *,

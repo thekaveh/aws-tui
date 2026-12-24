@@ -16,7 +16,7 @@ from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.s3_object_details import S3ObjectDetailsModal
 from aws_tui.vm.file_manager.pane_vm import PaneVM
 from aws_tui.vm.file_manager.s3_object_details_vm import S3ObjectDetailsState, S3ObjectDetailsVM
-from tests.helpers import wait_until
+from tests.helpers import settled_screenshot, wait_until
 from tests.s3_object_details_support import RecordingSession
 
 
@@ -88,8 +88,7 @@ def test_s3_details_literal_snapshot(state, size, snap_compare):
             await pilot.press("ctrl+c")
             await wait_until(lambda: bool(app.copied), what="snapshot copy full value")
             assert app.copied[-1] == app.vm.fields[0].copy_value
-        await pilot.pause()
-        rendered = unescape(app.export_screenshot()).replace("\xa0", " ")
+        rendered = unescape(await settled_screenshot(app)).replace("\xa0", " ")
         for value in ("Full value", "Copy", "Close"):
             assert value in rendered
         assert "Unavailable" in rendered
@@ -108,13 +107,11 @@ async def test_loaded_details_show_whole_values_without_a_key_press() -> None:
     """
     app = DetailsSnapshotApp("ready")
     try:
-        async with app.run_test(size=(120, 40)) as pilot:
+        async with app.run_test(size=(120, 40)):
             await wait_until(
                 lambda: app.vm.state is S3ObjectDetailsState.READY, what="loaded details"
             )
-            await pilot.pause()
-            await pilot.pause()
-            rendered = unescape(app.export_screenshot()).replace("\xa0", " ")
+            rendered = unescape(await settled_screenshot(app)).replace("\xa0", " ")
             # A column cut to its header width shows "Unava".
             assert "Unavailable" in rendered
     finally:

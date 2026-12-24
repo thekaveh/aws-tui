@@ -9,7 +9,7 @@ import pytest
 
 from aws_tui.domain.filesystem import PermissionDeniedError
 from aws_tui.ui.widgets.modal_button import ModalButton
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import drain_workers, settled_screenshot, wait_until
 from tests.integration.test_scoped_overview import (
     choose_scope,
     install_services,
@@ -48,8 +48,7 @@ def test_scoped_overview_snapshot(tmp_path, monkeypatch, snap_compare, state, si
             await focus_with_tabs(app, pilot, "overview-list")
             if state == "capped":
                 await pilot.press("down")
-        await pilot.pause()
-        svg = app.export_screenshot()
+        svg = await settled_screenshot(app)
         if destination := os.environ.get("AWS_TUI_OVERVIEW_CAPTURE_DIR"):
             output = Path(destination)
             output.mkdir(parents=True, exist_ok=True)
