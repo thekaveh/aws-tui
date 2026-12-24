@@ -40,7 +40,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 ### Fixed
 
 - Pressing Run again while an Athena query runs no longer stops it and starts a second, billed query.
-- Athena restores a remembered workgroup, catalog or database that is past the first page of its list, and keeps the remembered choice when the list cannot be read in full. Before, it selected the first row and forgot the remembered one.
+- Athena restores a remembered workgroup, catalog or database that is past the first page of its list when it reopens, and keeps the remembered choice when a page of the list fails. Before, it selected the first row and forgot the remembered one.
 - Athena History and Saved no longer offer Load more during a refresh, and a refresh no longer shows the list as empty before it finishes.
 - Enter in the Athena query options dialog toggles the reuse switch and applies the options from the age field.
 - The Athena export completion message appears as a standard aws-tui toast instead of Textual's own notification.

@@ -1309,6 +1309,8 @@ class AthenaPageVM(IsolatedComponentVM):
                 preferred_catalog=self._selection_store.get(self._selection_scope, "catalog"),
                 preferred_database=self._selection_store.get(self._selection_scope, "database"),
                 setup_active=True,
+                # A switch picks from what is loaded; only a remount restores by paging.
+                discover_preferred=False,
             ),
             confirm=confirm,
         )
@@ -1321,6 +1323,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 catalog,
                 preferred_database=self._selection_store.get(self._selection_scope, "database"),
                 setup_active=True,
+                discover_preferred=False,
             ),
             confirm=confirm,
         )
@@ -1975,6 +1978,7 @@ class AthenaPageVM(IsolatedComponentVM):
                     preferred_catalog=context.catalog,
                     preferred_database=context.database,
                     setup_active=True,
+                    discover_preferred=False,
                 )
             else:
                 await self._clear_query_context()
@@ -2001,6 +2005,7 @@ class AthenaPageVM(IsolatedComponentVM):
                     catalogs.rows[0].name,
                     preferred_database=context.database,
                     setup_active=True,
+                    discover_preferred=False,
                 )
             else:
                 self._begin_context_change(
@@ -2524,9 +2529,11 @@ class AthenaPageVM(IsolatedComponentVM):
     ) -> bool | None:
         """Page one context list until ``available``.
 
-        A remembered choice may be on a later page. None means its absence is
-        unconfirmed (a failed or superseded page, a cycle, or the item limit),
-        so the caller keeps the stored choice instead of overwriting it.
+        A remembered choice may be on a later page. None means a page failed (its
+        error shows) or the list was superseded, so the caller keeps the stored
+        choice. A list that ends, cycles or reaches its page or item bound without
+        the choice is False: the caller falls back to the first row, so the page
+        keeps a usable context.
         """
         listing = self._list(kind)
         worker = listing.worker
@@ -2544,7 +2551,7 @@ class AthenaPageVM(IsolatedComponentVM):
         )
         if discovered:
             return True
-        if discovered is None or not current() or worker.pager.limit_reached:
+        if not current() or listing.error_text is not None:
             return None
         return False
 

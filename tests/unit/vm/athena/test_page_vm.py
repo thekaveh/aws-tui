@@ -2692,6 +2692,52 @@ async def test_a_remembered_workgroup_absent_from_every_page_falls_back() -> Non
 
 
 @pytest.mark.asyncio
+async def test_a_remembered_database_beyond_the_discovery_bound_falls_back_to_the_first_row() -> (
+    None
+):
+    """Discovery that stops at its page bound cannot confirm the remembered database.
+
+    It must still leave a usable context: the first row, as before discovery existed,
+    instead of a catalog with no database and no message.
+    """
+    client = _OneRowPageClient()
+    client.databases[("analysts", "federated")] = [f"db{index:03d}" for index in range(100)]
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    for key, value in {"workgroup": "analysts", "catalog": "federated", "database": "gone"}.items():
+        store.set(scope, key, value)
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert (page.context.workgroup, page.context.catalog, page.context.database) == (
+        "analysts",
+        "federated",
+        "db000",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_user_catalog_switch_reads_only_the_first_database_page() -> None:
+    """A switch the user makes picks from what is loaded; it does not page for a stale choice."""
+    client = _OneRowPageClient()
+    client.databases[("analysts", "federated")] = [f"db{index:03d}" for index in range(10)]
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    for key, value in {"workgroup": "analysts", "catalog": "AwsDataCatalog"}.items():
+        store.set(scope, key, value)
+    page = make_page_vm(client, selection_store=store)
+    await page.setup()
+    store.set(scope, "database", "db009")
+    await page.load_more_catalogs()
+    client.database_calls.clear()
+
+    await page.select_catalog("federated")
+
+    assert client.database_calls == [("analysts", "federated", None)]
+
+
+@pytest.mark.asyncio
 async def test_workgroup_change_cannot_publish_a_late_catalog_page() -> None:
     client = PageClient()
     page = make_page_vm(client)
