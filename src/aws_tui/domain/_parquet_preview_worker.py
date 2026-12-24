@@ -11,6 +11,7 @@ import struct
 import sys
 from collections.abc import Mapping
 from contextlib import suppress
+from pathlib import Path
 from typing import Any, BinaryIO, TypeVar
 
 from aws_tui.domain.filesystem import PreviewReadSession
@@ -103,6 +104,16 @@ def _worker_environment() -> dict[str, str]:
         "LC_ALL",
     }
     return {key: value for key, value in os.environ.items() if key.upper() in allowed}
+
+
+def _worker_directory() -> str:
+    # The worker reads no file by a relative path. Start it in a folder users cannot write to,
+    # never in the folder aws-tui was started in.
+    if os.name == "nt":
+        system_root = Path(os.environ.get("SYSTEMROOT", ""))
+        if system_root.is_absolute() and system_root.is_dir():
+            return str(system_root)
+    return str(Path(os.sep).resolve())
 
 
 def _int(value: Any, *, minimum: int = 0, maximum: int = sys.maxsize) -> int:
@@ -668,12 +679,15 @@ async def preview_parquet(
             startup = asyncio.create_task(
                 asyncio.create_subprocess_exec(
                     sys.executable,
+                    # -P keeps the working folder off the worker's import path.
+                    "-P",
                     "-m",
                     "aws_tui.domain._parquet_preview_worker",
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                     env=_worker_environment(),
+                    cwd=_worker_directory(),
                     limit=_MAX_FRAME_BYTES + 4,
                 )
             )

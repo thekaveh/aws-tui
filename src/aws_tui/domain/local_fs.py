@@ -477,7 +477,7 @@ class LocalFS:
             quarantine = AnyioPath(Path(host.as_posix()).with_name(operation_name("delete")))
             try:
                 await anyio.to_thread.run_sync(
-                    _rename_no_replace,
+                    partial(_rename_no_replace, fresh_destination=True),
                     original.as_posix(),
                     quarantine.as_posix(),
                 )
@@ -518,7 +518,7 @@ class LocalFS:
                             host.as_posix(),
                             claimed_original.as_posix(),
                         )
-                    except OSError as restore_exc:
+                    except (OSError, ProviderError) as restore_exc:
                         raise ProviderError(
                             "delete failed and the original could not be restored "
                             f"from {host.as_posix()}: {restore_exc}"
@@ -2428,8 +2428,52 @@ def _rooted_claim_directory(root: Path, path: PathRef) -> str:
         return _local_etag(created)
 
 
-def _rename_no_replace_at(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
-    """Atomically rename entries relative to already validated directories."""
+# A file system without a no-replace rename (NFS, 9p as in WSL2 /mnt/c, ecryptfs, FUSE without
+# rename2) or an old kernel answers renameat2/renamex_np with one of these at run time.
+_NO_REPLACE_RENAME_UNSUPPORTED = frozenset(
+    {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}
+)
+
+
+def _no_replace_folder_rename_unsupported(dst: str) -> ProviderError:
+    return ProviderError(
+        f"this file system cannot rename a folder without the risk of replacing one: {dst}"
+    )
+
+
+def _link_and_unlink_at(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+    # A hard link refuses an existing destination, so a file still never replaces one.
+    os.link(
+        src,
+        dst,
+        src_dir_fd=src_fd,
+        dst_dir_fd=dst_fd,
+        follow_symlinks=False,
+    )
+    os.unlink(src, dir_fd=src_fd)
+
+
+def _rename_folder_to_fresh_name(
+    src: str, dst: str, *, src_fd: int | None = None, dst_fd: int | None = None
+) -> None:
+    # Only for a claim: a fresh random operation name cannot name an existing user folder,
+    # so this plain rename cannot replace one. A name that exists anyway is refused.
+    try:
+        os.stat(dst, dir_fd=dst_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        os.rename(src, dst, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+        return
+    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
+
+
+def _rename_no_replace_at(
+    src_fd: int, src: str, dst_fd: int, dst: str, *, fresh_destination: bool = False
+) -> None:
+    """Atomically rename entries relative to already validated directories.
+
+    ``fresh_destination`` marks ``dst`` as a fresh ``operation_name``, so a folder can still
+    be claimed where the file system has no no-replace rename.
+    """
     libc = ctypes.CDLL(None, use_errno=True)
     src_bytes = os.fsencode(src)
     dst_bytes = os.fsencode(dst)
@@ -2451,20 +2495,26 @@ def _rename_no_replace_at(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
         )  # RENAME_NOREPLACE
     else:
         source = os.stat(src, dir_fd=src_fd, follow_symlinks=False)
-        if stat.S_ISDIR(source.st_mode):
+        if not stat.S_ISDIR(source.st_mode):
+            _link_and_unlink_at(src_fd, src, dst_fd, dst)
+        elif fresh_destination:
+            _rename_folder_to_fresh_name(src, dst, src_fd=src_fd, dst_fd=dst_fd)
+        else:
             raise ProviderError("this platform lacks atomic no-replace directory rename support")
-        os.link(
-            src,
-            dst,
-            src_dir_fd=src_fd,
-            dst_dir_fd=dst_fd,
-            follow_symlinks=False,
-        )
-        os.unlink(src, dir_fd=src_fd)
         return
     if result != 0:
         code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code), dst)
+        if code not in _NO_REPLACE_RENAME_UNSUPPORTED:
+            raise OSError(code, os.strerror(code), dst)
+        source = os.stat(src, dir_fd=src_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(source.st_mode):
+            _link_and_unlink_at(src_fd, src, dst_fd, dst)
+        elif fresh_destination:
+            _rename_folder_to_fresh_name(src, dst, src_fd=src_fd, dst_fd=dst_fd)
+        else:
+            raise _no_replace_folder_rename_unsupported(dst) from OSError(
+                code, os.strerror(code), dst
+            )
 
 
 def _require_removable_tree_at(parent_fd: int, name: str, value: os.stat_result) -> None:
@@ -2520,7 +2570,7 @@ def _remove_tree_at(parent_fd: int, name: str, value: os.stat_result) -> None:
 def _restore_claim(parent_fd: int, quarantine: str, original: str) -> None:
     try:
         _rename_no_replace_at(parent_fd, quarantine, parent_fd, original)
-    except OSError as restore_exc:
+    except (OSError, ProviderError) as restore_exc:
         raise ProviderError(
             "filesystem mutation failed and the claimed entry could not be restored from "
             f"{quarantine}: {restore_exc}"
@@ -2539,7 +2589,7 @@ def _rooted_delete(
         ):
             raise ConflictError(f"source changed: {path.as_posix()}")
         quarantine = operation_name("delete")
-        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine)
+        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine, fresh_destination=True)
         try:
             claimed = os.stat(quarantine, dir_fd=parent_fd, follow_symlinks=False)
             if _local_stable_identity(claimed) != _local_stable_identity(observed):
@@ -2561,7 +2611,7 @@ def _rooted_delete_empty_directory(
         ):
             raise ConflictError(f"source changed: {path.as_posix()}")
         quarantine = operation_name("rmdir")
-        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine)
+        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine, fresh_destination=True)
         try:
             claimed = os.stat(quarantine, dir_fd=parent_fd, follow_symlinks=False)
             if _local_stable_identity(claimed) != _local_stable_identity(observed):
@@ -2767,8 +2817,12 @@ def _unrooted_atomic_publish_directory_no_replace(
     return _local_etag(os.lstat(dst))
 
 
-def _rename_no_replace(src: str, dst: str) -> None:
-    """Atomically rename without replacing an existing destination."""
+def _rename_no_replace(src: str, dst: str, *, fresh_destination: bool = False) -> None:
+    """Atomically rename without replacing an existing destination.
+
+    ``fresh_destination`` marks ``dst`` as a fresh ``operation_name``, so a folder can still
+    be claimed where the file system has no no-replace rename.
+    """
     if os.name == "nt":
         Path(src).rename(dst)
         return
@@ -2793,7 +2847,18 @@ def _rename_no_replace(src: str, dst: str) -> None:
         return
     if result != 0:
         code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code), dst)
+        if code not in _NO_REPLACE_RENAME_UNSUPPORTED:
+            raise OSError(code, os.strerror(code), dst)
+        if stat.S_ISDIR(os.lstat(src).st_mode):
+            if fresh_destination:
+                _rename_folder_to_fresh_name(src, dst)
+                return
+            raise _no_replace_folder_rename_unsupported(dst) from OSError(
+                code, os.strerror(code), dst
+            )
+        # A hard link refuses an existing destination, so a file still never replaces one.
+        os.link(src, dst, follow_symlinks=False)
+        Path(src).unlink()
 
 
 def restore_overwrite_backup(
@@ -2834,8 +2899,11 @@ def _supports_atomic_directory_publish(*, descriptor_relative: bool) -> bool:
 def _claim_and_remove_empty_directory(
     src: str, quarantine: str, expected_etag: str | None = None
 ) -> None:
-    """Atomically claim ``src`` and remove it only when it is empty."""
-    _rename_no_replace(src, quarantine)
+    """Atomically claim ``src`` and remove it only when it is empty.
+
+    ``quarantine`` must be a fresh ``operation_name``.
+    """
+    _rename_no_replace(src, quarantine, fresh_destination=True)
     try:
         if expected_etag is not None and not _local_revision_matches(
             _local_etag(os.lstat(quarantine)), expected_etag
@@ -2845,7 +2913,7 @@ def _claim_and_remove_empty_directory(
     except BaseException as exc:
         try:
             _rename_no_replace(quarantine, src)
-        except OSError as restore_exc:
+        except (OSError, ProviderError) as restore_exc:
             raise ProviderError(
                 "empty-directory deletion failed and the claimed directory could not be "
                 f"restored from {quarantine}: {restore_exc}"

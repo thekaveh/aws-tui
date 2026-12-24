@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
+from aws_tui.domain import local_fs, overwrite_recovery
+from aws_tui.domain.cross_fs import ConflictResolution, CrossFsCopy, OverwriteBackup
+from aws_tui.domain.filesystem import PathRef, ProviderError
 from aws_tui.domain.overwrite_recovery import restore_interrupted_overwrites
+from aws_tui.domain.transfer_history import TransferConnectionIdentity, TransferHistoryDescriptor
 from aws_tui.domain.transfer_journal import TransferJournal
 
 pytestmark = [
@@ -243,3 +249,114 @@ def test_a_restore_that_fails_is_tried_again_at_the_next_start(tmp_path: Path) -
     [again] = restore_interrupted_overwrites(journal)
     assert again.outcome == "restored"
     assert (folder / "report.csv").read_bytes() == b"original"
+
+
+def _local_overwrite(
+    tmp_path: Path, *, safe: bool
+) -> tuple[TransferJournal, str, Path, CrossFsCopy]:
+    """An overwrite of ``data/report.csv`` whose journal records its backup, as the app wires it."""
+    source = tmp_path / "source"
+    folder = tmp_path / "data"
+    source.mkdir()
+    folder.mkdir()
+    (source / "report.csv").write_bytes(b"new")
+    (folder / "report.csv").write_bytes(b"original")
+    journal = TransferJournal(base_dir=tmp_path / "journal")
+    local = TransferConnectionIdentity("local", "Local", "a" * 64)
+    descriptor = TransferHistoryDescriptor(
+        operation="copy",
+        source_connection=local,
+        destination_connection=local,
+        source_uri=str(source / "report.csv"),
+        destination_uri=str(folder / "report.csv"),
+        bytes_total=3,
+    )
+    tid = journal.begin(
+        source_uri=descriptor.source_uri,
+        destination_uri=descriptor.destination_uri or "",
+        bytes_total=descriptor.bytes_total,
+        descriptor=descriptor if safe else None,
+    )
+
+    async def record(backup: OverwriteBackup) -> None:
+        journal.mark_backup(
+            tid,
+            destination=str(backup.destination),
+            backup=str(backup.backup),
+            stage=None if backup.stage is None else str(backup.stage),
+        )
+
+    copy = CrossFsCopy(
+        source=local_fs.LocalFS(root=source),
+        destination=local_fs.LocalFS(root=folder),
+        before_backup=record,
+    )
+    return journal, tid, folder, copy
+
+
+def _settle(
+    journal: TransferJournal, tid: str, *, safe: bool, status: Literal["completed", "failed"]
+) -> None:
+    if safe:
+        journal.mark_terminal(tid, status=status)
+    elif status == "completed":
+        journal.mark_finished(tid)
+    else:
+        journal.mark_aborted(tid)
+
+
+@pytest.mark.parametrize("safe", [True, False], ids=["summary", "legacy"])
+async def test_a_failed_overwrite_whose_rollback_failed_keeps_the_backup_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, safe: bool
+) -> None:
+    """The new file and the rollback both fail to publish, so the original is only in the
+    backup. Settling the transfer keeps the journal that records it, and a later start puts
+    the original back."""
+    journal, tid, folder, copy = _local_overwrite(tmp_path, safe=safe)
+    publish = local_fs._rooted_atomic_publish_no_replace
+
+    def refuse_the_destination_name(root: Path, src: PathRef, dst: PathRef, revision: str) -> str:
+        if dst.name == "report.csv":
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return publish(root, src, dst, revision)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(local_fs, "_rooted_atomic_publish_no_replace", refuse_the_destination_name)
+        with pytest.raises(ProviderError, match="rollback was incomplete"):
+            await copy.copy(
+                PathRef.from_posix("/report.csv"),
+                PathRef.from_posix("/report.csv"),
+                on_conflict=ConflictResolution.OVERWRITE,
+            )
+    assert not (folder / "report.csv").exists(), "precondition: the original is only aside"
+
+    _settle(journal, tid, safe=safe, status="failed")
+
+    [record] = journal.interrupted_backups()
+    assert record.backup.read_bytes() == b"original"
+    # The summary is saved, and the kept journal is not shown as an interrupted transfer.
+    assert [(entry.id, entry.status) for entry in journal.load_history()] == (
+        [(tid, "failed")] if safe else []
+    )
+    # A later start, once this process has exited, puts the original back.
+    monkeypatch.setattr(overwrite_recovery, "owner_has_exited", lambda pid: True)
+    [outcome] = restore_interrupted_overwrites(journal)
+    assert outcome.outcome == "restored"
+    assert (folder / "report.csv").read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("safe", [True, False], ids=["summary", "legacy"])
+async def test_a_finished_overwrite_still_purges_its_journal(tmp_path: Path, safe: bool) -> None:
+    """A finished overwrite removed its backup; its journal must not be kept."""
+    journal, tid, folder, copy = _local_overwrite(tmp_path, safe=safe)
+    await copy.copy(
+        PathRef.from_posix("/report.csv"),
+        PathRef.from_posix("/report.csv"),
+        on_conflict=ConflictResolution.OVERWRITE,
+    )
+    assert (folder / "report.csv").read_bytes() == b"new"
+
+    _settle(journal, tid, safe=safe, status="completed")
+
+    assert not (tmp_path / "journal" / f"{tid}.jsonl").exists()
+    assert journal.interrupted_backups() == ()

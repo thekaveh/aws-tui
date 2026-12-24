@@ -7,13 +7,14 @@ import errno
 import os
 import stat
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
 
+from aws_tui.domain.cross_fs import CrossFsCopy, CrossFsMove
 from aws_tui.domain.filesystem import (
     ConflictError,
     EntryKind,
@@ -2032,8 +2033,8 @@ async def test_direct_conditional_delete_drains_its_claim_before_cancellation_re
     claimed, release = threading.Event(), threading.Event()
     original = local_fs._rename_no_replace
 
-    def blocked_claim(src: str, dst: str) -> None:
-        original(src, dst)
+    def blocked_claim(src: str, dst: str, *, fresh_destination: bool = False) -> None:
+        original(src, dst, fresh_destination=fresh_destination)
         if src == str(source):
             claimed.set()
             assert release.wait(5)
@@ -2191,3 +2192,246 @@ async def test_a_cancelled_write_waits_for_its_file_flush_before_closing_the_fil
     with pytest.raises(asyncio.CancelledError):
         await write
     assert observed == [4]
+
+
+class _NoReplaceRenameUnsupported:
+    """A C library whose no-replace rename fails as on NFS, 9p, ecryptfs or an old FUSE."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        self.calls = 0
+
+    def renameat2(self, *args: object) -> int:
+        self.calls += 1
+        ctypes.set_errno(self.code)
+        return -1
+
+
+@pytest.fixture(
+    params=[errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS],
+    ids=["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"],
+)
+def no_replace_rename_unsupported(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> _NoReplaceRenameUnsupported:
+    from aws_tui.domain import local_fs
+
+    libc = _NoReplaceRenameUnsupported(request.param)
+    monkeypatch.setattr(local_fs.ctypes, "CDLL", lambda *args, **kwargs: libc)
+    return libc
+
+
+def _rename_fs(tmp_path: Path, rooted: bool) -> tuple[LocalFS, Callable[[str], PathRef]]:
+    if rooted:
+        return LocalFS(root=tmp_path), lambda name: PathRef.from_posix("/" + name)
+    return LocalFS(), lambda name: PathRef.from_posix(str(tmp_path / name))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_file_is_renamed_where_the_file_system_has_no_no_replace_rename(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+) -> None:
+    fs, ref = _rename_fs(tmp_path, rooted)
+    (tmp_path / "a.txt").write_bytes(b"payload")
+
+    await fs.rename(ref("a.txt"), ref("b.txt"))
+
+    assert no_replace_rename_unsupported.calls == 1
+    assert (tmp_path / "b.txt").read_bytes() == b"payload"
+    assert not (tmp_path / "a.txt").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_file_never_replaces_a_destination_without_a_no_replace_rename(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+) -> None:
+    fs, ref = _rename_fs(tmp_path, rooted)
+    (tmp_path / "a.txt").write_bytes(b"payload")
+    (tmp_path / "b.txt").write_bytes(b"PRE-EXISTING")
+
+    with pytest.raises(ConflictError):
+        await fs.rename(ref("a.txt"), ref("b.txt"))
+
+    assert (tmp_path / "b.txt").read_bytes() == b"PRE-EXISTING"
+    assert (tmp_path / "a.txt").read_bytes() == b"payload"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_folder_rename_without_a_no_replace_rename_names_the_limitation(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+) -> None:
+    fs, ref = _rename_fs(tmp_path, rooted)
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder" / "inside.txt").write_bytes(b"kept")
+
+    with pytest.raises(ProviderError, match="cannot rename a folder") as caught:
+        await fs.rename(ref("folder"), ref("renamed"))
+
+    assert not isinstance(caught.value, ConflictError)
+    assert (tmp_path / "folder" / "inside.txt").read_bytes() == b"kept"
+    assert not (tmp_path / "renamed").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+async def test_a_staged_file_publishes_where_the_file_system_has_no_no_replace_rename(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported
+) -> None:
+    """The publish step of every copy and download into such a folder."""
+    fs = _make_fs(tmp_path)
+    (tmp_path / "stage").write_bytes(b"payload")
+    revision = await fs.capture_stage_revision(PathRef.from_posix("/stage"))
+
+    await fs.atomic_publish_no_replace(
+        PathRef.from_posix("/stage"),
+        PathRef.from_posix("/published"),
+        expected_source_revision=revision,
+    )
+
+    assert (tmp_path / "published").read_bytes() == b"payload"
+    assert not (tmp_path / "stage").exists()
+    (tmp_path / "stage").write_bytes(b"second")
+    revision = await fs.capture_stage_revision(PathRef.from_posix("/stage"))
+    with pytest.raises(ConflictError):
+        await fs.atomic_publish_no_replace(
+            PathRef.from_posix("/stage"),
+            PathRef.from_posix("/published"),
+            expected_source_revision=revision,
+        )
+    assert (tmp_path / "published").read_bytes() == b"payload"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("operation", ["copy", "move"])
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_file_transfer_into_a_folder_without_a_no_replace_rename_leaves_no_stage(
+    tmp_path: Path,
+    no_replace_rename_unsupported: _NoReplaceRenameUnsupported,
+    rooted: bool,
+    operation: str,
+) -> None:
+    """A copy published the file, then failed to remove its empty stage folder.
+
+    The stage folder is removed through a rename to a fresh random name, which such a file
+    system refused for every folder: the copy reported failure and left
+    ``.<name>.aws-tui-stage-<hex>`` behind.
+    """
+    source_root = tmp_path / "source"
+    destination_root = tmp_path / "destination"
+    source_root.mkdir()
+    destination_root.mkdir()
+    (source_root / "a.txt").write_bytes(b"payload")
+    source = LocalFS(root=source_root)
+    destination, ref = _rename_fs(destination_root, rooted)
+
+    if operation == "copy":
+        done = await CrossFsCopy(source=source, destination=destination).copy(
+            PathRef.from_posix("/a.txt"), ref("a.txt")
+        )
+    else:
+        done = await CrossFsMove(source=source, destination=destination).move(
+            PathRef.from_posix("/a.txt"), ref("a.txt")
+        )
+
+    assert done is True
+    assert no_replace_rename_unsupported.calls > 0
+    assert (destination_root / "a.txt").read_bytes() == b"payload"
+    assert [entry.name for entry in destination_root.iterdir()] == ["a.txt"]
+    assert (source_root / "a.txt").exists() is (operation == "copy")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_file_copy_leaves_no_stage_where_the_c_library_has_no_no_replace_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rooted: bool
+) -> None:
+    """The same stage removal on a C library without renameat2, such as glibc before 2.28."""
+    from aws_tui.domain import local_fs
+
+    monkeypatch.setattr(local_fs.ctypes, "CDLL", lambda *args, **kwargs: SimpleNamespace())
+    source_root = tmp_path / "source"
+    destination_root = tmp_path / "destination"
+    source_root.mkdir()
+    destination_root.mkdir()
+    (source_root / "a.txt").write_bytes(b"payload")
+    destination, ref = _rename_fs(destination_root, rooted)
+
+    done = await CrossFsCopy(source=LocalFS(root=source_root), destination=destination).copy(
+        PathRef.from_posix("/a.txt"), ref("a.txt")
+    )
+
+    assert done is True
+    assert (destination_root / "a.txt").read_bytes() == b"payload"
+    assert [entry.name for entry in destination_root.iterdir()] == ["a.txt"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_folder_deletes_where_the_file_system_has_no_no_replace_rename(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+) -> None:
+    fs, ref = _rename_fs(tmp_path, rooted)
+    (tmp_path / "folder" / "sub").mkdir(parents=True)
+    (tmp_path / "folder" / "sub" / "inside.txt").write_bytes(b"gone")
+    (tmp_path / "empty").mkdir()
+    revision = (await fs.stat(ref("folder"))).etag
+
+    await fs.delete(ref("folder"), expected_etag=revision)
+    await fs.delete_empty_directory(ref("empty"))
+
+    assert no_replace_rename_unsupported.calls == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+def test_a_folder_claim_never_replaces_an_entry_without_a_no_replace_rename(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+) -> None:
+    """A plain rename would silently replace an empty folder at the claimed name."""
+    from aws_tui.domain import local_fs
+
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "taken").mkdir()
+    taken = (tmp_path / "taken").stat().st_ino
+
+    def claim() -> None:
+        if not rooted:
+            local_fs._rename_no_replace(
+                str(tmp_path / "folder"), str(tmp_path / "taken"), fresh_destination=True
+            )
+            return
+        parent_fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            local_fs._rename_no_replace_at(
+                parent_fd, "folder", parent_fd, "taken", fresh_destination=True
+            )
+        finally:
+            os.close(parent_fd)
+
+    with pytest.raises(FileExistsError):
+        claim()
+
+    assert (tmp_path / "folder").is_dir()
+    assert (tmp_path / "taken").stat().st_ino == taken
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_claimed_folder_is_never_renamed_back_without_a_no_replace_rename(
+    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+) -> None:
+    """Restoring a claim to the user's own name stays strict; the error says where it is."""
+    fs, ref = _rename_fs(tmp_path, rooted)
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder" / "inside.txt").write_bytes(b"kept")
+
+    with pytest.raises(ProviderError, match="could not be restored") as caught:
+        await fs.delete_empty_directory(ref("folder"))
+
+    [claimed] = list(tmp_path.iterdir())
+    assert claimed.name.startswith(".aws-tui-rmdir-")
+    assert claimed.name in str(caught.value)
+    assert (claimed / "inside.txt").read_bytes() == b"kept"

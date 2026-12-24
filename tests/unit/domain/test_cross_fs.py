@@ -2656,8 +2656,8 @@ async def test_cancelled_move_drains_source_quarantine_before_returning(
     claimed, release = threading.Event(), threading.Event()
     original = local_fs._rename_no_replace
 
-    def blocked_claim(src: str, dst: str) -> None:
-        original(src, dst)
+    def blocked_claim(src: str, dst: str, *, fresh_destination: bool = False) -> None:
+        original(src, dst, fresh_destination=fresh_destination)
         if src == str(source):
             claimed.set()
             assert release.wait(5)

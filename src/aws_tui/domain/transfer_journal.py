@@ -11,7 +11,8 @@ Each transfer owns one append-only JSONL file at
   with the host paths and the writer's process id, and a ``backup_checked``
   line once a later start has dealt with it (see ``domain.overwrite_recovery``),
 - a terminal ``finished`` or ``aborted`` marker; current terminal operations
-  purge the file immediately after the durable summary is saved.
+  purge the file immediately after the durable summary is saved, unless an
+  overwrite backup it recorded is still on disk.
 
 Startup loads durable summaries and scans current-schema interrupted journals in
 a background worker, surfacing them as outcome-unknown in Recovery. Legacy
@@ -146,7 +147,7 @@ class TransferJournal:
             self.mark_terminal(transfer_id, status="completed", bytes_total=safe.bytes_total)
             return
         self._append(transfer_id, {"kind": "finished", "ts": _now_iso()})
-        self.purge(transfer_id)
+        self._purge_settled(transfer_id)
 
     def mark_aborted(self, transfer_id: str) -> None:
         safe = self._safe_state(self._path_for(transfer_id))
@@ -154,7 +155,7 @@ class TransferJournal:
             self.mark_terminal(transfer_id, status="cancelled", bytes_total=safe.bytes_total)
             return
         self._append(transfer_id, {"kind": "aborted", "ts": _now_iso()})
-        self.purge(transfer_id)
+        self._purge_settled(transfer_id)
 
     def purge(self, transfer_id: str) -> None:
         """Remove the journal file for a transfer. Safe to call on missing."""
@@ -288,7 +289,7 @@ class TransferJournal:
                     "ts": now.isoformat(),
                 },
             )
-            self.purge(transfer_id)
+            self._purge_settled(transfer_id)
 
     def load_history(self) -> tuple[TransferHistoryRecord, ...]:
         """Merge summaries and validated interruptions; summaries win duplicate ids."""
@@ -390,6 +391,17 @@ class TransferJournal:
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+
+    def _purge_settled(self, transfer_id: str) -> None:
+        """Purge a terminal journal unless an overwrite backup it recorded is still on disk.
+
+        An overwrite that failed and could not put the original back leaves the original only
+        in its backup, and this journal is the only record of it: a later start needs the
+        record to restore it. A finished overwrite removed its backup, so its journal goes.
+        """
+        backups = self._backups_in(self._path_for(transfer_id))
+        if not any(os.path.lexists(backup.backup) for backup in backups):
+            self.purge(transfer_id)
 
     def _backups_in(self, path: Path) -> list[InterruptedBackup]:
         try:
