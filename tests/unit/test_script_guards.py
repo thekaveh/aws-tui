@@ -149,7 +149,9 @@ def _bootstrap_in(checkout: Path, *, path: str) -> subprocess.CompletedProcess[s
     )
 
 
-def test_bootstrap_installs_hooks_from_a_linked_worktree(tmp_path: Path) -> None:
+def test_bootstrap_installs_hooks_from_a_linked_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A linked worktree is a git checkout, and its `.git` is a FILE.
 
     `git worktree` and `git submodule` both write `.git` as a regular file
@@ -160,6 +162,10 @@ def test_bootstrap_installs_hooks_from_a_linked_worktree(tmp_path: Path) -> None
     hand-written pointer, so the fixture cannot drift from the shape git
     actually produces.
     """
+    # Isolate from the developer's global and system git config (commit
+    # signing, hooks, templates).
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     calls = tmp_path / "uv-calls.txt"
     _fake_uv(
         tmp_path,

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from textual.widgets import Button, Static
+from vmx import ConstructionStatus
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.composition import AppContext, build_app_context
@@ -35,16 +36,24 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.domain.local_fs import LocalFS
 from aws_tui.domain.transfer_history import TransferConnectionIdentity, TransferHistoryDescriptor
-from aws_tui.infra.aws_session import TokenState
+from aws_tui.infra.aws_session import TokenProbeResult, TokenState
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.athena.service import AthenaService
 from aws_tui.services.emr_serverless.service import EmrServerlessService
+from aws_tui.services.s3.service import S3Service
+from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.athena.page_vm import AthenaPageVM
-from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
-from aws_tui.vm.file_manager.pane_vm import PaneVM
+from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
 from aws_tui.vm.glue.page_vm import GluePageVM
-from tests.helpers import HOST_AWS_ENVIRONMENT_VARIABLES, drain_workers
+from aws_tui.vm.messages import ConnectionChangedMessage
+from tests.helpers import (
+    HOST_AWS_ENVIRONMENT_VARIABLES,
+    drain_workers,
+    record_hub,
+    wait_until,
+)
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -69,6 +78,10 @@ def _aws_connection() -> Connection:
         source="config",
         profile="kaveh-dev",
     )
+
+
+def _connected_probe(_connection: Connection) -> TokenProbeResult:
+    return TokenProbeResult(state=TokenState.CONNECTED)
 
 
 async def _wait_until(predicate: Callable[[], bool]) -> None:
@@ -202,8 +215,9 @@ async def test_journey_2_copy_object_to_local(app_context: AppContext, tmp_path:
 async def test_journey_3_switch_connection(app_context: AppContext) -> None:
     """Connection switch fires the right hub message + tears down old content.
 
-    A full provider swap with active transfers belongs to the S3Mock tier; this
-    test covers in-process connection orchestration and stays Docker-free.
+    The S3 page is hosted first, so the switch has content to dispose. A full
+    provider swap with active transfers belongs to the S3Mock tier; this test
+    covers in-process connection orchestration and stays Docker-free.
     """
     aws = _aws_connection()
     minio = Connection(
@@ -216,14 +230,29 @@ async def test_journey_3_switch_connection(app_context: AppContext) -> None:
         secret_access_key="y",
         force_path_style=True,
     )
-    app_context.root_vm.construct()
+    root = app_context.root_vm
+    root.construct()
 
-    # First, settle on AWS.
-    await app_context.root_vm.switch_connection_with(aws, TokenState.CONNECTED)
+    # First, settle on AWS and host the S3 page.
+    await root.switch_connection_with(aws, TokenState.CONNECTED)
+    await root.switch_service("s3")
+    hosted = root.content_host.current
+    assert isinstance(hosted, DualPaneVM)
+    assert root.content_host.current_id == "s3"
+    setup_task = root.content_host._setup_task
+    if setup_task is not None:
+        await setup_task
 
     # Then switch to a configured S3-compatible source.
-    await app_context.root_vm.switch_connection_with(minio, TokenState.MISSING)
-    assert app_context.root_vm.content_host.current_id is None
+    with record_hub(app_context.hub) as sent:
+        await root.switch_connection_with(minio, TokenState.MISSING)
+
+    assert root.content_host.current_id is None
+    assert root.content_host.current is None
+    assert hosted.status is ConstructionStatus.DISPOSED
+    assert [message for message in sent if isinstance(message, ConnectionChangedMessage)] == [
+        ConnectionChangedMessage(connection=minio, auth_state=TokenState.MISSING)
+    ]
 
 
 # ── Journey 4: detect an interrupted journal ────────────────────────────────
@@ -276,51 +305,49 @@ class _SpyProvider(InMemoryFS):
 
 @pytest.mark.e2e
 @pytest.mark.asyncio
-async def test_journey_5_delete_cancel(app_context: AppContext) -> None:
-    """A cancelled confirmation decision leaves the provider untouched."""
+async def test_journey_5_delete_cancel(
+    app_context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Press ``d`` on a file, cancel the confirmation: the provider is untouched.
+
+    This drives the app's own delete path (``pane.delete``, the confirmation
+    dialog, then ``DualPaneVM.delete_in_focused``), so a regression that
+    deletes after Cancel fails here.
+    """
     fs = _SpyProvider()
     await fs.write_stream(PathRef(("foo.txt",)), _astream(b"keep me"))
+    s3_service = app_context.registry.get("s3")
+    assert isinstance(s3_service, S3Service)
+    monkeypatch.setattr(s3_service, "_s3_fs_factory", lambda _connection: fs)
+    # The fixture's connection has no config entry, so the mutation guard would
+    # refuse every delete and hide a delete that ran after Cancel.
+    monkeypatch.setattr(s3_service, "_mutation_check_factory", None)
+    monkeypatch.setattr(app_context.aws_session, "probe_token", _connected_probe)
 
-    pane = PaneVM(
-        provider=fs,
-        hub=app_context.hub,
-        dispatcher=app_context.dispatcher,
-        id_prefix="pane.spy",
-    )
-    pane.construct()
-    await pane.setup()
-    assert len(pane.entries) == 1
-    pane.entries[0].set_marked(True)
+    def focused_pane_shows_file() -> bool:
+        dual = app_context.root_vm.content_host.current
+        return (
+            isinstance(dual, DualPaneVM)
+            and dual.focused_pane.provider is fs
+            and dual.focused_pane.state is PaneState.IDLE
+            and [entry.name for entry in dual.focused_pane.entries] == ["foo.txt"]
+        )
 
-    # Simulate the confirm-cancel path: ConfirmationVM.ask returns False.
-    confirm_vm = app_context.confirm_vm
-    confirm_vm.construct()
+    app = AwsTuiApp(app_context)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await wait_until(focused_pane_shows_file, what="the S3 pane to show foo.txt")
+        await pilot.press("d")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="delete confirmation")
+        await wait_until(
+            lambda: isinstance(app.focused, ModalButton) and app.focused.button_id == "cancel",
+            what="initial focus on Cancel",
+        )
+        await pilot.press("enter")
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
+        await drain_workers(app)
 
-    # Synthesize a cancel decision: open + cancel before any await.
-    import asyncio
-
-    request = ConfirmRequest(
-        title="Delete foo.txt?",
-        body_lines=("Permanent.",),
-        confirm_label="Delete",
-        cancel_label="Cancel",
-        danger=True,
-    )
-
-    async def caller_decides_no() -> bool:
-        task = asyncio.create_task(confirm_vm.ask(request))
-        await asyncio.sleep(0)
-        confirm_vm.cancel_command.execute()
-        return await task
-
-    decision = await caller_decides_no()
-    assert decision is False
-
-    # The delete is NOT called because the caller (which would
-    # be a higher VM/widget) skipped delete on a cancelled decision.
-    # We assert the provider was untouched.
-    assert fs.delete_calls == []
-    pane.dispose()
+        assert fs.delete_calls == []
+        assert [entry.name for entry in await fs.list(PathRef(()))] == ["foo.txt"]
 
 
 # ── Journey 6: EMR source switch ──────────────────────────────────────────

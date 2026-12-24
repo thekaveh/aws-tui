@@ -168,9 +168,10 @@ markers = [
   # by default.
   "integration: tests that spin up a testcontainer or external service",
   # Tagged on every test in tests/e2e/test_journeys.py. Descriptive only;
-  # runs by default. Not every one drives a pilot — journeys 2-4 exercise the
-  # same end-to-end contracts below the app boundary, and the first test
-  # guards the tier's own credential isolation.
+  # runs by default. Journeys 1 and 5-9 drive the app with a pilot. Journeys
+  # 2-4 (copy, connection switch, interrupted journal) drive view models and
+  # the transfer journal below the app, and the first test guards the tier's
+  # own credential isolation.
   "e2e: end-to-end journeys (run by default)",
 ]
 

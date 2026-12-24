@@ -385,7 +385,7 @@ with the VM lifecycle.
 | Unit | `tests/unit` | VM, domain, infra behavior; isolated local I/O only, with no external services |
 | Snapshot | `tests/snapshot` | View rendering against golden SVGs per theme × screen-state combination, plus paired content-presence guards that reject blank-but-valid output |
 | Integration (in-process) | `tests/integration` | Full-app smoke + regression flows (app pilot, modal forwarding, multi-select, source swap, settings nav-page toggle, expired-SSO probe, etc.) |
-| E2E | `tests/e2e` | Pilot-driven user journeys |
+| E2E | `tests/e2e` | User journeys: journeys 1 and 5-9 drive the app with a pilot; journeys 2-4 (copy, connection switch, interrupted journal) run below the app on view models and the transfer journal |
 | Docs | `tests/docs` | Documentation contracts: executed examples, generators, links and ledger parity |
 | Minimum runtime | `tests/minimum_runtime` | Runtime smoke coverage at the declared direct dependency floors |
 | Integration (S3-compatible) | `-m integration` | Adobe S3Mock via testcontainers (opt-in) |
