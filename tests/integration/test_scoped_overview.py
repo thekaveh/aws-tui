@@ -13,6 +13,8 @@ from tests.helpers import drain_workers, wait_until
 from tests.integration.test_workspace_manager import focus_with_tabs, make_workspace_app
 from tests.unit.domain.test_overview_client import CountedSession, execution
 
+SERVICE_SETUP_TIMEOUT_SECONDS = 30
+
 
 def install_services(ctx):
     from aws_tui.demo.in_memory_emr import InMemoryEmr
@@ -48,6 +50,11 @@ async def choose_scope(app, ctx, pilot, kind):
     await wait_until(
         lambda: ctx.root_vm.content_host.current_id == service_id, what="service selection"
     )
+    # The page loads in the content host's own setup task, which drain_workers does not
+    # wait for; a scope chosen or a screenshot taken before it ends sees a half-loaded page.
+    setup_task = ctx.root_vm.content_host._setup_task
+    if setup_task is not None and not setup_task.done():
+        await asyncio.wait_for(setup_task, timeout=SERVICE_SETUP_TIMEOUT_SECONDS)
     await pilot.pause()
     page = ctx.root_vm.content_host.current
     if kind == "athena":

@@ -34,6 +34,9 @@ def test_scoped_overview_snapshot(tmp_path, monkeypatch, snap_compare, state, si
     async def prepare(pilot):
         await drain_workers(app)
         await choose_scope(app, ctx, pilot, "athena")
+        # Let the Athena page behind the dialog finish its layout first: its selector
+        # row can still be resizing, and the dialog does not hide that edge of it.
+        await settled_screenshot(app)
         await open_overview(app, pilot)
         vm = app.screen.vm
         vm._clock = lambda: datetime(2026, 1, 2, tzinfo=UTC)
