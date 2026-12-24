@@ -1,7 +1,8 @@
 # AWS Glue and Iceberg Metadata
 
 The Glue service is an AWS-only, read-only operations console for Data Catalog
-tables, ETL jobs, crawlers, and bounded Apache Iceberg metadata inspection. It
+tables, ETL jobs, crawlers, and bounded Apache Iceberg metadata inspection.
+The Iceberg metadata tabs read through Athena queries (section 3). It
 also provides typed handoffs to S3 and Athena without executing a query or
 changing resources automatically.
 

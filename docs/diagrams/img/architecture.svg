@@ -69,7 +69,7 @@
           <text x="195" y="274">left PaneVM · right PaneVM</text><text x="195" y="294">entries · marks · transfers</text>
           <text x="455" y="274">ApplicationsVM · JobRunsVM</text><text x="455" y="294">detail · logs · clone</text>
           <text x="715" y="274">CatalogVM · JobsVM · CrawlersVM</text><text x="715" y="294">GlueIcebergVM · handoff commands</text>
-          <text x="975" y="274">QueryVM · HistoryVM</text><text x="975" y="294">ResultsVM · SavedQueriesVM</text>
+          <text x="975" y="274">QueryVM · HistoryVM</text><text x="975" y="294">ResultsVM · SavedVM</text>
         </g>
 
         <g fill="#0f172a" stroke="#a78bfa" stroke-width="2">

@@ -65,7 +65,7 @@ asciinema rec -t "aws-tui: S3Mock to local copy" \
     assets/recordings/s3mock-copy.cast
 # inside:
 aws-tui
-# Shift+S until the left pane title shows dev-s3
+# Shift+S until the left pane's bottom border reads s3-compatible · s3mock-local · localhost:9000
 # navigate into a bucket
 # use Shift+Down or Ctrl+Click to mark two files
 # c (copy)

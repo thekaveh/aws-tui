@@ -38,7 +38,7 @@ git checkout develop && git pull --ff-only
 git checkout -b release/vX.Y.Z
 
 # 1. Cut the changelog: rename [Unreleased] → [X.Y.Z] - <today>
-#    and prepend a fresh empty [Unreleased] block.
+#    and prepend a fresh [Unreleased] block (its intro paragraph stays there).
 scripts/cut-changelog.sh X.Y.Z
 
 # 2. Bump the version constant.
@@ -352,9 +352,11 @@ deploy.
    the same repository, so one deploy key covers it.
 3. In Settings → **Secrets and variables** → **Actions**, add
    `WIKI_DEPLOY_KEY` with the contents of the private `wiki_deploy` file.
-4. Optionally override `WIKI_REMOTE` (defaults to the repository's own
-   `.wiki.git`) and `WIKI_KNOWN_HOSTS` (defaults to the pinned GitHub host
-   key in `scripts/docs/push_wiki.py`).
+4. The hosted wiki job passes only `WIKI_DEPLOY_KEY`. For a local
+   `python -m scripts.docs.push_wiki --push` run, you can also set the environment
+   variables `WIKI_REMOTE` (defaults to the repository's own `.wiki.git`) and
+   `WIKI_KNOWN_HOSTS` (the path of a known_hosts file; defaults to the pinned
+   GitHub host key in `scripts/docs/push_wiki.py`).
 5. Delete the local key pair once both halves are stored.
 
 Verify without publishing anything: `make docs-wiki` renders the surface and

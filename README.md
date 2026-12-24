@@ -28,7 +28,9 @@ selections for each connection and region.
 - **Scoped overview:** watch selected jobs, queries, crawlers and session transfers,
   then open their existing detail views.
 
-Glue inspection is read-only. Glue-to-Athena handoffs prefill a
+Glue catalog, job and crawler inspection is read-only. The Iceberg metadata
+tabs, except **Peek**, read through bounded Athena queries, which can incur
+charges and write query results. Glue-to-Athena handoffs prefill a
 `SELECT * … LIMIT 5` query without executing it. Athena execution can incur
 AWS charges and write query results, subject to your AWS permissions and workgroup settings.
 

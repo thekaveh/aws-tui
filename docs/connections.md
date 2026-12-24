@@ -155,6 +155,9 @@ For each SSO-backed AWS connection, aws-tui checks the cached SSO token
 - It finds the SSO cache file the same way as the pinned botocore version.
 - It reads `expiresAt` and compares it with the current UTC time, with a
   60-second margin.
+- An expired access token still counts as `connected` when the cache also holds
+  a refresh token and a client registration that has not expired. botocore
+  refreshes the token on the next AWS call.
 - The result is `connected`, `expired` or `missing`.
 
 SSO-backed profiles use local AWS config and SSO cache reads only; no AWS

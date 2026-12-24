@@ -115,17 +115,17 @@ their existing source-cycle behavior.
 
 These actions are wired by `EmrServerlessPage`. The EMR page is mounted in
 place of the S3 dual-pane when the **EMR** navigation row is selected.
-Bindings resolve at App level and short-circuit through `_emr_active_pane()`
-before the dual-pane guard fires. Non-printable navigation keys use App
-priority where appropriate; printable action keys remain non-priority so a
-focused editable widget can consume text first.
+While it is shown, its bindings take precedence over the file-pane bindings.
+Non-printable navigation keys use App priority where appropriate; printable
+action keys remain non-priority so a focused editable widget can consume text
+first.
 
 | Action | Default | Notes |
 |---|---|---|
 | Open application picker | `a` | Opens the applications dropdown above the LEFT pane. The picker overlays the current layout without resizing the runs or detail panes. It is also reachable with `Tab` and opens with `Enter` or `Space`. |
 | Select AWS source | `Tab`, then `Enter` / `Space` | The bordered source selector chooses an exact configured profile and region; `Shift+S` remains the resolver-order shortcut. |
 | Cycle next application | `Shift+A` | Cycles to the next EMR application without opening the picker. `Shift+S` remains available to switch the EMR page to the next configured AWS profile. |
-| State filter chips | `1` `2` `3` `4` `5` | Multi-select toggles, one chip per state in this key order: `SUCCESS` / `RUNNING` / `PENDING` / `FAILED` / `CANCELLED`. Source of truth: ``_KEY_TO_STATE`` in ``ui/widgets/emr_serverless/job_runs_pane.py``. The transient pre-terminal states `SUBMITTED` / `SCHEDULED` / `QUEUED` / `CANCELLING` are NOT chip-filterable — they always render (they're members of the initial all-on default filter set and have no toggle key). |
+| State filter chips | `1` `2` `3` `4` `5` | Multi-select toggles, one chip per state in this key order: `SUCCESS` / `RUNNING` / `PENDING` / `FAILED` / `CANCELLED`. The transient pre-terminal states `SUBMITTED` / `SCHEDULED` / `QUEUED` / `CANCELLING` are NOT chip-filterable — they always render (they're members of the initial all-on default filter set and have no toggle key). |
 | Cursor up / down | `↑` `↓` (also `k` / `j`) | Moves the LEFT-pane row cursor; master-detail follows the cursor (the RIGHT pane re-loads on every cursor move, not only on `Enter`). |
 | Scroll run details | `↑` / `↓`, `k` / `j`, `PageUp` / `PageDown`, `Home` / `End` | Focus detail with `Tab` from runs. Scroll lines, pages, or to the content boundaries without changing the selected run. |
 | Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. |
@@ -317,7 +317,9 @@ whole `[keybindings]` table at startup. If one entry names an unknown action,
 assigns a malformed key, or gives two actions the same key (§2.1), aws-tui
 ignores the entire table. Every action then uses its default key, including the
 actions that you remapped correctly. aws-tui writes a warning to its log and
-starts normally.
+starts normally. A value that is not a string or a list of strings, for example
+`false` or `1`, is different: aws-tui refuses the whole `config.toml` until you
+repair it.
 
 Run `aws-tui doctor` to check the table. Its `keymap` line reads `ok`, or it
 names the problem: `unknown_action`, `keybinding_collision` or
@@ -539,7 +541,7 @@ screen bindings. Without that, pressing `Enter` inside the theme
 picker or confirm modal would fire the dual-pane `descend` action and
 never reach the modal's confirm handler.
 
-`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. When a dialog has no Up/Down handler of its own, Up and Down move its focused list or scroll its focused scroll area. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus. In **Workspaces and bookmarks**, they move the list highlight while the name field keeps the focus.
+The app forwards supported actions to the active modal and consumes the keys even when the modal has no handler for them. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. When a dialog has no Up/Down handler of its own, Up and Down move its focused list or scroll its focused scroll area. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus. In **Workspaces and bookmarks**, they move the list highlight while the name field keeps the focus.
 
 `Shift+Up` and `Shift+Down` are not priority bindings. A focused text editor, such as the Athena SQL editor, receives them first and selects text. The file panes take no focus, so the keys still reach them and extend the marked rows.
 
@@ -547,18 +549,7 @@ Enter has separate routing. In a focused editable multiline editor, Enter replac
 
 Backspace deletes text when an Input or TextArea has focus. Otherwise, it tries the modal's cancel, close, or dismiss handler. Escape remains locally owned by each overlay. These routes prevent hidden pane navigation.
 
-## 5. Layer separation
-
-Views route through action IDs and `BindingResolver`; service-neutral
-VM messages handle cross-service requests. Keep new keyed actions in
-`KeymapStore` and `ActionRegistry` together. Palette-only commands such
-as `glue.open_s3_location` belong in `ActionRegistry` and the curated
-palette, but do not need a default key. The same rule applies to
-`athena.open_result_location`.
-
-The Glue table and snapshot Athena handoffs are keyed, palette-visible actions. Keyboard, palette, and button entry points dispatch their registered action IDs before the VM publishes the typed request.
-
-## 6. Loaded listing controls
+## 5. Loaded listing controls
 
 `/` opens the focused file pane's case-insensitive name filter. Typing updates
 rows immediately; Escape or Done retains the query. Clear in the editor or pane
@@ -582,7 +573,7 @@ the filter; refreshing the same directory preserves it. The chosen sort lasts
 for the pane lifetime, including navigation, refresh, and source changes. Only visible real marks
 contribute to transfer targets until Clear restores hidden marks.
 
-## 7. Transfer history binding migration
+## 6. Transfer history binding migration
 
 `app.transfer_history` defaults to `Ctrl+T`. An existing custom action bound to
 that key must move to another key, or explicitly remap/disable the new action:

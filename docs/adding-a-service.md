@@ -98,7 +98,7 @@ needs a `construct → destruct → dispose` surface.
    it from both app mount paths.
 
 5. **Reuse existing VM families** where possible:
-    - For storage-like services (lists with hierarchy), the file-manager VMs in `vm/file_manager/` work as-is. Write a new `FileSystemProvider` and reuse `PaneVM` + `DualPaneVM`. See `src/aws_tui/domain/filesystem.py` for the protocol, and §3 / §4 of the design spec for the architectural shape.
+    - For storage-like services (lists with hierarchy), the file-manager VMs in `vm/file_manager/` work as-is. Write a new `FileSystemProvider` and reuse `PaneVM` + `DualPaneVM`. See `src/aws_tui/domain/filesystem.py` for the protocol, and §3 / §4 of the original design spec (`docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository) for the architectural shape.
     - For flat resource lists (EC2 instances, IAM users): write a new
       `ListPaneVM` under `vm/<service>/` and a corresponding widget
       family under `ui/widgets/<service>/`.
@@ -137,11 +137,11 @@ needs a `construct → destruct → dispose` surface.
    protected `[:] more` command-palette hint and `[q] quit` at narrow widths,
    while hidden actions remain bound and palette-visible.
 
-   Publish immutable
-   typed requests for app-level cross-service state; the composition root owns
-   delivery and Textual integration. Buttons, keys, and palette entries must
-   dispatch the same registered action rather than calling a VM through a
-   separate path.
+    Publish immutable
+    typed requests for app-level cross-service state; the composition root owns
+    delivery and Textual integration. Buttons, keys, and palette entries must
+    dispatch the same registered action rather than calling a VM through a
+    separate path.
 
 For cross-service links, publish an immutable VM message carrying plain
 identifiers and source identity. The app composition root resolves the

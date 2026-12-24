@@ -28,6 +28,10 @@ preserved when present.
 with any other table or key is refused as a whole. No configured connection opens
 until you repair it.
 
+A `[keybindings]` value that is not a string or a list of strings, for example
+`false` or `1`, is a configuration error: aws-tui refuses the whole file, as for
+an unknown key.
+
 An unknown action in `[keybindings]` does not refuse the file. Instead, aws-tui
 writes a warning to its log and ignores the whole `[keybindings]` table, so
 every action keeps its default key. A key collision between two actions, or a
@@ -90,7 +94,7 @@ operations and source/destination files. See [Cookbook](cookbook.md#4-inspect-tr
 The global `app.transfer_history` action defaults to `Ctrl+T`. Remap it through
 `[keybindings]` as with other actions, or set it to `[]` to disable its shortcut.
 An existing custom binding using `Ctrl+T` must be moved or the history action
-remapped to avoid a new collision. See [Keybindings](keybindings.md#7-transfer-history-binding-migration).
+remapped to avoid a new collision. See [Keybindings](keybindings.md#6-transfer-history-binding-migration).
 
 ## 5. Local Athena SQL drafts
 

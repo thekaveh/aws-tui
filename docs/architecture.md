@@ -68,7 +68,7 @@ scanned.
         component that retains one typed, replaceable table reference.
 
     - `vm/emr_serverless/` — `EmrServerlessPageVM` plus its
-        `ApplicationsVM` / `JobRunsVM` / `JobRunDetailVM` / `JobRunLogsVM` children
+        `ApplicationsVM` / `JobRunsVM` / `JobRunDetailVM` / `JobRunLogsVM` / `DashboardVM` children
         (the read-mostly EMR Serverless browser with logs streaming and reviewed
         new-job or clone submission).
         Its immutable `ServiceSourceContext` carries the active connection name, optional distinct AWS profile, and region to the service view. The shared `ServiceSourceHeader` renders that identity above the EMR application picker.
@@ -288,7 +288,7 @@ content via the same cascade.
 When outgoing content exposes `shutdown`, `ContentHostVM.set_content(...)` awaits it before calling `dispose`. Hosted VM shutdown is awaited before disposal. The host owns disposal of a candidate that is never adopted. Every hosted service's owned operations drain before
 teardown. App shutdown is task-owned and idempotent.
 
-Explicit quit and Textual unmount (including fatal teardown) await the same sequence. First, stop navigation intake and drain transfers, setup, queries, and preview workers. Then close every aioboto3 client and dispose subscriptions and the VM tree. Finally, flush and close logs so teardown diagnostics remain available (spec §6.4).
+Explicit quit and Textual unmount (including fatal teardown) await the same sequence. First, stop navigation intake and drain transfers, setup, queries, and preview workers. Then close every aioboto3 client and dispose subscriptions and the VM tree. Finally, flush and close logs so teardown diagnostics remain available (§6.4 of the original design spec, `docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository).
 
 Navigation closes intake synchronously before the app stops its workers.
 After the service-lock barrier, its owner cancels and drains navigation tasks,
@@ -361,6 +361,19 @@ ambiguous, or stale identities stop at an advisory; VMs never import UI code.
 `CopyTableReferenceRequest` carries one exact `TableRef` to the composition root. The root updates `TableClipboardVM` and hands the identifier to the app's clipboard writer. The writer's toast states which channel actually accepted it. Palette eligibility is VM-owned state: the palette projects global commands
 and only commands whose declared service IDs include the active service.
 
+Key bindings and commands follow the same separation. Views route through
+action IDs and `BindingResolver`; service-neutral VM messages handle
+cross-service requests. Keep new keyed actions in `KeymapStore` and
+`ActionRegistry` together. Palette-only commands such as
+`glue.open_s3_location` and `athena.open_result_location` belong in
+`ActionRegistry` and the curated palette, but do not need a default key. The
+Glue table and snapshot Athena handoffs are keyed, palette-visible actions:
+keyboard, palette and button entry points dispatch their registered action IDs
+before the VM publishes the typed request. Textual checks App-level priority
+bindings before a modal's own bindings, so `AwsTuiApp._consumed_by_modal`
+forwards the supported actions to the active modal and consumes the keys when
+the modal has no handler ([Keybindings §4](keybindings.md#4-modal-forwarding-for-enter-escape-and-arrow-keys)).
+
 Cross-service and shared-chrome messages use the `MessageHub`. VMs subscribe directly where they own the reaction. Widgets use `HubSubscriberMixin` when a view must consume hub traffic. Local VM-to-view updates use each VM's
 `on_property_changed` observable instead of the global hub. Widget-owned
 subscriptions are disposed on unmount, and VM-owned subscriptions are disposed
@@ -400,8 +413,8 @@ macOS to detect platform-specific rendering drift, so record goldens on
 Python 3.12. Hosted checks are manual-only; run the applicable snapshot tests
 locally.
 
-Run the default tiers (unit + snapshot + e2e + in-process integration)
-with `uv run pytest`. Opt into the S3-compatible tier with
+Run the default tiers (unit, snapshot, e2e, in-process integration, docs and
+minimum runtime) with `uv run pytest`; the docs tier needs the `docs` dependency group. Opt into the S3-compatible tier with
 `uv run pytest -m integration` — it spins up a container, which the
 default `addopts` filter excludes (`-m 'not integration'`).
 
@@ -419,8 +432,8 @@ Modules at the `src/aws_tui/` top level, including the composition root and `app
     page VM (S3 service hosts it).
     `src/aws_tui/vm/emr_serverless/page_vm.py::EmrServerlessPageVM` —
     another concrete page VM; a richer pattern
-    that orchestrates four child VMs (`ApplicationsVM`,
-    `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`). Its three independent
+    that orchestrates five child VMs (`ApplicationsVM`,
+    `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`, `DashboardVM`). Its three independent
     pollers are Textual intervals in `ui/widgets/emr_serverless/page.py`.
 
 4. `src/aws_tui/services/s3/service.py` — the first concrete service

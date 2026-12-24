@@ -11,6 +11,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Changed
 
+- Maintenance: the release workflow restores the docs dependency group before its documentation checks, `scripts/cut-changelog.sh` keeps the `[Unreleased]` intro under the fresh heading, the wiki sidebar keeps each group as its own list item, the docs group declares `mkdocs`, and the test suite no longer reads the developer's own configuration folder or AWS files.
 - Maintenance: tests no longer read the theme files of the user who runs them; the generated MkDocs configuration fails a strict build on an unrecognized relative link; the install guide says where to get `uv` and how to update it; the unused `AthenaPageVM.refresh_for_credential_recovery` is removed.
 - Dependency updates: reactivex 6.1.2 (the declared range now admits 6.x), docutils 0.23.1, which closes two security alerts, mkdocs-material 9.8.3 and pyyaml 6.0.5. The Pages and release workflows use `actions/upload-pages-artifact` 5.0.1 and `peter-evans/create-pull-request` 8.1.4.
 - Maintenance: the layer check also catches a banned module imported by name (`from aws_tui.infra import aws_session`), runs without syncing the development environment, and runs once per CI gate instead of twice. The release workflow loses its unused tag-push branches.
@@ -38,6 +39,26 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Fixed
 
+- Pressing Run again while an Athena query runs no longer stops it and starts a second, billed query.
+- Athena restores a remembered workgroup, catalog or database that is past the first page of its list, and keeps the remembered choice when the list cannot be read in full. Before, it selected the first row and forgot the remembered one.
+- Athena History and Saved no longer offer Load more during a refresh, and a refresh no longer shows the list as empty before it finishes.
+- Enter in the Athena query options dialog toggles the reuse switch and applies the options from the age field.
+- The Athena export completion message appears as a standard aws-tui toast instead of Textual's own notification.
+- Opening a Glue table reports the provider's error when a later page of databases or tables fails, instead of "discovery did not complete".
+- EMR Serverless: the runs poll keeps the pages loaded with load more and the run selected on them, so the detail and logs stay on that run. Before, each poll cut the list back to its first page.
+- EMR Serverless: the job detail pane keeps every row and its scroll position while it refreshes a running job, instead of showing "loading…" on each poll.
+- EMR Serverless: a narrow logs pane shows whether the log filter is on or off.
+- File manager: the first click on the other pane's cursor row only moves the focus; it no longer opens the row or goes up a folder.
+- File manager: the copy, move and delete chips follow the focused pane after a switch between panes.
+- Transfers: a skipped folder or empty file no longer shows as streaming.
+- A local folder that the operating system refuses shows file-permission advice instead of AWS credential advice.
+- Leaving or closing the file manager no longer waits for the folder listing that follows a move, rename or new folder.
+- Settings: the connection protection list updates when an S3 connection is added, edited or removed on the same page.
+- The Parquet preview worker no longer imports modules from the folder aws-tui was started in.
+- When an overwrite fails and the original cannot be put back, the record of its hidden backup is kept, so the next start restores the original.
+- Replacing an existing export file keeps that file's permissions instead of making it private.
+- Copying, moving, renaming and deleting files, and deleting folders, works in folders on file systems without a no-replace rename (NFS, WSL2 `/mnt/c`, ecryptfs, some FUSE). Copying, moving or renaming a folder there fails with a clear message instead of "Invalid argument".
+- A transfer-history save that was killed no longer leaves its temporary file behind for good; the next save removes it.
 - Leaving the Athena page while its export dialog is open no longer ends aws-tui with `NoMatches`. A refresh of the dialog that was queued before could run while the dialog was being removed.
 - The command palette finds an action by the name its Commands legend chip shows, for example `run`, `stop`, `themes`, `next theme`, `switch pane` or `switch app`. Before, typing a chip name found nothing for six actions.
 - Credential recovery notices and the local-fallback notice say to choose **Retry active source credentials** in the command palette, which works on every page. Before, they said "press a to retry" or "press r in a pane to retry", but on EMR Serverless `a` opens the application picker, in an idle file pane `a` selects all rows, and after the local fallback `r` only lists the local panes again.
@@ -200,7 +221,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Sending Athena results to S3 is refused, with a notice, when the Athena page cannot be captured; it no longer starts a handoff without a rollback.
 - A copy that reached its destination before its cancel took effect is recorded as completed in transfer history; the live row still shows cancelled.
 - A folder whose S3 listing has a prefix with an empty path component lists its other entries and names the omitted prefix in a notice, instead of showing an error. Copy, move and delete still refuse such a tree.
-- Byte sizes just below a unit boundary are labelled in the next unit (1048575 bytes is 1.0 MB, not 1024.0 kB).
+- Byte sizes just below a unit boundary are labelled in the next unit (1048575 bytes is 1.0 MiB, not 1024.0 KiB).
 - Athena SQL completion replaces only the token under the cursor, even when text is selected. Previously the whole selection was replaced.
 - Opening an S3 location no longer crashes the application when restoring the previous Glue page fails. The failure is logged, and the handoff failure is reported.
 - Switching an Athena page to a catalog that has no databases keeps its state when the page hands off to another service, instead of dropping it.
