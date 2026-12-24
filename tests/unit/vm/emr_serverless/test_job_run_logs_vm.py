@@ -1104,6 +1104,38 @@ async def test_follow_owned_dedup_freshness_stop_and_overlap(monkeypatch):
     vm.dispose()
 
 
+async def test_a_reload_with_no_stream_drops_the_previous_read_error(monkeypatch):
+    """NO_FILES kept the throttling error of the read before it, and the pane showed it."""
+    from aws_tui.domain.filesystem import ThrottledError
+
+    vm, fake, _ = _cw_vm(monkeypatch)
+    await vm.load()
+    kept = vm.lines
+    real_list = fake.list_cloudwatch_streams
+
+    async def throttled(**_kwargs):
+        raise ThrottledError("slow down")
+
+    async def no_streams(**_kwargs):
+        return ()
+
+    monkeypatch.setattr(fake, "list_cloudwatch_streams", throttled)
+    await vm.load(use_cache=False)
+    assert vm.state is LogsState.ERROR
+    assert vm.failure_kind == "throttled"
+
+    monkeypatch.setattr(fake, "list_cloudwatch_streams", no_streams)
+    await vm.load(use_cache=False)
+
+    assert vm.state is LogsState.NO_FILES
+    assert vm.failure_kind is None
+    assert vm.error_text is None
+    assert vm.lines == kept, "NO_FILES keeps the lines already read"
+    monkeypatch.setattr(fake, "list_cloudwatch_streams", real_list)
+    await vm.shutdown()
+    vm.dispose()
+
+
 @pytest.mark.parametrize(
     "kind", ["auth", "denied", "throttle", "unreachable", "missing", "invalid", "unexpected"]
 )

@@ -220,3 +220,16 @@ async def test_loading_placeholder_rendered() -> None:
     """Selecting a target shows the loading placeholder before the first read."""
     rendered = await _render_placeholder(selected=True, showing="loading")
     assert "loading" in rendered
+
+
+def test_the_detail_header_uses_the_runs_list_glyph_for_every_state() -> None:
+    """SUBMITTED, SCHEDULED and QUEUED showed as '?' in the detail header."""
+    from types import SimpleNamespace
+
+    from aws_tui.domain.emr_serverless import JobRunState
+    from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import _state_label
+    from aws_tui.ui.widgets.emr_serverless.job_runs_pane import _STATE_GLYPH
+
+    for state in JobRunState:
+        label = _state_label(SimpleNamespace(state=state))  # type: ignore[arg-type]
+        assert label == f"{_STATE_GLYPH[state]} {state.value}"

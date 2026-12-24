@@ -111,6 +111,8 @@ async def test_full_details_exact_wire_and_version_tagging(session: RecordingSes
     assert config["config"].connect_timeout == 10
     assert config["config"].read_timeout == 60
     assert config["config"].retries == {"total_max_attempts": 6, "mode": "adaptive"}
+    # Every client names aws-tui, as session clients already did (design spec section 8.3).
+    assert config["config"].user_agent_extra.startswith("aws-tui/")
     metadata["note"] = "changed"
     tags[0]["Value"] = "changed"
     assert dict(details.metadata or ())["note"] == "[bold]literal[/bold]"

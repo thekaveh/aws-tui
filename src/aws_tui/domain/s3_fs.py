@@ -79,6 +79,7 @@ from aws_tui.domain.s3_versions import (
 )
 from aws_tui.domain.sync_checksum import SyncChecksum, check_sync_cancellation
 from aws_tui.domain.task_outcome import report_abandoned_outcome
+from aws_tui.version import __version__
 
 # Family of transport-layer failures that the user should see as
 # "endpoint unreachable" rather than a generic provider error. We
@@ -204,16 +205,17 @@ class S3FS:
         self._endpoint_url: str | None = endpoint_url
         self._verify_tls: bool = verify_tls
         self._move_namespace = move_namespace
-        # Apply the same retry / timeout policy spec §6.3 + §7.3 mandates for
-        # every AWS client. infra/AwsSession.client() does the equivalent for
-        # service callers; S3FS is constructed directly with an aioboto3
-        # Session by S3Service, so the budget has to live here too.
+        # Apply the same retry / timeout policy and user agent that design spec
+        # §8.3 mandates for every AWS client. infra/AwsSession.client() does the
+        # equivalent for service callers; S3FS is constructed directly with an
+        # aioboto3 Session by S3Service, so the policy has to live here too.
         self._config = BotoConfig(
             s3={"addressing_style": "path" if force_path_style else "auto"},
             signature_version="s3v4",
             retries={"total_max_attempts": 6, "mode": "adaptive"},
             connect_timeout=10,
             read_timeout=60,
+            user_agent_extra=f"aws-tui/{__version__}",
         )
 
     @property

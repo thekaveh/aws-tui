@@ -881,8 +881,12 @@ class JobRunLogsVM(IsolatedComponentVM):
             self._notify("available_streams")
             self._notify("current_stream")
             if selected is None:
+                # A missing stream is not a failure: drop the previous read's error so
+                # the pane does not show it as the reason for NO_FILES.
+                self._error_text = self._failure_state = self._failure_kind = None
                 self._cloudwatch_status(LogSourceState.UNAVAILABLE, "not created yet")
                 self._set_state(LogsState.NO_FILES)
+                self._notify("failure_kind")
                 return None
             end = max(self._run_created_at_ms, _now_ms())
             snapshot = await self._client.read_cloudwatch_events(

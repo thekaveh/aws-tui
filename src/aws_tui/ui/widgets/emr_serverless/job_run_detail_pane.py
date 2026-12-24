@@ -23,6 +23,8 @@ from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.vm.emr_serverless.job_run_detail_vm import JobRunDetailVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 
+#: One glyph per job-run state, the same shapes as the runs list chips
+#: (``job_runs_pane._STATE_GLYPH``).
 _TERMINAL_GLYPH: dict[str, str] = {
     "SUCCESS": "✓",
     "FAILED": "✗",
@@ -30,6 +32,9 @@ _TERMINAL_GLYPH: dict[str, str] = {
     "CANCELLING": "⊘",
     "RUNNING": "●",
     "PENDING": "⏸",
+    "SUBMITTED": "↻",
+    "SCHEDULED": "↻",
+    "QUEUED": "↻",
 }
 
 

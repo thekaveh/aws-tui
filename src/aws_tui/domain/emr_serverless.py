@@ -32,6 +32,7 @@ from aws_tui.domain.filesystem import (
     ThrottledError,
     ValidationError,
 )
+from aws_tui.version import __version__
 
 if TYPE_CHECKING:
     import aioboto3
@@ -45,6 +46,7 @@ _EMR_BOTO_CONFIG: BotoConfig = BotoConfig(
     connect_timeout=10,
     read_timeout=60,
     retries={"total_max_attempts": 6, "mode": "adaptive"},
+    user_agent_extra=f"aws-tui/{__version__}",
 )
 EMR_BOTO_CONFIG: BotoConfig = _EMR_BOTO_CONFIG
 

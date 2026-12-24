@@ -682,6 +682,15 @@ def test_emr_boto_config_pins_timeout_and_retry_shape() -> None:
     assert EMR_BOTO_CONFIG is _EMR_BOTO_CONFIG
 
 
+def test_emr_clients_identify_aws_tui_like_every_other_client() -> None:
+    """EMR calls lacked the aws-tui user agent, so CloudTrail could not attribute them."""
+    from aws_tui.domain.emr_serverless import EMR_CANCEL_BOTO_CONFIG
+    from aws_tui.version import __version__
+
+    assert _EMR_BOTO_CONFIG.user_agent_extra == f"aws-tui/{__version__}"
+    assert EMR_CANCEL_BOTO_CONFIG.user_agent_extra == f"aws-tui/{__version__}"
+
+
 @pytest.mark.asyncio
 async def test_list_job_runs_page_forwards_token_and_maps_the_page() -> None:
     """The real client's paging method had no direct test at all — 26/26 of its
