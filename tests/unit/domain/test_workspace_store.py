@@ -399,12 +399,35 @@ def test_equal_old_content_is_not_evidence_of_publication(tmp_path, monkeypatch)
 def test_stage_name_collision_does_not_delete_unowned_file(tmp_path, monkeypatch):
     import aws_tui.domain.workspace_store as module
 
-    stage = tmp_path / ".workspace-collision"
+    stage = tmp_path / f".workspace-{os.getpid()}-collision.json.tmp"
     stage.write_bytes(b"unrelated")
     monkeypatch.setattr(module.secrets, "token_hex", lambda _size: "collision")
     with pytest.raises(WorkspaceError):
         WorkspaceStore(path=tmp_path / "workspaces.json").save(workspace())
     assert stage.read_bytes() == b"unrelated"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="owner liveness uses POSIX signals")
+def test_a_save_sweeps_stages_left_by_a_killed_writer_and_flushes_the_folder(tmp_path, monkeypatch):
+    """A writer killed between staging and the rename left its stage file forever."""
+    import aws_tui.domain.workspace_store as module
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    orphan = tmp_path / f".workspace-{proc.pid}-{'0' * 32}.json.tmp"
+    orphan.write_bytes(b"{}")
+    flushed: list[int] = []
+    monkeypatch.setattr(
+        module, "fsync_directory_descriptor", lambda fd, *, full: flushed.append(full)
+    )
+    store = WorkspaceStore(path=tmp_path / "workspaces.json")
+
+    store.save(workspace())
+
+    assert [record.name for record in store.list()] == ["Research"]
+    assert not orphan.exists()
+    assert not list(tmp_path.glob(".workspace-*"))
+    assert flushed == [False]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX directory-descriptor ownership")

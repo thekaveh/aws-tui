@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import json
 import os
 import threading
@@ -13,9 +12,6 @@ import pytest
 
 
 def api():
-    assert importlib.util.find_spec("aws_tui.infra.sql_snippet_store") is not None, (
-        "Local SQL snippet storage is missing"
-    )
     return importlib.import_module("aws_tui.infra.sql_snippet_store")
 
 
@@ -133,6 +129,29 @@ def test_publish_permission_error_preserves_library_and_cleans_stage(tmp_path, m
     assert path.read_bytes() == before
     assert store.list() == (saved,)
     assert not list(tmp_path.glob(".snippet-*"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="owner liveness uses POSIX signals")
+def test_a_save_sweeps_stages_left_by_a_killed_writer_and_flushes_the_folder(tmp_path, monkeypatch):
+    """A writer killed between staging and the rename left a full plaintext copy forever."""
+    import subprocess
+    import sys
+
+    m = api()
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    orphan = tmp_path / f".snippet-{proc.pid}-abcd1234.json.tmp"
+    orphan.write_text("{}", encoding="utf-8")
+    flushed: list[object] = []
+    monkeypatch.setattr(m, "fsync_directory", flushed.append)
+    store = m.SqlSnippetStore(path=tmp_path / "sql-snippets.json")
+
+    saved = store.add("Daily", "SELECT 1", provenance="Local editor")
+
+    assert store.list() == (saved,)
+    assert not orphan.exists()
+    assert not list(tmp_path.glob(".snippet-*"))
+    assert flushed == [tmp_path]
 
 
 def test_independent_store_instances_preserve_both_updates(tmp_path):
