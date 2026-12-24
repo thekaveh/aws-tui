@@ -979,7 +979,6 @@ async def test_public_quit_drains_pending_first_run_rail_prune(app_context_facto
             release.set()
             await quit_task
             # This is observed before run_test's context performs its cleanup.
-            print("rail message pump cancelled during public quit:", prune_cancelled.is_set())
             assert not prune_cancelled.is_set()
             assert nav.styles.width == width_before
             assert not spacer.display
