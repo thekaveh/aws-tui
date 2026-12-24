@@ -2738,6 +2738,58 @@ async def test_a_user_catalog_switch_reads_only_the_first_database_page() -> Non
 
 
 @pytest.mark.asyncio
+async def test_a_user_workgroup_switch_reads_only_the_first_catalog_page() -> None:
+    client = _OneRowPageClient()
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    page = make_page_vm(client, selection_store=store)
+    await page.setup()
+    await page.load_more_workgroups()
+    store.set(scope, "catalog", "federated")
+    client.catalog_calls.clear()
+
+    await page.select_workgroup("analysts")
+
+    assert client.catalog_calls == [("analysts", None)]
+    assert page.context.catalog == "AwsDataCatalog"
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_fallback_for_a_removed_workgroup_reads_one_catalog_page() -> None:
+    client = _OneRowPageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    assert page.context.catalog == "AwsDataCatalog"
+    client.catalogs["analysts"] = [
+        AthenaCatalogSummary("federated", "LAMBDA", None),
+        AthenaCatalogSummary("AwsDataCatalog", "LAMBDA", None),
+    ]
+    client.workgroups = [client.workgroups[1]]
+    client.catalog_calls.clear()
+
+    await page.refresh_query_context()
+
+    assert client.catalog_calls == [("analysts", None)]
+    assert (page.context.workgroup, page.context.catalog) == ("analysts", "federated")
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_fallback_for_a_removed_catalog_reads_one_database_page() -> None:
+    client = _OneRowPageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    assert page.context.database == "default"
+    client.catalogs["primary"] = [AthenaCatalogSummary("federated", "LAMBDA", None)]
+    client.databases[("primary", "federated")] = ["remote", "default"]
+    client.database_calls.clear()
+
+    await page.refresh_query_context()
+
+    assert client.database_calls == [("primary", "federated", None)]
+    assert (page.context.catalog, page.context.database) == ("federated", "remote")
+
+
+@pytest.mark.asyncio
 async def test_workgroup_change_cannot_publish_a_late_catalog_page() -> None:
     client = PageClient()
     page = make_page_vm(client)
