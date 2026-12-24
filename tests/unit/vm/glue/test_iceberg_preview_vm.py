@@ -313,11 +313,11 @@ async def test_ensure_loaded_runs_once_per_binding_then_no_ops() -> None:
     await vm.ensure_loaded()
 
     assert len(port.queries) == 1
-    assert vm.needs_load is False
+    assert vm.needs_load_for(None) is False
 
     # A new binding is a new question, so it may load again.
     vm.bind("s3://bkt/other", profile="p", region="r")
-    assert vm.needs_load is True
+    assert vm.needs_load_for(None) is True
     await vm.ensure_loaded()
     assert len(port.queries) == 2
 
@@ -332,7 +332,7 @@ async def test_a_cancelled_scan_that_rests_on_empty_is_not_retried_forever() -> 
     assert vm.state is PaneState.EMPTY
 
     # The pane would call this again on the refresh that EMPTY itself triggered.
-    assert vm.needs_load is False
+    assert vm.needs_load_for(None) is False
 
 
 def test_a_subscriber_cannot_dispose_the_property_stream_for_the_others() -> None:

@@ -1,10 +1,10 @@
 """TransfersVM — composite of :class:`TransferVM` instances.
 
 Subscribes to :class:`TransferProgressMessage` on the hub and updates the
-matching :class:`TransferVM`. Exposes derived totals (active_count,
-total_bytes_done/total) consumed by the retained status VM and transfers
-overlay. Publishes "transfers" on the hub and on its own
-:attr:`TransfersVM.on_property_changed`, which the overlay binds to.
+matching :class:`TransferVM`. ``active_count`` is read by the app and by
+``cancel_all``. Publishes "transfers" on the hub and on its own
+:attr:`TransfersVM.on_property_changed`, which the overlay binds to; the overlay
+reads each row's own model for its byte counts.
 """
 
 from __future__ import annotations
@@ -95,17 +95,6 @@ class TransfersVM:
     @property
     def active_count(self) -> int:
         return sum(1 for t in self._rows() if t.is_active or t.state == TransferState.PENDING)
-
-    @property
-    def total_bytes_done(self) -> int:
-        return sum(t.model.bytes_done for t in self._rows())
-
-    @property
-    def total_bytes_total(self) -> int | None:
-        totals = [t.model.bytes_total for t in self._rows()]
-        if any(t is None for t in totals):
-            return None
-        return sum(t for t in totals if t is not None)
 
     @property
     def cancel_all_command(self) -> RelayCommand:

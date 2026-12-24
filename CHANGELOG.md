@@ -34,6 +34,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - The transfer journal no longer contains code to record and replay multipart upload parts. Nothing in the app used it, and multipart resume stays unsupported.
 - Dead code in the file panes: a second hub subscription for transfer cancel requests (the transfer runtime already handles them) and a set of active transfer IDs that nothing read. Cancelling a transfer works as before.
 - `PaneVM.delete_marked`, a second delete path that nothing in the app called. The file panes delete through `DualPaneVM.delete_in_focused`, whose tests now also cover a marked `..` row and a navigation during the delete.
+- View-model and domain members that only tests called: `ThemePickerVM.next_theme` (it had already drifted from what Shift+T does), `RootVM.build_service_vm`, `EntryVM.toggle_mark_command`, `QuickLookVM.find_command`, `S3ConnectionFormVM.revert_command`, `IcebergPreviewVM.needs_load`, `IcebergInspector.partition_spec` and the `TransfersVM` byte totals (`total_bytes_done`, `total_bytes_total`), whose only reader was a status bar removed earlier. Nothing the user sees changes.
 
 ### Fixed
 

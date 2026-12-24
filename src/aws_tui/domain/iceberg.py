@@ -249,14 +249,6 @@ class IcebergInspector:
             mapper=_map_refs,
         )
 
-    async def partition_spec(
-        self,
-        table_ref: TableRef,
-    ) -> IcebergPartitionSpec:
-        result = await self._partition_result(table_ref)
-        _validate_bounded_result(result, 500)
-        return _sanitize_mapping(replace(result, rows=result.rows[:500]), _map_partition_spec)
-
     async def _partition_result(
         self,
         table_ref: TableRef,

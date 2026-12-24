@@ -263,18 +263,6 @@ class IcebergPreviewVM(IsolatedComponentVM):
             not self._load_requested or self._requested_snapshot_id != snapshot_id
         )
 
-    @property
-    def needs_load(self) -> bool:
-        """True when this binding has never been asked to load.
-
-        The pane polls this so it can start the first scan for a newly bound
-        table without the user re-selecting the tab. Keeping the once-per-binding
-        policy here rather than in the view is what stops the pane looping on a
-        state that stays EMPTY, such as a scan that was cancelled before it
-        returned any rows.
-        """
-        return self.available and not self._load_requested
-
     # ── Behaviour ───────────────────────────────────────────────────────────
 
     def bind(self, location: str | None, *, profile: str | None, region: str) -> None:

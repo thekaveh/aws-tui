@@ -207,20 +207,6 @@ def test_transfers_cancel_all_command() -> None:
     tvms.dispose()
 
 
-def test_transfers_total_bytes_aggregation() -> None:
-    hub = new_hub()
-    tvms = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
-    tvms.construct()
-    tvms.register(_model(id="a", state=TransferState.RUNNING, bytes_done=100, bytes_total=200))
-    tvms.register(_model(id="b", state=TransferState.RUNNING, bytes_done=300, bytes_total=500))
-    assert tvms.total_bytes_done == 400
-    assert tvms.total_bytes_total == 700
-    # If any transfer has unknown total, aggregate becomes None.
-    tvms.register(_model(id="c", state=TransferState.RUNNING, bytes_done=0, bytes_total=None))
-    assert tvms.total_bytes_total is None
-    tvms.dispose()
-
-
 def test_auto_register_infers_direction_from_uri_schemes() -> None:
     """When a TransferProgressMessage arrives for an unknown transfer
     id, ``TransfersVM`` auto-registers a placeholder ``TransferModel``
