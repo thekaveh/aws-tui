@@ -547,7 +547,7 @@ The app forwards supported actions to the active modal and consumes the keys eve
 
 Enter has separate routing. In a focused editable multiline editor, Enter replaces the selection with a newline; a read-only editor consumes it without editing. Other focused modal buttons or modal-specific handlers receive Enter. If no handler applies, Enter is swallowed.
 
-Backspace deletes text when an Input or TextArea has focus. Otherwise, it tries the modal's cancel, close, or dismiss handler. Escape remains locally owned by each overlay. These routes prevent hidden pane navigation.
+Backspace deletes text when an Input or TextArea has focus. Otherwise, it tries the modal's cancel or close handler. Escape remains locally owned by each overlay. These routes prevent hidden pane navigation.
 
 ## 5. Loaded listing controls
 

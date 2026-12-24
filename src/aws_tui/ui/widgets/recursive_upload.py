@@ -51,7 +51,11 @@ def _button(label: str, identity: str) -> ModalButton:
 
 
 class RecursiveUploadModal(DeferredWorkerMixin, ModalScreen[None]):
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "close", "Close / hide")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "close", "Close / hide"),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
+    ]
     DEFAULT_CSS = """
     RecursiveUploadModal { align: center middle; }
     RecursiveUploadModal > Vertical { width: 116; max-width: 98%; height: 96%; border: solid $accent; background: $surface; padding: 0 1; }

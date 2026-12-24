@@ -28,6 +28,8 @@ class _FileOperationModal(ModalScreen[str | None]):
         Binding("enter", "commit_focused", "Choose"),
         Binding("tab", "focus_next", show=False),
         Binding("shift+tab", "focus_prev", show=False),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
     ]
     DEFAULT_CSS = """
     _FileOperationModal { align: center middle; }

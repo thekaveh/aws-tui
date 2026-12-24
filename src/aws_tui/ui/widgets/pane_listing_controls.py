@@ -30,7 +30,11 @@ class ListingModal(ModalScreen[None]):
     ListingModal .listing-title { text-style: bold; height: auto; }
     ListingModal .listing-status { height: auto; }
     """
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Close")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Close"),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
+    ]
 
     def __init__(self, pane: PaneVM) -> None:
         super().__init__()

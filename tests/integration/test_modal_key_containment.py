@@ -11,7 +11,10 @@ the containment guarantee and the scrolling that makes it usable.
 from __future__ import annotations
 
 import asyncio
+import gc
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from textual.containers import ScrollableContainer, VerticalScroll
@@ -20,9 +23,11 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import PathRef
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+from aws_tui.ui.widgets.crash_modal import CrashModal
 from aws_tui.ui.widgets.help_modal import HelpModal
 from aws_tui.ui.widgets.quick_look import QuickLook
-from tests.helpers import wait_until
+from aws_tui.vm.chrome.crash_vm import CrashChoice, CrashReport, CrashVM
+from tests.helpers import wait_for_queued_callbacks, wait_until
 
 
 async def _stream(data: bytes) -> AsyncIterator[bytes]:
@@ -234,3 +239,77 @@ async def test_quick_look_preview_scrolls_with_arrow_keys(app_context_factory) -
             what="modal body to return to the top",
         )
         assert scroll.scroll_offset.y == 0
+
+
+def _unawaited_coroutines(recwarn: pytest.WarningsRecorder) -> list[str]:
+    gc.collect()
+    return [
+        str(warning.message)
+        for warning in recwarn
+        if issubclass(warning.category, RuntimeWarning)
+        and "was never awaited" in str(warning.message)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_backspace_closes_the_help_dialog(
+    app_context_factory,  # type: ignore[no-untyped-def]
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    """Backspace runs the dialog's close handler. The forward used to fall
+    through to Textual's async ``Screen.action_dismiss`` and call it without
+    awaiting it, so the dialog stayed open."""
+    app = AwsTuiApp(app_context_factory())
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("question_mark")
+        await _await_screen(app, pilot, HelpModal)
+
+        await pilot.press("backspace")
+        await wait_until(
+            lambda: not isinstance(app.screen, HelpModal),
+            what="Backspace to close the help dialog",
+        )
+
+    assert _unawaited_coroutines(recwarn) == []
+
+
+@pytest.mark.asyncio
+async def test_backspace_on_the_crash_dialog_leaves_it_open(
+    app_context_factory,  # type: ignore[no-untyped-def]
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    """The crash dialog closes only through a choice that runs a CrashVM
+    command. Dismissing it with no choice would leave the crash handler
+    waiting on ``CrashVM.ask`` forever, so Backspace must do nothing."""
+    ctx = app_context_factory()
+    app = AwsTuiApp(ctx)
+    report = CrashReport(
+        timestamp=datetime(2026, 8, 2, tzinfo=UTC),
+        exception_type="RuntimeError",
+        exception_message="test",
+        traceback_short="trace",
+        dump_path=Path("/tmp/aws-tui-test-crash.txt"),
+        can_continue=False,
+    )
+    vm = CrashVM(report, hub=ctx.hub, dispatcher=ctx.dispatcher)
+    vm.construct()
+    choices: list[CrashChoice | None] = []
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            modal = CrashModal(vm)
+            await app.push_screen(modal, callback=choices.append)
+            await _await_screen(app, pilot, CrashModal)
+
+            await pilot.press("backspace")
+            await wait_until(
+                lambda: app.last_action_id == "pane.ascend",
+                what="Backspace to reach the ascend route",
+            )
+            await wait_for_queued_callbacks(modal)
+
+            assert app.screen is modal
+            assert choices == []
+    finally:
+        vm.dispose()
+
+    assert _unawaited_coroutines(recwarn) == []

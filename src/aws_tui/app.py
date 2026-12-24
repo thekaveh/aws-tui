@@ -5220,8 +5220,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self.focused.action_delete_left()
             return
         # Forward Backspace to the active modal as a cancel-by-key
-        # gesture (esc still works too).
-        if self._consumed_by_modal("action_cancel", "action_close", "action_dismiss"):
+        # gesture (esc still works too). ``action_dismiss`` is not on the
+        # list: Textual's ``Screen.action_dismiss`` is a coroutine, and the
+        # forward calls handlers without awaiting them. A dialog with no
+        # cancel or close handler, such as the crash dialog, keeps the key.
+        if self._consumed_by_modal("action_cancel", "action_close"):
             return
         # EMR page: Backspace is currently a deliberate no-op (the
         # page is a 2-slot master-detail with no hierarchical

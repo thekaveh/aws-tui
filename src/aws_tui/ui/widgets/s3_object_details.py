@@ -60,6 +60,8 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "close", "Close"),
         Binding("ctrl+c", "copy", "Copy full value", priority=True),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
     ]
 
     def __init__(

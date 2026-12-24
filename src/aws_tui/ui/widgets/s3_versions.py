@@ -71,7 +71,11 @@ def version_text(vm: S3VersionsVM) -> str:
 
 
 class VersionDestinationModal(ModalScreen[str | None]):
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
+    ]
     DEFAULT_CSS = """
     VersionDestinationModal { align: center middle; }
     VersionDestinationModal > Vertical { width: 82; max-width: 96%; height: auto; max-height: 94%; border: solid $accent; background: $surface; padding: 1 2; }
@@ -153,7 +157,11 @@ class VersionDestinationModal(ModalScreen[str | None]):
 
 
 class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "close", "Close")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "close", "Close"),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
+    ]
     DEFAULT_CSS = """
     S3VersionsModal { align: center middle; }
     S3VersionsModal > Vertical { width: 110; max-width: 98%; height: 94%; border: solid $accent; background: $surface; padding: 0 1; }

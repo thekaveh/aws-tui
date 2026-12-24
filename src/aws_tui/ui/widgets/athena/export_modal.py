@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -232,6 +233,11 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                     self.dismiss(None)
                 else:
                     self._refresh()
+                    if action == "review" and self._review is None:
+                        # The check disabled the form, which took the focus away.
+                        # A refused review keeps the form open: focus the path again.
+                        with suppress(NoMatches):
+                            self.query_one("#athena-export-path", Input).focus()
 
     def invalidate(self) -> None:
         self._invalidated = True

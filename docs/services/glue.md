@@ -146,7 +146,7 @@ editor is prefilled for review; neither command executes SQL.
 ## 5. Compare table definitions
 
 Press `Ctrl+G` or choose **Compare Glue tables** in the command palette. The comparison opens with both tables unset. Each side has its own configured
-AWS source, editable region (commit with **Apply region**), database, and table. Catalog is fixed to `AwsDataCatalog`.
+AWS source, editable region (commit with **Apply region**), database, and table. `Enter` in the region field also applies it. Catalog is fixed to `AwsDataCatalog`.
 
 Choose each table explicitly; matching
 names never select a counterpart. **Pin open → Left/Right** captures the table

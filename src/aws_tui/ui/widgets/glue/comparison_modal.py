@@ -67,6 +67,8 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
         Binding("ctrl+r", "refresh", "Refresh side", priority=True),
         Binding("ctrl+d", "differences", "Differences only", priority=True),
         Binding("ctrl+c", "copy", "Copy full summary", priority=True),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
     ]
 
     def __init__(
@@ -438,6 +440,13 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
             self.focused.open()
         elif isinstance(self.focused, OptionList):
             self.focused.action_select()
+        elif isinstance(self.focused, Input):
+            # Enter in a region field does what that side's Apply region does.
+            for side in _SIDES:
+                if self.focused.id == f"{side}-region":
+                    for button in self.query(ModalButton):
+                        if button.button_id == f"{side}-apply":
+                            button.press()
 
     def action_focus_next(self) -> None:
         if isinstance(self.focused, (Input, TextArea)):

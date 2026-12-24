@@ -14,7 +14,7 @@ from aws_tui.infra.clipboard import InMemoryClipboard
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.ui.widgets.modal_button import ModalButton
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 from tests.integration.test_glue_page import open_service
 
 NOW = datetime(2026, 10, 6, 12, 30, tzinfo=UTC)
@@ -580,6 +580,37 @@ async def test_long_literal_references_scroll_without_hiding_timestamps(tmp_path
         assert session.table_name in text
         assert session.database_name in text
         assert "DO-NOT-DISPLAY" not in text
+
+
+@pytest.mark.asyncio
+async def test_enter_in_the_region_field_applies_that_sides_region(tmp_path, monkeypatch):
+    """Enter in a region field does what Apply region does. The dialog had no
+    Enter route for its text field, so the key did nothing."""
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, page, _ = await open_comparison(app, ctx, session, pilot)
+        source = page.vm.source
+        await pick(screen, pilot, "left", "database")
+        assert screen.vm.side("left").selected_database.database_name == "analytics"
+        right_region = screen.vm.side("right").region
+        field = screen.query_one("#left-region", Input)
+        await focus_and_settle(field)
+        await pilot.press("home", "shift+end", "backspace")
+        await pilot.press(*"us-west-2")
+        await wait_until(lambda: field.value == "us-west-2", what="the typed region")
+        assert screen.vm.side("left").region != "us-west-2"
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: screen.vm.side("left").region == "us-west-2",
+            what="Enter in the region field to apply the left region",
+        )
+        await drain_workers(app)
+
+        assert screen.vm.side("left").selected_database is None
+        assert screen.vm.side("right").region == right_region
+        assert page.vm.source is source
+        assert app.screen is screen
 
 
 @pytest.mark.asyncio

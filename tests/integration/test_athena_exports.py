@@ -236,6 +236,51 @@ async def test_enter_in_the_path_field_reviews_and_enter_on_replace_toggles_it(t
         await pilot.press("escape")
 
 
+@pytest.mark.parametrize("route", ["enter-in-the-field", "click-review"])
+@pytest.mark.parametrize("destination", ["empty", "missing-parent"])
+async def test_a_refused_review_gives_the_focus_back_to_the_path_field(
+    tmp_path, route, destination
+):
+    """Review disables the form while it checks the path, and that takes the focus
+    away. A refused review enabled the path field again but left no control focused."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        field = modal.query_one("#athena-export-path", Input)
+        summary = modal.query_one("#athena-export-summary", Static)
+        field.value = "" if destination == "empty" else str(tmp_path / "missing" / "out.csv")
+        await focus_and_settle(field)
+        status_before = page.exports.status_message
+
+        if route == "enter-in-the-field":
+            await pilot.press("enter")
+        else:
+            await pilot.click(modal.query_one("#athena-export-review"))
+        if destination == "empty":
+            await wait_until(
+                lambda: "Enter a local destination path." in str(summary.render()),
+                what="the review to ask for a path",
+            )
+        else:
+            await wait_until(
+                lambda: (
+                    not page.exports.busy
+                    and page.exports.status_message
+                    not in {status_before, "Preparing export review"}
+                ),
+                what="the review to refuse the missing parent folder",
+            )
+
+        await wait_until(
+            lambda: app.focused is field,
+            what="the path field to have the focus again",
+        )
+        assert not field.disabled
+        assert modal._review is None
+        assert page.exports.review is None
+        assert app.screen is modal
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("first_attempt", ["success", "changed", "failure"])
 async def test_new_review_requires_fresh_replacement_acknowledgment(
     tmp_path, monkeypatch, first_attempt
