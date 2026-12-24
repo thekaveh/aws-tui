@@ -223,10 +223,18 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
         service_ids=frozenset(("athena",)),
     ),
     ActionSpec(
-        "athena.execute", "Execute Athena query", "Athena", service_ids=frozenset(("athena",))
+        "athena.execute",
+        "Execute Athena query",
+        "Athena",
+        service_ids=frozenset(("athena",)),
+        keywords=("run",),
     ),
     ActionSpec(
-        "athena.cancel", "Cancel Athena query", "Athena", service_ids=frozenset(("athena",))
+        "athena.cancel",
+        "Cancel Athena query",
+        "Athena",
+        service_ids=frozenset(("athena",)),
+        keywords=("stop",),
     ),
     ActionSpec(
         "athena.sql_authoring", "SQL authoring menu", "Athena", service_ids=frozenset(("athena",))

@@ -21,10 +21,12 @@ uv run pytest tests/unit tests/integration --cov=aws_tui --cov-report=term-missi
 
 ## 2. Layout
 
-This repo follows a strict layer architecture; see [docs/architecture.md](docs/architecture.md):
+This repo follows a strict layer architecture. Each arrow points from a layer to a
+layer that it may import; see [docs/architecture.md](docs/architecture.md):
 
 ```
-View (Textual)  →  ViewModel (VMx)  →  Service plugins  →  Domain ops  →  Infrastructure
+View (Textual)   →  ViewModel (VMx)  →  Domain ops  →  Infrastructure
+Service plugins  →  ViewModel (VMx)
 ```
 
 `scripts/check-layers.sh` parses imports with `ast`, resolves relative imports, and rejects any forbidden edge.

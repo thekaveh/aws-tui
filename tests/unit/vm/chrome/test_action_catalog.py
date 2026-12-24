@@ -126,3 +126,30 @@ def test_format_keys(keys, expected):
 def test_scope_format():
     assert scope_label(frozenset(), "s3") == "Global"
     assert scope_label(frozenset({"s3", "athena"}), "athena") == "Athena"
+
+
+@pytest.mark.parametrize(
+    ("query", "action_id"), [("run", "athena.execute"), ("stop", "athena.cancel")]
+)
+def test_the_palette_finds_athena_run_and_stop_by_their_visible_names(
+    query: str, action_id: str
+) -> None:
+    """The buttons, chips and guide say Run and Stop; the palette search found neither."""
+    from vmx import NULL_DISPATCHER
+
+    from aws_tui.vm.chrome.command_palette_vm import CommandPaletteVM, PaletteEntry
+    from tests.helpers import new_hub
+
+    palette = CommandPaletteVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    palette.construct()
+    for spec in ACTION_SPECS:
+        if spec.category == "Athena":
+            entry = PaletteEntry(
+                id=spec.id, label=spec.label, category=spec.category, keywords=spec.keywords
+            )
+            palette.register_entry(entry, lambda: None)
+    palette.open_command.execute()
+    palette.filter_text = query
+
+    assert action_id in {row.id for row in palette.filtered_entries}
+    palette.dispose()
