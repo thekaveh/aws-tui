@@ -83,6 +83,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A declined or cancelled retry of a draft restore now keeps the warning that explains why Run is disabled. Before, Run stayed disabled with no explanation.
 - EMR Serverless: a run-list refresh after a cancelled refresh keeps every loaded page and the selected run. Before, the list shrank to the pages the next refresh read, and the selection, detail and logs moved to the top run.
 - EMR Serverless: choosing the application already shown in the picker keeps the selected run, its loaded log lines and follow. Before, the selection moved to the first run and the logs were cleared.
+- File manager: a finished copy or delete refreshes only the folder it worked in, and items that fail to delete stay marked, as after a move. Before, it reloaded the folder the pane showed by then, which cleared marks, moved the cursor to the top row and expired a pending confirmation review.
 - With `pane.switch_focus` mapped to another key, `Tab` in the Athena query controls reaches the **Reuse** button and leaves it again. Before, Tab skipped Reuse, and on Reuse it did nothing.
 - A Glue or Athena page whose loading a rejected source change interrupted now finishes loading. Before, it could stay at "loading" until a manual refresh.
 - An Athena `SHOW` or `DESCRIBE` result keeps a first row that equals the column name, for example `SHOW COLUMNS` on a table whose first column is named `field`. Before, that row was dropped as if it were a header.

@@ -305,6 +305,103 @@ async def test_move_completion_does_not_refresh_newly_navigated_destination(tmp_
 
 
 @pytest.mark.asyncio
+async def test_copy_completion_does_not_refresh_newly_navigated_destination(tmp_path, monkeypatch):
+    """A finished copy reloaded the folder the destination pane showed by then.
+
+    The reload cleared its marks, moved its cursor to the top row and expired a
+    pending confirmation review.
+    """
+    import asyncio
+
+    from tests.unit.vm.file_manager.test_dual_pane_vm import _astream, _make_dual
+
+    dual, _ = await _make_dual(tmp_path)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = dual.left.provider.read_stream
+
+    async def gated(path, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(path, **kwargs)
+
+    monkeypatch.setattr(dual.left.provider, "read_stream", gated)
+    await dual.right.provider.mkdir(PathRef(("folder",)))
+    for name in ("keep1.txt", "keep2.txt"):
+        await dual.right.provider.write_stream(PathRef(("folder", name)), _astream(b"keep"))
+    dual.left.mark_at(0)
+    task = asyncio.create_task(dual.copy_across())
+    await entered.wait()
+    try:
+        await dual.right.navigate_to(PathRef(("folder",)))
+        dual.right.move_cursor_to(2)
+        dual.right.mark_at(2)
+        selected = dual.right.selected_entry
+        revision = dual.right.listing_revision
+        release.set()
+        await task
+        assert dual.right.path == PathRef(("folder",))
+        assert dual.right.selected_entry is selected
+        assert dual.right.selected_entry.name == "keep2.txt"
+        assert [row.name for row in dual.right.marked_entries] == ["keep2.txt"]
+        assert dual.right.listing_revision == revision
+        assert (await dual.right.provider.stat(PathRef(("alpha.txt",)))).name == "alpha.txt"
+    finally:
+        release.set()
+        await task
+        dual.dispose()
+
+
+@pytest.mark.asyncio
+async def test_delete_completion_does_not_refresh_newly_navigated_folder(tmp_path, monkeypatch):
+    """A finished delete reloaded the folder the pane showed by then.
+
+    The reload cleared its marks, moved its cursor to the top row and expired a
+    pending confirmation review.
+    """
+    import asyncio
+
+    from tests.unit.vm.file_manager.test_dual_pane_vm import _astream, _make_dual
+
+    dual, _ = await _make_dual(tmp_path)
+    pane = dual.left
+    await pane.provider.mkdir(PathRef(("folder",)))
+    for name in ("keep1.txt", "keep2.txt"):
+        await pane.provider.write_stream(PathRef(("folder", name)), _astream(b"keep"))
+    await pane.refresh()
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = pane.provider.delete
+
+    async def gated(path, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(path, **kwargs)
+
+    monkeypatch.setattr(pane.provider, "delete", gated)
+    pane.mark_at(next(i for i, row in enumerate(pane.filtered_entries) if row.name == "alpha.txt"))
+    task = asyncio.create_task(dual.delete_in_focused())
+    await entered.wait()
+    try:
+        await pane.navigate_to(PathRef(("folder",)))
+        pane.move_cursor_to(2)
+        pane.mark_at(2)
+        selected = pane.selected_entry
+        revision = pane.listing_revision
+        release.set()
+        await task
+        assert pane.path == PathRef(("folder",))
+        assert pane.selected_entry is selected
+        assert pane.selected_entry.name == "keep2.txt"
+        assert [row.name for row in pane.marked_entries] == ["keep2.txt"]
+        assert pane.listing_revision == revision
+        with pytest.raises(NotFoundError):
+            await pane.provider.stat(PathRef(("alpha.txt",)))
+    finally:
+        release.set()
+        await task
+        dual.dispose()
+
+
+@pytest.mark.asyncio
 async def test_move_refreshes_partial_outcome_even_when_batch_history_settlement_fails(
     tmp_path, monkeypatch
 ):

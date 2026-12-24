@@ -249,7 +249,7 @@ class DualPaneVM(IsolatedComponentVM):
         *panes: PaneVM,
         locations: tuple[tuple[FileSystemProvider, PathRef], ...] | None = None,
     ) -> None:
-        """Refresh owned locations; move must preserve newer navigation and selection."""
+        """Refresh owned locations; an operation must preserve newer navigation and selection."""
         tasks = []
         for index, pane in enumerate(panes):
             if locations is None:
@@ -400,8 +400,11 @@ class DualPaneVM(IsolatedComponentVM):
                 #
                 # The owned task survives outer-worker cancellation, while
                 # normal callers do not return before the pane reflects the
-                # completed copy.
-                await self._refresh_after_operation(dst_pane)
+                # completed copy. It refreshes only the folder the copy wrote
+                # to, as move does, so a pane that moved on keeps its rows.
+                await self._refresh_after_operation(
+                    dst_pane, locations=((destination_provider, dst_base),)
+                )
 
     async def move_across(
         self,
@@ -533,7 +536,9 @@ class DualPaneVM(IsolatedComponentVM):
                     interrupted=interrupted,
                 )
             finally:
-                refresh_task = asyncio.create_task(self._refresh_after_operation(pane))
+                refresh_task = asyncio.create_task(
+                    self._refresh_after_operation(pane, locations=((provider, base),))
+                )
                 cancellation: asyncio.CancelledError | None = None
                 while not refresh_task.done():
                     try:

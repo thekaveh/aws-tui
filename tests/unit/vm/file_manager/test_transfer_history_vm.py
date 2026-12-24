@@ -377,7 +377,7 @@ async def test_delete_repeated_cancellation_drains_pending_settlement_and_final_
     )
     disk_entered, release_disk = threading.Event(), threading.Event()
     real_delete = dual.left.provider.delete
-    real_terminal, real_refresh = journal.mark_terminal, dual.left.refresh
+    real_terminal, real_refresh = journal.mark_terminal, dual.left.refresh_after_mutation
 
     async def delete(path, **kwargs):
         if path.name == "b.txt":
@@ -392,14 +392,15 @@ async def test_delete_repeated_cancellation_drains_pending_settlement_and_final_
             assert release_disk.wait(10), "pending delete settlement disk barrier released"
         return real_terminal(tid, **kwargs)
 
-    async def refresh():
+    async def refresh(*args, **kwargs):
         refresh_entered.set()
         await release_refresh.wait()
-        await real_refresh()
+        await real_refresh(*args, **kwargs)
 
     monkeypatch.setattr(dual.left.provider, "delete", delete)
     monkeypatch.setattr(journal, "mark_terminal", terminal)
-    monkeypatch.setattr(dual.left, "refresh", refresh)
+    # The final refresh reloads only the folder the delete ran in.
+    monkeypatch.setattr(dual.left, "refresh_after_mutation", refresh)
     deletion = asyncio.create_task(dual.delete_in_focused())
     try:
         await wait_until(provider_entered.is_set, what="second delete waits for cancellation")
