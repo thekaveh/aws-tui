@@ -214,13 +214,20 @@ class TransferJournal:
             )
 
     def mark_backup_checked(self, transfer_id: str, *, backup: str, outcome: str) -> None:
-        """Record that a start dealt with ``backup``, so a later start leaves it alone."""
+        """Record that a start dealt with ``backup``, so a later start leaves it alone.
+
+        A settled journal kept only for its backup is purged once no backup in it is
+        left unchecked: nothing else would ever remove it.
+        """
         with self._lock:
             self._append_within_bound(
                 transfer_id,
                 {"kind": "backup_checked", "backup": backup, "outcome": outcome, "ts": _now_iso()},
                 "backup outcome exceeds metadata size limit",
             )
+            path = self._path_for(transfer_id)
+            if self._is_settled(path) and not self._backups_in(path):
+                self.purge(transfer_id)
 
     def interrupted_backups(self) -> tuple[InterruptedBackup, ...]:
         """Return recorded overwrite backups that no start has dealt with yet.
@@ -402,6 +409,21 @@ class TransferJournal:
         backups = self._backups_in(self._path_for(transfer_id))
         if not any(os.path.lexists(backup.backup) for backup in backups):
             self.purge(transfer_id)
+
+    def _is_settled(self, path: Path) -> bool:
+        """Whether the journal records that its transfer finished or was aborted."""
+        try:
+            raw = read_metadata(path)
+        except (OSError, ValueError, UnicodeError):
+            return False
+        for text in raw.splitlines():
+            try:
+                line = parse_metadata_json(text)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            if isinstance(line, dict) and line.get("kind") in {"finished", "aborted"}:
+                return True
+        return False
 
     def _backups_in(self, path: Path) -> list[InterruptedBackup]:
         try:

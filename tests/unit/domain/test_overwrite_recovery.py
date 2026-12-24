@@ -343,6 +343,9 @@ async def test_a_failed_overwrite_whose_rollback_failed_keeps_the_backup_record(
     [outcome] = restore_interrupted_overwrites(journal)
     assert outcome.outcome == "restored"
     assert (folder / "report.csv").read_bytes() == b"original"
+    # Once the backup is dealt with, the kept journal has served its purpose.
+    assert not (tmp_path / "journal" / f"{tid}.jsonl").exists()
+    assert journal.interrupted_backups() == ()
 
 
 @pytest.mark.parametrize("safe", [True, False], ids=["summary", "legacy"])
