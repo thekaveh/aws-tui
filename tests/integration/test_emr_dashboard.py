@@ -170,6 +170,46 @@ async def test_enter_toggles_the_switch_and_starts_the_review_from_the_attempt_f
         fake.dispose()
 
 
+@pytest.mark.parametrize("start", ["open", "copy", "attempt"])
+async def test_enter_twice_delivers_twice_and_keeps_the_dialog_open(tmp_path, monkeypatch, start):
+    """A delivery disabled the focused control, so the focus fell to Close and the next Enter closed the dialog."""
+    from aws_tui.infra.clipboard import InMemoryClipboard
+
+    ctx, fake = context(tmp_path, monkeypatch)
+    fake.add_job_run(application_id="application001", job_run_id="run001")
+    ctx.clipboard_vm._clipboard = InMemoryClipboard()
+    ctx.browser = Browser()
+    app = AwsTuiApp(ctx)
+
+    def deliveries() -> int:
+        return len([c for c in fake.calls if c[0] == "get_dashboard_for_job_run"])
+
+    try:
+        async with app.run_test(size=(80, 24)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            await pilot.press("U")
+            await wait_until(
+                lambda: bool(app.screen.query("#emr-dashboard-open")), what="dashboard review"
+            )
+            modal = app.screen
+            control = modal.query_one(f"#emr-dashboard-{start}")
+            await focus_and_settle(control)
+            for count in (1, 2):
+                await pilot.press("enter")
+                await wait_until(
+                    lambda count=count: (
+                        deliveries() == count and not modal._working and modal.focused is control
+                    ),
+                    what=f"delivery {count} with the focus back on {start}",
+                )
+            assert app.screen is modal
+            await pilot.press("escape")
+            await wait_until(lambda: app.screen is not modal, what="Escape closes the review")
+    finally:
+        ctx.root_vm.dispose()
+        fake.dispose()
+
+
 @pytest.mark.parametrize("route", ["copy", "copy-remap", "copy-palette", "fallback"])
 async def test_copy_routes_and_browser_fallback_use_real_clipboard_pipeline(
     tmp_path, monkeypatch, route

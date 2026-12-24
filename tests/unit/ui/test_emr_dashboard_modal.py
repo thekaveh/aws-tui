@@ -194,6 +194,30 @@ async def test_duplicate_press_is_single_flight_and_escape_closes_pending_review
             page.dashboards.release.set()
 
 
+async def test_a_delivery_holds_no_focus_and_gives_it_back_to_the_control_that_started_it() -> None:
+    """Disabling the focused button moved the focus to Close, so Enter during or after a delivery closed the review."""
+    page = _Page()
+    page.dashboards.release.clear()
+    app = _Host(page)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.modal
+        copy = modal.query_one("#emr-dashboard-copy")
+        try:
+            copy.focus()
+            await pilot.pause()
+            copy.press()
+            await asyncio.wait_for(page.dashboards.started.wait(), 5)
+            assert modal._working
+            assert modal.focused is None
+        finally:
+            page.dashboards.release.set()
+        await wait_until(
+            lambda: not modal._working and modal.focused is copy, what="focus back on Copy"
+        )
+        assert app.screen is modal
+
+
 async def test_stale_capture_cannot_be_retargeted_or_delivered() -> None:
     page = _Page()
     app = _Host(page)

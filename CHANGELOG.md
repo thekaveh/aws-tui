@@ -71,6 +71,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Up and Down now move the focused list or scroll area of a dialog that has no keys of its own, for example the SQL authoring choices, the move review paths, the EMR clone review and the EMR dashboard. In **Workspaces**, Up and Down move the list highlight while you type a name. Before, the keys did nothing.
 - `Enter` in a field of the EMR **Clone** or **New job** dialog opens the review, as the EMR guide says. Before, it showed "Review the clone before submitting".
 - `Enter` in the EMR dashboard review dialog toggles **Access system profile logs**, and in **Attempt** runs the action that the dialog opened with, **Open** or **Copy**. Before, `Enter` did nothing there.
+- After **Open** or **Copy** in the EMR dashboard review dialog, the focus returns to the control that started it, and `Enter` during the request does nothing. Before, the focus moved to **Close**, so the next `Enter` closed the dialog, and during a request it also cancelled the request.
 - `Enter` on **Show all** or **Match case** in the EMR log filter dialog turns the switch on or off. Before, it applied the filter and closed the dialog with the switch unchanged.
 - `Enter` in the destination field of the Athena export dialog starts the review, as **Review** does, and `Enter` on the replacement switch turns it on or off. Before, `Enter` did nothing there.
 - Backspace closes the Help dialog. Before, it did nothing there.
