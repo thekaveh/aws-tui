@@ -751,6 +751,39 @@ async def test_reselecting_the_current_run_leaves_its_logs_untouched() -> None:
 
 
 @pytest.mark.asyncio
+async def test_recommitting_the_current_application_keeps_its_run_and_logs() -> None:
+    """The picker commits the application already shown; that used to move the
+    selection to the first run and clear the loaded log lines and follow."""
+    from tests.helpers import record_properties
+
+    page, fake = _make()
+    fake.add_application(app_id="a1", name="app")
+    for run_id in ("r1", "r2"):
+        fake.add_job_run(application_id="a1", job_run_id=run_id)
+        fake.add_job_run_detail(
+            application_id="a1",
+            job_run_id=run_id,
+            entry_point="s3://b/x.py",
+            s3_monitoring_log_uri="s3://logs-bucket/app-logs/",
+        )
+    await page.setup()
+    chosen = page.job_runs.runs[-1].job_run_id
+    await page.select_job_run(chosen)
+    assert page.job_run_logs.state is LogsState.IDLE
+    fake.add_job_run(application_id="a1", job_run_id="r-new")
+
+    with record_properties(page.job_run_logs) as changes:
+        await page.select_application("a1")
+
+    assert page.job_runs.selected_id == chosen
+    assert page.job_run_logs.job_run_id == chosen
+    assert changes == []
+    assert page.job_runs.has_loaded_run("r-new")
+    page.dispose()
+    fake.dispose()
+
+
+@pytest.mark.asyncio
 async def test_select_job_run_cascades_to_logs_vm_without_log_uri() -> None:
     """When select_job_run cascades to logs VM, it should transition
     to LogsState.NO_LOG_CONFIG if the detail has no s3_monitoring_log_uri."""

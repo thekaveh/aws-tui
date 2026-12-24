@@ -534,6 +534,11 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         if self.applications.selected_id != app_id:
             return
         self._selection_store.set(self._selection_scope, "application_id", app_id)
+        if self.job_runs.application_id == app_id:
+            # The picker also commits the application already shown. Refresh its
+            # runs but keep the selected run, its loaded log lines and follow.
+            await self.refresh_job_runs(application_id=app_id)
+            return
         if app_id != self.job_run_logs.application_id:
             self.job_run_logs.set_target(app_id, None, None, metadata_known=False)
         self.job_runs.set_application(app_id)

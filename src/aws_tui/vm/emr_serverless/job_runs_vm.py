@@ -74,6 +74,9 @@ class JobRunsVM(IsolatedComponentVM):
         self._pager_refresh_existing_count: int = 0
         self._paging_identity: tuple[str | None, str | None] | None = None
         self._pager: BoundedTokenPagedComposition[JobRunSummary, str] = self._new_pager()
+        # The runs the rows were last reconciled from. A refresh cancelled while
+        # it re-reads the later pages leaves the pager with fewer runs than the rows.
+        self._reconciled_items: list[JobRunSummary] = []
         self._has_more_suppressed: bool = False
         self._paging_failure_state: PaneState | None = None
         self._state: PaneState = PaneState.EMPTY
@@ -243,7 +246,9 @@ class JobRunsVM(IsolatedComponentVM):
         self._set_state(PaneState.LOADING)
         self._has_more_suppressed = False
         self._paging_failure_state = None
-        prior_items = self._items
+        # The baseline is the list the rows show, not the pager: a refresh cancelled
+        # during its re-read must not make this one cut the list short.
+        prior_items = self._reconciled_items
         self._pager_refresh_existing_count = len(prior_items)
         self._paging_identity = (target_app_id, None)
         try:
@@ -469,6 +474,7 @@ class JobRunsVM(IsolatedComponentVM):
 
     def _clear_items(self) -> None:
         reconcile_rows(self._inner, (), key=lambda run: run.job_run_id, create=self._new_row)
+        self._reconciled_items = []
         self._pager.dispose()
         self._pager = self._new_pager()
 
@@ -477,6 +483,7 @@ class JobRunsVM(IsolatedComponentVM):
         reconcile_rows(
             self._inner, self._items, key=lambda run: run.job_run_id, create=self._new_row
         )
+        self._reconciled_items = self._items
         if prior_selected_id is not None and self.selected_id != prior_selected_id:
             self._notify("selected_id")
 
