@@ -1087,12 +1087,21 @@ class AthenaQueryVM(IsolatedComponentVM):
             if self._owns_active_query and ref is not None:
                 if not await self._try_stop(ref):
                     return
-                if self._pane_state is PaneState.IDLE and self._error_text is not None:
-                    # A RUNNING tick returned the pane to IDLE but kept the text
-                    # of an earlier failed stop. This stop landed, so that text
-                    # is stale, and CANCELLED + IDLE + error is unexportable.
+                if self._error_text is not None:
+                    # This stop landed, so the text of an earlier failed stop or
+                    # failed status read is stale. A RUNNING tick may have
+                    # returned the pane to IDLE already; a quick retry finds it
+                    # still in the error state. A held cleanup stop that fails
+                    # below reports a fresh error.
                     self._error_text = None
-                    self._publish("error_text")
+                    if self._pane_state in {
+                        PaneState.AUTH_REQUIRED,
+                        PaneState.FORBIDDEN,
+                        PaneState.UNREACHABLE,
+                        PaneState.ERROR,
+                    }:
+                        self._pane_state = PaneState.IDLE
+                    self._publish("pane_state", "error_text")
             self._forget_request_intent()
             self._lifecycle_transition = True
             self._generation += 1
