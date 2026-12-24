@@ -38,7 +38,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 ### Fixed
 
 - Leaving the Athena page while its export dialog is open no longer ends aws-tui with `NoMatches`. A refresh of the dialog that was queued before could run while the dialog was being removed.
-- The command palette finds **Execute Athena query** and **Cancel Athena query** when you type `run` or `stop`, the names the buttons and the Commands legend use.
+- The command palette finds an action by the name its Commands legend chip shows, for example `run`, `stop`, `themes`, `next theme`, `switch pane` or `switch app`. Before, typing a chip name found nothing for six actions.
+- Credential recovery notices and the local-fallback notice say to choose **Retry active source credentials** in the command palette, which works on every page. Before, they said "press a to retry" or "press r in a pane to retry", but on EMR Serverless `a` opens the application picker, in an idle file pane `a` selects all rows, and after the local fallback `r` only lists the local panes again.
 - During first run, the connection list stays disabled while a selection checks its credentials. Before, the list was rebuilt enabled, so a second click started a second check.
 - The EMR job-run detail header shows the arrow glyph for SUBMITTED, SCHEDULED and QUEUED runs, as the runs list does. Before, it showed `?`.
 - S3 file-manager and EMR Serverless requests carry the `aws-tui/<version>` user agent, as Athena and Glue requests already did, so CloudTrail and S3 access logs can attribute them.

@@ -309,6 +309,10 @@ class _ThemeApplyFailure:
 
 
 _SOURCE_SERVICE_IDS = frozenset({"s3", "emr-serverless", "glue", "athena"})
+# The one retry that works on every page and in every pane state. A key does not:
+# on EMR Serverless ``a`` opens the application picker, ``a`` selects all rows in an
+# idle file pane, ``r`` only lists the local panes again, and a user can remap keys.
+_RETRY_CREDENTIALS_HINT = "choose Retry active source credentials in the command palette"
 _ATHENA_SQL_ACTIONS = {
     "athena.sql_authoring": "menu",
     "athena.complete": "complete",
@@ -1854,7 +1858,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 subject="Fallback",
                 message="all sources unavailable, both panes set to local",
-                action="press r in a pane to retry",
+                action=_RETRY_CREDENTIALS_HINT,
                 toast_id="boot-fallback-local",
             )
 
@@ -5384,7 +5388,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     def _show_generic_credential_guidance(self, connection: Connection) -> None:
         self._show_credential_guidance(
-            classify_recovery_failure(connection, error=RuntimeError("recovery failed"))
+            classify_recovery_failure(
+                connection,
+                error=RuntimeError("recovery failed"),
+                retry=_RETRY_CREDENTIALS_HINT,
+            )
         )
 
     async def _recover_active_source(self) -> None:
@@ -5434,7 +5442,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             return
         if token_state is not TokenState.CONNECTED:
             self._show_credential_guidance(
-                classify_recovery_failure(resolved, token_state=token_state)
+                classify_recovery_failure(
+                    resolved,
+                    token_state=token_state,
+                    retry=_RETRY_CREDENTIALS_HINT,
+                )
             )
             return
 
@@ -5450,7 +5462,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             raise
         except (AuthRequiredError, PermissionDeniedError, ProviderUnreachableError) as exc:
             self._show_credential_guidance(
-                classify_recovery_failure(resolved, token_state=token_state, error=exc)
+                classify_recovery_failure(
+                    resolved,
+                    token_state=token_state,
+                    error=exc,
+                    retry=_RETRY_CREDENTIALS_HINT,
+                )
             )
             return
         except Exception as exc:
@@ -5493,6 +5510,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     resolved,
                     token_state=token_state,
                     error=self._credential_error_for_state(state),
+                    retry=_RETRY_CREDENTIALS_HINT,
                 )
             )
             return

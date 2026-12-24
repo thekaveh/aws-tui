@@ -1265,3 +1265,36 @@ def test_cli_explains_a_cache_folder_reached_through_a_symlink(
     assert f"Link:   {link}" in stderr
     assert "Replace the link with a real folder" in stderr
     assert "explicit launch could not be constructed" not in stderr
+
+
+def test_credential_notices_name_the_palette_retry_that_works_everywhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fixed key sent people to the wrong action.
+
+    On EMR Serverless a opens the application picker, a selects all rows in an idle
+    file pane, and r only lists the local panes again after the local fallback.
+    """
+    from aws_tui import app as app_module
+
+    advised: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        app_module.notifications, "advise", lambda _stack, **kwargs: advised.append(kwargs)
+    )
+    app = object.__new__(app_module.AwsTuiApp)
+    app._app_ctx = SimpleNamespace(  # type: ignore[attr-defined]
+        root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object()))
+    )
+    from aws_tui.infra.connection_resolver import Connection
+
+    connection = Connection(
+        name="analytics", kind="aws", region="us-east-1", source="explicit", profile="analytics"
+    )
+
+    app._show_generic_credential_guidance(connection)
+    app._raise_local_fallback_toast()
+
+    hint = "choose Retry active source credentials in the command palette"
+    assert str(advised[0]["message"]).endswith(f"then {hint}.")
+    assert advised[1]["action"] == hint
+    assert all("press" not in str(call.get("message", "")) for call in advised)

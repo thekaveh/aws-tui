@@ -75,15 +75,21 @@ def classify_recovery_failure(
     *,
     token_state: TokenState | None = None,
     error: BaseException | None = None,
+    retry: str = "press a to retry",
 ) -> RecoveryGuidance:
-    """Classify typed recovery signals without interpolating error details."""
+    """Classify typed recovery signals without interpolating error details.
+
+    ``retry`` is the instruction that ends each message. The caller supplies it,
+    because the key depends on the keymap and on the page: on EMR Serverless, ``a``
+    opens the application picker.
+    """
     if isinstance(error, PermissionDeniedError):
         return RecoveryGuidance(
             kind=RecoveryFailureKind.ACCESS_DENIED,
             message=(
                 "Credentials are valid, but this identity does not have permission "
                 "to read the active source. Update IAM or resource permissions, "
-                "then press a to retry."
+                f"then {retry}."
             ),
             retryable=True,
         )
@@ -92,7 +98,7 @@ def classify_recovery_failure(
             kind=RecoveryFailureKind.NETWORK,
             message=(
                 "The active source could not be reached. Check network, VPN, DNS, "
-                "TLS, and the configured endpoint, then press a to retry."
+                f"TLS, and the configured endpoint, then {retry}."
             ),
             retryable=True,
         )
@@ -102,7 +108,7 @@ def classify_recovery_failure(
             kind=RecoveryFailureKind.SSO_EXPIRED,
             message=(
                 "AWS SSO session expired. Run `aws sso login --profile "
-                f"{profile}` externally, then press a to retry."
+                f"{profile}` externally, then {retry}."
             ),
             retryable=True,
         )
@@ -113,7 +119,7 @@ def classify_recovery_failure(
                 message=(
                     "S3-compatible credentials are unavailable. Repair the configured "
                     "keychain, environment, AWS profile, or static credential source "
-                    "externally, then press a to retry."
+                    f"externally, then {retry}."
                 ),
                 retryable=True,
             )
@@ -127,8 +133,7 @@ def classify_recovery_failure(
             message=(
                 "AWS credentials are unavailable. Configure shared credentials, "
                 "credential_process, environment or role credentials; verify with "
-                f"`{command}`; then press a "
-                "to retry."
+                f"`{command}`; then {retry}."
             ),
             retryable=True,
         )
@@ -136,7 +141,7 @@ def classify_recovery_failure(
         kind=RecoveryFailureKind.OTHER,
         message=(
             "Credential recovery could not verify the active source. Check the "
-            "source configuration and logs, then press a to retry."
+            f"source configuration and logs, then {retry}."
         ),
         retryable=True,
     )

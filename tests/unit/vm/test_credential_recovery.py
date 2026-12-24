@@ -225,3 +225,19 @@ def test_the_binding_identity_never_carries_endpoint_userinfo() -> None:
 
     assert connection_binding_identity(with_password) == connection_binding_identity(without)
     assert "hunter2" not in repr(connection_binding_identity(with_password))
+
+
+def test_every_recovery_message_ends_with_the_callers_retry_instruction() -> None:
+    """The messages said "press a to retry" even where a does something else."""
+    retry = "choose Retry active source credentials in the command palette"
+    cases = [
+        {"error": PermissionDeniedError("denied")},
+        {"error": ProviderUnreachableError("down")},
+        {"token_state": TokenState.EXPIRED},
+        {"token_state": TokenState.MISSING},
+        {"error": RuntimeError("other")},
+    ]
+    for kwargs in cases:
+        guidance = classify_recovery_failure(_aws_connection(), retry=retry, **kwargs)
+        assert guidance.message.endswith(f"then {retry}."), guidance.message
+        assert "press a" not in guidance.message
