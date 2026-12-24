@@ -252,6 +252,22 @@ def test_testpypi_version_is_staged_after_every_test_tier() -> None:
     assert "scripts.release_version stage-testpypi" in step["run"]
 
 
+def test_release_docs_steps_run_with_the_docs_group_installed() -> None:
+    """A `uv run --python X` with another interpreter rebuilds `.venv` with the
+    default groups only. The audit loop does that for 3.11 and 3.13, so the docs
+    group must be synced again after it and before the documentation steps."""
+    steps = _workflow(".github/workflows/release.yml")["jobs"]["verify"]["steps"]
+    names = [step.get("name") for step in steps]
+    docs_index = names.index("documentation drift and strict build")
+    audit_index = names.index("pip-audit (locked dependencies)")
+    resyncs = [
+        index
+        for index, step in enumerate(steps)
+        if "uv sync --locked --python 3.12 --group docs" in step.get("run", "")
+    ]
+    assert any(audit_index < index < docs_index for index in resyncs), names
+
+
 def test_release_pytest_tiers_stay_wired() -> None:
     workflow = _workflow(".github/workflows/release.yml")
     assert workflow["jobs"]["verify"]["timeout-minutes"] == 45

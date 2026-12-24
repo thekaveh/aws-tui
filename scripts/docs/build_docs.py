@@ -142,7 +142,7 @@ def _wiki_sidebar(manifest: Manifest) -> str:
     for section_index, section in enumerate(manifest.sections, start=1):
         section_title = f"{section_index}. {section.title}"
         if section.is_group:
-            lines.append(f"**{section_title}**")
+            lines.append(f"- **{section_title}**")
             lines.extend(
                 f"  - [{section_index}.{child_index}. {child.title}]({_wiki_link_name(child)})"
                 for child_index, child in enumerate(section.children, start=1)

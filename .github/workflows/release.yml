@@ -148,6 +148,11 @@ jobs:
       - name: pre-commit (all hooks)
         run: uv run --python 3.12 pre-commit run --all-files --show-diff-on-failure
 
+      # The audit loop's `uv run --python 3.11/3.13` rebuilt .venv with the
+      # default groups only; the documentation steps need the docs group back.
+      - name: restore the docs dependency group
+        run: uv sync --locked --python 3.12 --group docs
+
       - name: documentation drift and strict build
         run: make docs-check
 

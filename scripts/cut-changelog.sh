@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rename `[Unreleased]` to `[<version>] - <today>` in CHANGELOG.md
-# and prepend a fresh empty `[Unreleased]` block. Changelog headings
+# and prepend a fresh `[Unreleased]` block that keeps the queue's intro
+# paragraph. Changelog headings
 # are never section-numbered: they are version names, and numbering
 # them would renumber every prior release on each cut.
 #
@@ -76,9 +77,28 @@ for idx, line in enumerate(lines):
 if unreleased_idx is None:
     raise SystemExit("missing Unreleased header")
 
+# Prose between the Unreleased heading and its first subsection (or the next
+# release) describes the queue itself, so it stays under the fresh heading
+# instead of opening the dated section that becomes the release notes.
+body_start = unreleased_idx + 1
+intro_end = body_start
+while intro_end < len(lines) and not (
+    lines[intro_end].startswith("### ") or release_header.match(lines[intro_end])
+):
+    intro_end += 1
+intro = lines[body_start:intro_end]
+while intro and not intro[-1].strip():
+    intro.pop()
+while intro and not intro[0].strip():
+    intro.pop(0)
+
 out = lines[:unreleased_idx]
-out.extend(["## [Unreleased]", "", f"## [{version}] - {today}"])
-out.extend(lines[unreleased_idx + 1 :])
+out.append("## [Unreleased]")
+out.append("")
+if intro:
+    out.extend([*intro, ""])
+out.extend([f"## [{version}] - {today}", ""])
+out.extend(lines[intro_end:])
 
 # Move the compare window forward with the release. Preserve the exact previous
 # Unreleased base (a tag or commit) for the new version's comparison link.

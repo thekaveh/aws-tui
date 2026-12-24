@@ -93,6 +93,24 @@ def test_render_wiki_emits_special_pages_and_images(tmp_path):
     assert "[2.1. Architecture](Architecture)" in sidebar
 
 
+def test_wiki_sidebar_keeps_each_group_label_out_of_the_previous_item(tmp_path):
+    """GitHub renders the sidebar as CommonMark.
+
+    A bare bold line right after a list item is a lazy continuation of that item,
+    so the group label and its whole indented child list used to render inside
+    the previous entry ("1. Overview").
+    """
+    from markdown_it import MarkdownIt
+
+    m, root = _fixture(tmp_path)
+    out = root / "generated" / "wiki"
+    render_wiki(m, root, out)
+    html = MarkdownIt("commonmark").render((out / "_Sidebar.md").read_text())
+    overview_item = html.split("<li>", 2)[1]
+    assert "2. Development" not in overview_item
+    assert "<li><strong>2. Development</strong>" in html
+
+
 def test_three_surface_build_keeps_svg_assets_byte_identical(tmp_path, monkeypatch):
     m, root = _fixture(tmp_path)
     canonical_dir = root / "docs" / "diagrams" / "img"

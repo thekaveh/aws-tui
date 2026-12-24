@@ -131,11 +131,13 @@ docs = [
   "cairosvg>=2.7,<3.0",
   "fonttools>=4.61,<5.0",
   # Imported directly by scripts/docs, not merely pulled in transitively:
-  # links.py imports `markdown`, render_diagrams.py imports `PIL`. They
-  # arrived via mkdocs-material and cairosvg respectively, so a future
+  # links.py imports `markdown`, render_diagrams.py imports `PIL` and
+  # check_docs.py imports `mkdocs.config` (the Makefile also runs the
+  # `mkdocs` CLI). They arrived via mkdocs-material and cairosvg, so a future
   # release of either dropping the dependency would break the docs tooling
   # with no signal here.
   "markdown>=3.5,<4.0",
+  "mkdocs>=1.6,<2",
   "pillow>=13,<14",
 ]
 
