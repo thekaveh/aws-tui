@@ -22,6 +22,7 @@ from aws_tui.ui.widgets.first_run import (
     NO_CONNECTIONS,
     PROBE_FAILED,
     ConnectionChoice,
+    FirstRunConnectionList,
     FirstRunView,
 )
 from aws_tui.ui.widgets.modal_button import ModalButton
@@ -356,6 +357,39 @@ async def test_slow_probe_superseded(app_context_factory, monkeypatch, destinati
             assert env.ctx.root_vm.active_connection is None
             assert env.fs.calls == []
             assert aws_bytes(env) == before
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+async def test_the_rail_stays_disabled_while_a_selection_probes(app_context_factory, monkeypatch):  # type: ignore[no-untyped-def]
+    """The selection remounted the rail enabled, so a second click started a second probe."""
+    env = setup_context(app_context_factory, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+
+    def probe(connection):  # type: ignore[no-untyped-def]
+        started.set()
+        assert release.wait(10)
+        env.probes.append(connection.name)
+        return TokenProbeResult(TokenState.CONNECTED)
+
+    monkeypatch.setattr(env.ctx.aws_session, "probe_token", probe)
+    try:
+        async with env.app.run_test(size=(120, 40)) as pilot:
+            await ready(env, pilot)
+            env.aws_config.write_text("[profile added]\nregion=us-east-1\n")
+            await pilot.press("tab", "tab", "enter")
+            await drain_workers(env.app)
+            env.app.query_one(ConnectionChoice).focus()
+            await pilot.press("enter")
+            await wait_until(started.is_set, what="off-loop probe started")
+
+            sections = env.app.query(FirstRunConnectionList)
+            assert sections, "the rail section is mounted"
+            assert all(section.disabled for section in sections)
+            release.set()
+            await drain_workers(env.app)
+            assert env.probes == ["added"]
     finally:
         release.set()
 

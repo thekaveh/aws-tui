@@ -64,7 +64,7 @@ explicit meaning.
 | Fuzzy find | `Ctrl+P` | Find and select a loaded entry |
 | Filter pane | `/` | Edit the loaded name filter live |
 | Command palette | `:` / `Ctrl+K` | Opens the fuzzy app-command palette |
-| Workspaces and bookmarks | Unbound | Choose from the command palette; Tab selects Save/Open/Rename/Delete, Enter applies, Esc closes |
+| Workspaces and bookmarks | Unbound | Choose from the command palette; Up/Down move the list highlight, also from the name field; Tab selects Save/Open/Rename/Delete, Enter applies, Esc closes |
 | Scoped overview | Unbound | Watch selected jobs, queries, crawlers and session transfers; refresh manually and open an existing detail view |
 | Theme picker (modal) | `t` | |
 | Cycle to next theme (no modal) | `Shift+T` (`T`) | |
@@ -227,7 +227,7 @@ focused soft fill, and single keyboard focus stop as Glue.
 | Save SQL file | `Ctrl+Alt+S` | `athena.save_sql`; saves the current path or asks for one. |
 | Save SQL file as | `Ctrl+Alt+Shift+S` | `athena.save_sql_as`; chooses a path and confirms overwrites. |
 | Insert / save local snippet | SQL menu or command palette | `athena.insert_snippet` / `athena.save_snippet`; remappable, with no default key. |
-| Load more result rows | `l` | Runs `athena.load_more` when the selected result has another page. |
+| Load more | `l` | Runs `athena.load_more`: loads the next page of the focused list (workgroups, catalogs, databases, tables, history or saved queries) or of the selected result. |
 | Inspect selected cell | `Alt+Enter` | `athena.inspect_cell`; complete read-only value; Escape/Close restores the cell. |
 | Copy selected cell / row as JSON | `Alt+C` / `Alt+Shift+C` | `athena.copy_cell` / `athena.copy_row`; original values, null and empty distinguished. |
 | Filter loaded results | `Alt+F` | `athena.filter_results`; literal case-insensitive substring; Apply, Clear, Cancel. |
@@ -282,7 +282,7 @@ A binding can be a single keystroke or a list of fallback keystrokes:
 "emr.next_application" = "A"
 "emr.new_job" = "N"
 "emr.dashboard.open" = "U"
-"emr.dashboard.copy" = "alt+U"
+"emr.dashboard.copy" = "alt+u"
 "emr.cancel" = "x"
 "glue.catalog" = "1"
 "glue.jobs" = "2"
@@ -457,7 +457,7 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `emr.cancel` | `x` (when EMR page mounted) | yes | Confirm the exact selected active run before requesting cancellation; never retries automatically. |
 | `emr.clone` | `c` (when EMR page mounted) | yes | Open the EMR clone-job-run modal pre-filled from the focused run. |
 | `emr.dashboard.open` | `U` (`shift+u`) | yes | Review the selected Spark/Hive run before requesting a fresh browser link |
-| `emr.dashboard.copy` | `alt+U` | yes | Review the selected Spark/Hive run before requesting fresh-link clipboard delivery |
+| `emr.dashboard.copy` | `alt+u` | yes | Review the selected Spark/Hive run before requesting fresh-link clipboard delivery |
 | `emr.new_job` | `N` (`shift+n`) | yes | Review a new Spark job for the selected application; no source run is required |
 | `emr.logs.source` | `ctrl+s` (when EMR logs pane focused) | yes | Cycle configured S3/CloudWatch log destinations |
 | `emr.logs.follow` | `ctrl+alt+l` (when EMR logs pane focused) | yes | Start/stop following the selected CloudWatch stream |
@@ -539,7 +539,7 @@ screen bindings. Without that, pressing `Enter` inside the theme
 picker or confirm modal would fire the dual-pane `descend` action and
 never reach the modal's confirm handler.
 
-`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus.
+`AwsTuiApp._consumed_by_modal(*action_names)` forwards supported actions to the active modal and consumes keys even without a handler. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. When a dialog has no Up/Down handler of its own, Up and Down move its focused list or scroll its focused scroll area. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus. In **Workspaces and bookmarks**, they move the list highlight while the name field keeps the focus.
 
 `Shift+Up` and `Shift+Down` are not priority bindings. A focused text editor, such as the Athena SQL editor, receives them first and selects text. The file panes take no focus, so the keys still reach them and extend the marked rows.
 

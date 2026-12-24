@@ -27,11 +27,6 @@ from aws_tui.vm.chrome.toast_stack_vm import ToastStackVM
 from tests.helpers import EVENT_TIMEOUT_SECONDS
 
 
-def test_package_imports() -> None:
-    """Importing the top-level package shouldn't raise."""
-    import aws_tui  # noqa: F401
-
-
 def test_version_is_set() -> None:
     """``__version__`` is exposed at the package root and follows semver.
 
@@ -678,6 +673,39 @@ def test_build_crash_report_writes_crash_log_event(tmp_path: Path) -> None:
     assert len(crash_records) == 1
     assert crash_records[0]["exception_type"] == "RuntimeError"
     assert crash_records[0]["dump_path"] == str(report.dump_path)
+
+
+def test_a_later_fatal_error_keeps_the_root_cause_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Teardown after the first fatal error can raise again; main() must name the first."""
+    from textual.app import App
+
+    from aws_tui import app as app_module
+
+    handled: list[BaseException] = []
+    monkeypatch.setattr(App, "_handle_exception", lambda _self, error: handled.append(error))
+    log_sink = LogSink(base_dir=tmp_path / "log")
+    app = object.__new__(app_module.AwsTuiApp)
+    app._app_ctx = SimpleNamespace(log_sink=log_sink)  # type: ignore[attr-defined]
+    app._action_ring = deque(maxlen=100)  # type: ignore[attr-defined]
+    app._last_action_id = None  # type: ignore[attr-defined]
+    app._crash_report = None  # type: ignore[attr-defined]
+    monkeypatch.setattr(app, "_lifecycle_mount_widget", lambda *_args: None)
+    monkeypatch.setattr(app, "_content_mount_owner", lambda _error: None)
+    root, consequence = RuntimeError("root cause"), ValueError("teardown consequence")
+
+    try:
+        app._handle_exception(root)
+        app._handle_exception(consequence)
+    finally:
+        log_sink.close()
+
+    assert handled == [root, consequence]
+    report = app.crash_report
+    assert report is not None
+    assert (report.exception_type, report.exception_message) == ("RuntimeError", "root cause")
+    assert len(list((tmp_path / "crash").glob("*"))) == 2, "each error keeps its own dump"
 
 
 def test_build_crash_report_redacts_modal_and_stderr_fields(tmp_path: Path) -> None:

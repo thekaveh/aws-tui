@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from aws_tui.vm.file_manager.entry_vm import EntryVM
     from aws_tui.vm.file_manager.pane_vm import PaneVM
 
+from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import BindingsMap, BindingType
 from textual.containers import Container, Horizontal
@@ -1038,6 +1039,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # unhandled exception so ``main()`` can print the dump path and
         # re-raise after the app has torn down.
         self._crash_report: CrashReport | None = None
+        # The first-run rail is remounted while the app is busy; a new section
+        # takes this state so it cannot start a second selection.
+        self._first_run_rail_busy = False
         self._content_mount_hosts: weakref.WeakKeyDictionary[
             Widget, tuple[Container, tuple[str, int] | None]
         ] = weakref.WeakKeyDictionary()
@@ -1123,10 +1127,6 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     @property
     def _service_navigation_lock(self) -> asyncio.Lock:
         return self.service_navigation.service_lock
-
-    @property
-    def _table_navigation_lock(self) -> asyncio.Lock:
-        return self.service_navigation.table_lock
 
     @property
     def _table_navigation_tasks(self) -> frozenset[asyncio.Task[None]]:
@@ -2238,6 +2238,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             view.focus_default()
 
     def _set_first_run_busy(self, busy: bool) -> None:
+        self._first_run_rail_busy = busy
         view = self._first_run_view()
         if view is not None:
             view.set_busy(busy)
@@ -2281,6 +2282,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if view is not None:
             view.show_discovery(snapshot)
         await self.query_one(NavMenu).show_first_run_connections(snapshot)
+        # The menu mounted a new rail section; keep it as busy as the one it replaced.
+        for section in self.query(FirstRunConnectionList):
+            section.disabled = self._first_run_rail_busy
         if not self._first_run_owned(generation):
             return None
         return snapshot
@@ -4962,7 +4966,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         with contextlib.suppress(Exception):
             nav.focus()
 
-    def _consumed_by_modal(self, *action_names: str) -> bool:
+    def _consumed_by_modal(self, *action_names: str, focused_actions: tuple[str, ...] = ()) -> bool:
         """Route a key to the active modal and report whether the modal
         layer consumed it.
 
@@ -4980,6 +4984,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         ↑/↓ moved a cursor the user could not see. Every screen this app
         pushes is a :class:`ModalScreen`, so an active screen stack is
         always an overlay that must swallow the key.
+
+        When the modal has none of ``action_names``, the first of
+        ``focused_actions`` that the focused widget of the modal implements
+        runs instead. The priority binding took the key before a focused list
+        or scroll area could see it, so ↑/↓ did nothing there.
         """
         if len(self.screen_stack) <= 1:
             return False
@@ -4987,7 +4996,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             forward = getattr(self.screen, name, None)
             if forward is not None:
                 forward()
-                break
+                return True
+        focused = self.focused
+        if focused is not None and focused.screen is self.screen:
+            for name in focused_actions:
+                action = getattr(focused, name, None)
+                if callable(action):
+                    # A widget that cannot act, such as a scroll area with no
+                    # overflow, raises SkipAction; the key is still consumed.
+                    with contextlib.suppress(SkipAction):
+                        action()
+                    break
         return True
 
     def action_move_up(self) -> None:
@@ -5000,7 +5019,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if callable(move):
                 move()
             return
-        if self._consumed_by_modal("action_move_up"):
+        if self._consumed_by_modal(
+            "action_move_up", focused_actions=("action_cursor_up", "action_scroll_up")
+        ):
             return
         self._move_cursor(-1)
 
@@ -5014,7 +5035,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if callable(move):
                 move()
             return
-        if self._consumed_by_modal("action_move_down"):
+        if self._consumed_by_modal(
+            "action_move_down", focused_actions=("action_cursor_down", "action_scroll_down")
+        ):
             return
         self._move_cursor(1)
 
@@ -8102,7 +8125,37 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                         toast_id=f"pane-rebind-{pane_name}",
                     )
                 else:
-                    await self._rebind_pane_to_connection(pane, conn)
+                    await self._rebind_edited_pane(pane, conn)
+
+    async def _rebind_edited_pane(self, pane: PaneVM, conn: Connection) -> None:
+        """Rebind one pane after its connection changed, keeping its source on failure.
+
+        This runs in an exit-on-error worker for every bound pane. A connection whose
+        keys cannot be read must not end the app or leave the other pane unreloaded.
+        """
+        try:
+            await self._rebind_pane_to_connection(pane, conn)
+        except AuthRequiredError:
+            self._app_ctx.log_sink.warning("pane.rebind.auth_required", connection=conn.name)
+            notifications.advise(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Connection",
+                message=f"authentication required for {conn.name} — keeping current source",
+                toast_id=f"pane-rebind-{conn.name}",
+            )
+        except Exception as exc:
+            self._app_ctx.log_sink.error(
+                "pane.rebind.failed",
+                connection=conn.name,
+                error=redact_text(str(exc)),
+                error_type=type(exc).__name__,
+            )
+            notifications.error(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Connection",
+                message=f"could not reload connection '{conn.name}' — keeping current source",
+                toast_id=f"pane-rebind-{conn.name}",
+            )
 
     def _on_service_navigation_message(self, msg: object) -> None:
         if self.service_navigation.closed:
@@ -9453,6 +9506,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if menu.selected_id != selected:
                 with self.service_navigation.suppress_selection(selected):
                     menu.switch_service_command.execute(selected)
+            self._first_run_rail_busy = False
             for section in self.query(FirstRunConnectionList):
                 section.disabled = False
             if selected == SETTINGS_NAV_ID:
@@ -9902,7 +9956,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
             return
         try:
-            self._crash_report = self._build_crash_report(error)
+            report = self._build_crash_report(error)
+            if self._crash_report is None:
+                # Textual reports the first fatal error, and the teardown it starts
+                # can raise more. Keep the report, and the dump path main() prints,
+                # on that root cause; a later error still writes its own dump.
+                self._crash_report = report
         finally:
             super()._handle_exception(error)
 
@@ -9943,7 +10002,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     @property
     def crash_report(self) -> CrashReport | None:
-        """The last crash report captured via ``_handle_exception``."""
+        """The first crash report captured via ``_handle_exception``."""
         return self._crash_report
 
     def _close_service_navigation_intake(self) -> None:

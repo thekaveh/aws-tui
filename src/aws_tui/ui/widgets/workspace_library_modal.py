@@ -32,6 +32,21 @@ class WorkspaceOpenRequest:
     bookmark: Bookmark | None = None
 
 
+class _WorkspaceNameInput(Input):
+    """Name field whose Up and Down move the workspace highlight.
+
+    The App's priority Up/Down reach a focused field in a dialog as
+    ``action_cursor_up`` / ``action_cursor_down``. A plain ``Input`` has
+    neither, so the keys did nothing while the dialog opened on this field.
+    """
+
+    def action_cursor_up(self) -> None:
+        self.screen.query_one("#workspace-list", OptionList).action_cursor_up()
+
+    def action_cursor_down(self) -> None:
+        self.screen.query_one("#workspace-list", OptionList).action_cursor_down()
+
+
 class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenRequest | None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "close", show=False),
@@ -79,7 +94,7 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
             yield Static("Workspaces and bookmarks", id="workspace-title", markup=False)
             yield Static("Loading workspace library…", id="workspace-status", markup=False)
             yield OptionList(id="workspace-list")
-            name = Input(
+            name = _WorkspaceNameInput(
                 placeholder="Name for Save, Rename or Add bookmark",
                 id="workspace-name",
                 max_length=80,

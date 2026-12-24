@@ -364,6 +364,17 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
         if self.is_attached and self.is_active and not self._vm.cancelled:
             self.dismiss(new_id)
 
+    def action_commit_focused(self) -> None:
+        """Enter from the app's priority binding, which runs before the focused field.
+
+        Enter in a single-line field opens the review, as it does in a host without
+        that binding; anywhere else it keeps the submit path.
+        """
+        if isinstance(self.app.focused, Input) and not self.reviewing:
+            self.action_review()
+        else:
+            self.action_submit()
+
     @on(Input.Submitted)
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
