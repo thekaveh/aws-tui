@@ -140,11 +140,12 @@ class AthenaSavedVM(IsolatedComponentVM):
 
     @property
     def has_more_named_queries(self) -> bool:
-        return bool(self._workgroup) and self._named_pager.has_more
+        # A pager that has not loaded its first page has nothing more to offer.
+        return bool(self._workgroup) and self._named_pager.current_token is not None
 
     @property
     def has_more_prepared_statements(self) -> bool:
-        return bool(self._workgroup) and self._prepared_pager.has_more
+        return bool(self._workgroup) and self._prepared_pager.current_token is not None
 
     @property
     def named_limit_reached(self) -> bool:
@@ -644,9 +645,12 @@ class AthenaSavedVM(IsolatedComponentVM):
         *,
         refresh: bool,
     ) -> None:
+        command = worker.pager.refresh_command if refresh else worker.pager.load_more_command
+        if not command.can_execute():
+            # A refused command fetched nothing, so it must not settle the list's state.
+            return
         task = worker.track_current_task()
         try:
-            command = worker.pager.refresh_command if refresh else worker.pager.load_more_command
             await command.execute_async()
         except asyncio.CancelledError:
             # A list cancelled in flight has no reply left to end its LOADING state.
@@ -702,9 +706,12 @@ class AthenaSavedVM(IsolatedComponentVM):
         *,
         refresh: bool,
     ) -> None:
+        command = worker.pager.refresh_command if refresh else worker.pager.load_more_command
+        if not command.can_execute():
+            # A refused command fetched nothing, so it must not settle the list's state.
+            return
         task = worker.track_current_task()
         try:
-            command = worker.pager.refresh_command if refresh else worker.pager.load_more_command
             await command.execute_async()
         except asyncio.CancelledError:
             # A list cancelled in flight has no reply left to end its LOADING state.
@@ -864,15 +871,24 @@ class AthenaSavedVM(IsolatedComponentVM):
             if not task.done():
                 task.cancel()
 
+    # The first page comes from refresh; a continuation needs its token.
     def _can_load_more_named(self, worker: _SavedWorker[NamedQuerySummary]) -> bool:
-        return self._is_current_named(worker) and bool(worker.workgroup) and worker.pager.has_more
+        return (
+            self._is_current_named(worker)
+            and self._named_state is not PaneState.LOADING
+            and bool(worker.workgroup)
+            and worker.pager.current_token is not None
+        )
 
     def _can_load_more_prepared(
         self,
         worker: _SavedWorker[PreparedStatementSummary],
     ) -> bool:
         return (
-            self._is_current_prepared(worker) and bool(worker.workgroup) and worker.pager.has_more
+            self._is_current_prepared(worker)
+            and self._prepared_state is not PaneState.LOADING
+            and bool(worker.workgroup)
+            and worker.pager.current_token is not None
         )
 
     def _is_current_named(

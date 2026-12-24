@@ -100,7 +100,8 @@ class AthenaHistoryVM(IsolatedComponentVM):
 
     @property
     def has_more(self) -> bool:
-        return bool(self._workgroup) and self._pager.has_more
+        # A pager that has not loaded its first page has nothing more to offer.
+        return bool(self._workgroup) and self._pager.current_token is not None
 
     @property
     def limit_reached(self) -> bool:
@@ -375,9 +376,12 @@ class AthenaHistoryVM(IsolatedComponentVM):
             self._retire_worker(worker)
 
     async def _run_pager(self, worker: _HistoryWorker, *, refresh: bool) -> None:
+        command = worker.pager.refresh_command if refresh else worker.pager.load_more_command
+        if not command.can_execute():
+            # A refused command fetched nothing, so it must not settle the pane's state.
+            return
         task = worker.track_current_task()
         try:
-            command = worker.pager.refresh_command if refresh else worker.pager.load_more_command
             await command.execute_async()
         except PagerCollectionLimitError:
             if self._worker_is_current(worker):
@@ -487,7 +491,13 @@ class AthenaHistoryVM(IsolatedComponentVM):
         await drain_worker_tasks(self._workers)
 
     def _can_load_more(self, worker: _HistoryWorker) -> bool:
-        return self._worker_is_current(worker) and bool(worker.workgroup) and worker.pager.has_more
+        # The first page comes from refresh; a continuation needs its token.
+        return (
+            self._worker_is_current(worker)
+            and self._state is not PaneState.LOADING
+            and bool(worker.workgroup)
+            and worker.pager.current_token is not None
+        )
 
     def _worker_is_current(self, worker: _HistoryWorker) -> bool:
         return (

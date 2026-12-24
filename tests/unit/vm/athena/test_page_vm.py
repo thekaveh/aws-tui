@@ -2464,6 +2464,9 @@ async def test_page_snapshot_restores_context_from_later_discovery_pages() -> No
         "events",
     )
 
+    # Setup restores a remembered workgroup from a later page, so remember another one:
+    # the snapshot must then move the destination to the source's context.
+    store.set(SelectionScope("athena", "analytics", "us-west-2"), "workgroup", "primary")
     destination = make_page_vm(client, selection_store=store)
     await destination.setup()
     assert destination.context.workgroup == "primary"
@@ -2600,6 +2603,92 @@ async def test_successful_empty_context_page_clears_only_confirmed_absence(
         assert store.get(scope, "workgroup") == "analysts"
         assert store.get(scope, "catalog") == "AwsDataCatalog"
         assert store.get(scope, "database") is None
+
+
+class _OneRowPageClient(PageClient):
+    """Lists one context row per page, so a remembered choice can sit on a later page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.catalogs["analysts"].append(AthenaCatalogSummary("federated", "LAMBDA", None))
+        self.databases[("analysts", "federated")] = ["raw", "curated"]
+        self.failing_token: str | None = None
+
+    def _page(self, rows: list, start_token: str | None) -> tuple[list, str | None]:
+        if start_token is not None and start_token == self.failing_token:
+            raise ProviderError("listing failed")
+        index = int(start_token or 0)
+        return rows[index : index + 1], (str(index + 1) if index + 1 < len(rows) else None)
+
+    async def list_workgroups_page(self, *, start_token=None):  # type: ignore[no-untyped-def]
+        self.workgroup_calls.append(start_token)
+        return self._page(list(self.workgroups), start_token)
+
+    async def list_catalogs_page(self, *, workgroup=None, start_token=None):  # type: ignore[no-untyped-def]
+        assert workgroup is not None
+        self.catalog_calls.append((workgroup, start_token))
+        return self._page(list(self.catalogs[workgroup]), start_token)
+
+    async def list_databases_page(self, catalog, *, workgroup=None, start_token=None):  # type: ignore[no-untyped-def]
+        rows, _ = await super().list_databases_page(
+            catalog, workgroup=workgroup, start_token=start_token
+        )
+        return self._page(rows, start_token)
+
+
+@pytest.mark.asyncio
+async def test_remembered_context_on_a_later_page_is_restored_and_kept() -> None:
+    """A remembered workgroup, catalog or database past the first page was treated as removed.
+
+    The first row was selected and the remembered choice overwritten.
+    """
+    client = _OneRowPageClient()
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    expected = {"workgroup": "analysts", "catalog": "federated", "database": "curated"}
+    for key, value in expected.items():
+        store.set(scope, key, value)
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert (page.context.workgroup, page.context.catalog, page.context.database) == (
+        "analysts",
+        "federated",
+        "curated",
+    )
+    assert {key: store.get(scope, key) for key in expected} == expected
+
+
+@pytest.mark.asyncio
+async def test_a_failed_later_context_page_keeps_the_remembered_workgroup() -> None:
+    client = _OneRowPageClient()
+    client.failing_token = "1"
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    store.set(scope, "workgroup", "analysts")
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert page.context.workgroup == ""
+    assert page.workgroups_error_text is not None
+    assert store.get(scope, "workgroup") == "analysts"
+
+
+@pytest.mark.asyncio
+async def test_a_remembered_workgroup_absent_from_every_page_falls_back() -> None:
+    client = _OneRowPageClient()
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    store.set(scope, "workgroup", "deleted")
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert page.context.workgroup == "primary"
+    assert store.get(scope, "workgroup") == "primary"
+    assert client.workgroup_calls == [None, "1"]
 
 
 @pytest.mark.asyncio

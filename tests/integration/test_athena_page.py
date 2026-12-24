@@ -400,6 +400,42 @@ async def test_real_app_routes_tabs_execute_cancel_and_lazy_views(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_a_second_run_press_while_a_query_runs_does_not_restart_it(tmp_path: Path) -> None:
+    """A second Run press replaced the execute worker, which cancelled the running query.
+
+    The first query was stopped and a second, billed one started.
+    """
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, client, pilot):
+        polled, release = asyncio.Event(), asyncio.Event()
+        original_detail = client.get_query_execution
+
+        async def still_running(execution_id: str):  # type: ignore[no-untyped-def]
+            if execution_id.startswith("q-app-"):
+                polled.set()
+                await release.wait()
+            return await original_detail(execution_id)
+
+        client.get_query_execution = still_running  # type: ignore[method-assign]
+        editor = app.query_one("#athena-editor", TextArea)
+        await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+        await focus_and_settle(editor)
+        try:
+            await pilot.press("ctrl+enter")
+            await wait_until(polled.is_set, what="the first query is running")
+            await pilot.press("ctrl+enter")
+            await pilot.pause()
+            await pilot.pause()
+            assert len(client.start_calls) == 1
+            assert client.stop_calls == []
+        finally:
+            release.set()
+            await drain_workers(app)
+        assert len(client.start_calls) == 1
+        assert client.stop_calls == []
+        assert vm.query.state is QueryState.SUCCEEDED
+
+
+@pytest.mark.asyncio
 async def test_athena_command_hints_follow_live_command_and_pager_state(
     tmp_path: Path,
 ) -> None:

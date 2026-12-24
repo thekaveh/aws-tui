@@ -692,3 +692,57 @@ async def test_overlapping_named_load_more_keeps_busy_until_the_first_page_lands
     client.release_named_fetch.set()
     await first
     assert not vm.is_loading_more_named_queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["named", "prepared"])
+async def test_load_more_during_a_refresh_is_refused_and_keeps_the_list_loading(kind: str) -> None:
+    """While a refresh fetched the first page, load-more was offered and set the list EMPTY."""
+    client = _seeded_client()
+    vm = make_saved_vm(client)
+    if kind == "named":
+        client.block_named_request = ("analysts", None)
+        started, release = client.named_fetch_started, client.release_named_fetch
+        refresh, load_more = vm.refresh_named_queries, vm.load_more_named_queries
+
+        def state() -> PaneState:
+            return vm.named_state
+
+        def has_more() -> bool:
+            return vm.has_more_named_queries
+    else:
+        client.block_prepared_request = ("analysts", None)
+        started, release = client.prepared_list_started, client.release_prepared_list
+        refresh, load_more = vm.refresh_prepared_statements, vm.load_more_prepared_statements
+
+        def state() -> PaneState:
+            return vm.prepared_state
+
+        def has_more() -> bool:
+            return vm.has_more_prepared_statements
+
+    refreshing = asyncio.create_task(refresh())
+    await started.wait()
+    assert state() is PaneState.LOADING
+    assert not has_more()
+
+    await load_more()
+
+    assert state() is PaneState.LOADING
+    release.set()
+    await refreshing
+    assert state() is PaneState.IDLE
+
+
+@pytest.mark.asyncio
+async def test_never_loaded_saved_lists_offer_no_load_more() -> None:
+    client = _seeded_client()
+    vm = make_saved_vm(client)
+
+    assert not vm.has_more_named_queries
+    assert not vm.has_more_prepared_statements
+    await vm.load_more_named_queries()
+    await vm.load_more_prepared_statements()
+
+    assert client.named_list_calls == []
+    assert client.prepared_list_calls == []

@@ -49,6 +49,9 @@ class GlueSelectionSuperseded(ValueError):
 
 _DISCOVERY_PAGE_LIMIT = 64
 _DISCOVERY_EMPTY_PAGE_LIMIT = 3
+_DISCOVERY_INCOMPLETE = "Glue catalog discovery did not complete"
+_DATABASE_CYCLE_MESSAGE = "Glue repeated a database continuation token"
+_TABLE_CYCLE_MESSAGE = "Glue repeated a table continuation token"
 _MAX_DATABASE_ITEMS = 1_000
 _MAX_TABLE_ITEMS = 1_000
 _MAX_PARTITION_ITEMS = 1_000
@@ -492,7 +495,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         )
         ensure_current()
         if database_discovery is None:
-            raise ProviderError("Glue catalog discovery did not complete")
+            raise _incomplete_discovery(self._databases_error_text, _DATABASE_CYCLE_MESSAGE)
         if not database_discovery:
             if self._databases_error_text is not None:
                 # A provider failure is reported as itself, not as a missing table.
@@ -515,7 +518,7 @@ class GlueCatalogVM(IsolatedComponentVM):
         )
         ensure_current()
         if table_discovery is None:
-            raise ProviderError("Glue catalog discovery did not complete")
+            raise _incomplete_discovery(self._tables_error_text, _TABLE_CYCLE_MESSAGE)
         if not table_discovery:
             if self._tables_error_text is not None:
                 # A provider failure is reported as itself, not as a missing table.
@@ -739,7 +742,7 @@ class GlueCatalogVM(IsolatedComponentVM):
             self._operations,
             list_page,
             is_current=lambda: self._is_database_identity_current(generation),
-            cycle_message="Glue repeated a database continuation token",
+            cycle_message=_DATABASE_CYCLE_MESSAGE,
             max_items=_MAX_DATABASE_ITEMS,
         )
 
@@ -760,7 +763,7 @@ class GlueCatalogVM(IsolatedComponentVM):
             self._operations,
             list_page,
             is_current=lambda: self._is_table_identity_current(generation),
-            cycle_message="Glue repeated a table continuation token",
+            cycle_message=_TABLE_CYCLE_MESSAGE,
             max_items=_MAX_TABLE_ITEMS,
             unbound=database_name is None,
         )
@@ -977,6 +980,14 @@ class GlueCatalogVM(IsolatedComponentVM):
         if not self._is_alive():
             return
         self._publish(property_name)
+
+
+def _incomplete_discovery(error_text: str | None, cycle_message: str) -> ProviderError:
+    # A provider failure on a later page is reported as itself; a repeated
+    # continuation token, an empty run or the page cap stays an incomplete discovery.
+    if error_text is None or error_text == cycle_message:
+        return ProviderError(_DISCOVERY_INCOMPLETE)
+    return ProviderError(error_text)
 
 
 __all__ = ["GlueCatalogVM", "GlueSelectionSuperseded"]

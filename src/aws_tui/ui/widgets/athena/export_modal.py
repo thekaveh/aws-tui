@@ -15,6 +15,7 @@ from textual.dom import DOMNode
 from textual.events import Click
 from textual.widgets import Input, OptionList, Select, Static, Switch
 
+from aws_tui.ui import notifications
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import _PrivateSqlInput, _SqlPrompt
 from aws_tui.ui.widgets.modal_button import ModalButton
@@ -217,9 +218,12 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                 self.query_one("#athena-export-summary", Static).update(
                     "Review a new export before writing again."
                 )
-                if receipt is not None:
-                    self.app.notify(
-                        f"Athena export completed ({receipt.bytes_written} bytes).", title="Athena"
+                # Toasts use the shared helpers; a host without an app context has no stack.
+                if receipt is not None and hasattr(self.app, "app_ctx"):
+                    notifications.success(
+                        self.app.app_ctx.root_vm.chrome.toast_stack,
+                        subject="Transfer",
+                        message=f"Athena export completed ({receipt.bytes_written} bytes)",
                     )
         finally:
             self._working = False

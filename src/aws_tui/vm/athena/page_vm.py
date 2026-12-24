@@ -711,6 +711,14 @@ class AthenaPageVM(IsolatedComponentVM):
                 self._selection_scope,
                 "workgroup",
             )
+            if stored_workgroup is not None:
+                discovered = await self._discover_listed(
+                    "workgroups",
+                    lambda: any(row.name == stored_workgroup for row in self.workgroups),
+                    self.load_more_workgroups,
+                )
+                if not self._is_alive() or discovered is None:
+                    return
             workgroup_names = tuple(row.name for row in self.workgroups)
             workgroup = (
                 stored_workgroup if stored_workgroup in workgroup_names else workgroup_names[0]
@@ -1657,11 +1665,14 @@ class AthenaPageVM(IsolatedComponentVM):
                 raise ValueError("table requires an available enabled workgroup")
             enabled_workgroup = eligible()[0]
             attempted.add(enabled_workgroup)
+            # The table's own catalog and database are discovered below, so the
+            # workgroup's first rows stand in meanwhile.
             await self._select_workgroup(
                 enabled_workgroup,
                 preferred_catalog=table_ref.catalog_name,
                 preferred_database=table_ref.database_name,
                 setup_active=True,
+                discover_preferred=False,
             )
             if not choice_is_current():
                 return
@@ -1678,6 +1689,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 table_ref.catalog_name,
                 preferred_database=self._selection_store.get(self._selection_scope, "database"),
                 setup_active=True,
+                discover_preferred=False,
             )
             if not choice_is_current():
                 return
@@ -2368,6 +2380,7 @@ class AthenaPageVM(IsolatedComponentVM):
         preferred_catalog: str | None,
         preferred_database: str | None,
         setup_active: bool,
+        discover_preferred: bool = True,
     ) -> None:
         generation = self._begin_context_change(
             workgroup,
@@ -2387,6 +2400,14 @@ class AthenaPageVM(IsolatedComponentVM):
             return
         if self._catalog_list.state not in {PaneState.IDLE, PaneState.EMPTY}:
             return
+        if discover_preferred and preferred_catalog is not None:
+            discovered = await self._discover_listed(
+                "catalogs",
+                lambda: any(row.name == preferred_catalog for row in self.catalogs),
+                self.load_more_catalogs,
+            )
+            if not self._is_current_context(generation) or discovered is None:
+                return
         catalog_names = tuple(row.name for row in self.catalogs)
         catalog = (
             preferred_catalog
@@ -2401,6 +2422,7 @@ class AthenaPageVM(IsolatedComponentVM):
             catalog,
             preferred_database=preferred_database,
             setup_active=setup_active,
+            discover_preferred=discover_preferred,
         )
 
     async def _select_catalog(
@@ -2409,6 +2431,7 @@ class AthenaPageVM(IsolatedComponentVM):
         *,
         preferred_database: str | None,
         setup_active: bool,
+        discover_preferred: bool = True,
     ) -> None:
         generation = self._begin_context_change(
             self._context.workgroup,
@@ -2426,6 +2449,14 @@ class AthenaPageVM(IsolatedComponentVM):
             return
         if self._database_list.state not in {PaneState.IDLE, PaneState.EMPTY}:
             return
+        if discover_preferred and preferred_database is not None:
+            discovered = await self._discover_listed(
+                "databases",
+                lambda: any(row.ref.database_name == preferred_database for row in self.databases),
+                self.load_more_databases,
+            )
+            if not self._is_current_context(generation) or discovered is None:
+                return
         database_names = tuple(row.ref.database_name for row in self.databases)
         database = (
             preferred_database
@@ -2484,6 +2515,38 @@ class AthenaPageVM(IsolatedComponentVM):
         if discovery is None:
             raise ProviderError("Athena database discovery did not complete")
         return discovery
+
+    async def _discover_listed(
+        self,
+        kind: _ContextKind,
+        available: Callable[[], bool],
+        load_more: Callable[[], Awaitable[None]],
+    ) -> bool | None:
+        """Page one context list until ``available``.
+
+        A remembered choice may be on a later page. None means its absence is
+        unconfirmed (a failed or superseded page, a cycle, or the item limit),
+        so the caller keeps the stored choice instead of overwriting it.
+        """
+        listing = self._list(kind)
+        worker = listing.worker
+
+        def current() -> bool:
+            return self._is_alive() and listing.worker is worker
+
+        discovered = await self._load_until_discovered(
+            available,
+            has_more=lambda: current() and worker.pager.current_token is not None,
+            current_token=lambda: worker.pager.current_token,
+            item_count=lambda: len(worker.pager.items),
+            load_more=load_more,
+            failed=lambda: not current() or listing.error_text is not None,
+        )
+        if discovered:
+            return True
+        if discovered is None or not current() or worker.pager.limit_reached:
+            return None
+        return False
 
     async def _load_until_discovered(
         self,
@@ -2790,11 +2853,7 @@ class AthenaPageVM(IsolatedComponentVM):
         self._set_list_state(kind, PaneState.IDLE if items else PaneState.EMPTY)
         self._notify_context_lists(kind)
 
-    def _make_workgroup_worker(
-        self,
-        *,
-        restored_page: tuple[tuple[AthenaWorkgroupSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaWorkgroupSummary]:
+    def _make_workgroup_worker(self) -> _PageWorker[AthenaWorkgroupSummary]:
         generation = self._workgroup_list.generation
         worker: _PageWorker[AthenaWorkgroupSummary] = _PageWorker(generation)
 
@@ -2805,15 +2864,9 @@ class AthenaPageVM(IsolatedComponentVM):
             if task is not None:
                 self._page_tasks.add(task)
                 task.add_done_callback(self._page_tasks.discard)
-            nonlocal restored_page
-            if token is None and restored_page is not None:
-                staged_rows, next_token = restored_page
-                restored_page = None
-                rows = list(staged_rows)
-            else:
-                rows, next_token = await self._client.list_workgroups_page(
-                    start_token=token,
-                )
+            rows, next_token = await self._client.list_workgroups_page(
+                start_token=token,
+            )
             if not self._is_current_workgroup(worker):
                 return [], None
             return rows, next_token
@@ -2821,12 +2874,7 @@ class AthenaPageVM(IsolatedComponentVM):
         worker.pager = SnapshotTokenPager(fetch, max_items=_MAX_CONTEXT_ITEMS)
         return worker
 
-    def _make_catalog_worker(
-        self,
-        workgroup: str,
-        *,
-        restored_page: tuple[tuple[AthenaCatalogSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaCatalogSummary]:
+    def _make_catalog_worker(self, workgroup: str) -> _PageWorker[AthenaCatalogSummary]:
         generation = self._catalog_list.generation
         worker: _PageWorker[AthenaCatalogSummary] = _PageWorker(generation)
 
@@ -2837,18 +2885,12 @@ class AthenaPageVM(IsolatedComponentVM):
             if task is not None:
                 self._page_tasks.add(task)
                 task.add_done_callback(self._page_tasks.discard)
-            nonlocal restored_page
             if not workgroup:
                 return [], None
-            if token is None and restored_page is not None:
-                staged_rows, next_token = restored_page
-                restored_page = None
-                rows = list(staged_rows)
-            else:
-                rows, next_token = await self._client.list_catalogs_page(
-                    workgroup=workgroup,
-                    start_token=token,
-                )
+            rows, next_token = await self._client.list_catalogs_page(
+                workgroup=workgroup,
+                start_token=token,
+            )
             if not self._is_current_catalog(worker):
                 return [], None
             return rows, next_token
@@ -2860,8 +2902,6 @@ class AthenaPageVM(IsolatedComponentVM):
         self,
         workgroup: str,
         catalog: str,
-        *,
-        restored_page: tuple[tuple[DatabaseSummary, ...], str | None] | None = None,
     ) -> _PageWorker[DatabaseSummary]:
         generation = self._database_list.generation
         worker: _PageWorker[DatabaseSummary] = _PageWorker(generation)
@@ -2873,19 +2913,13 @@ class AthenaPageVM(IsolatedComponentVM):
             if task is not None:
                 self._page_tasks.add(task)
                 task.add_done_callback(self._page_tasks.discard)
-            nonlocal restored_page
             if not workgroup or not catalog:
                 return [], None
-            if token is None and restored_page is not None:
-                staged_rows, next_token = restored_page
-                restored_page = None
-                rows = list(staged_rows)
-            else:
-                rows, next_token = await self._client.list_databases_page(
-                    catalog,
-                    workgroup=workgroup,
-                    start_token=token,
-                )
+            rows, next_token = await self._client.list_databases_page(
+                catalog,
+                workgroup=workgroup,
+                start_token=token,
+            )
             if not self._is_current_database(worker):
                 return [], None
             for row in rows:
@@ -2900,27 +2934,18 @@ class AthenaPageVM(IsolatedComponentVM):
         worker.pager = SnapshotTokenPager(fetch, max_items=_MAX_CONTEXT_ITEMS)
         return worker
 
-    def _replace_workgroup_worker(
-        self,
-        *,
-        restored_page: tuple[tuple[AthenaWorkgroupSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaWorkgroupSummary]:
+    def _replace_workgroup_worker(self) -> _PageWorker[AthenaWorkgroupSummary]:
         old_worker = self._workgroup_list.worker
         self._finish_loading_more("workgroups", old_worker)
-        worker = self._make_workgroup_worker(restored_page=restored_page)
+        worker = self._make_workgroup_worker()
         self._workgroup_list.worker = worker
         old_worker.pager.dispose()
         return worker
 
-    def _replace_catalog_worker(
-        self,
-        workgroup: str,
-        *,
-        restored_page: tuple[tuple[AthenaCatalogSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaCatalogSummary]:
+    def _replace_catalog_worker(self, workgroup: str) -> _PageWorker[AthenaCatalogSummary]:
         old_worker = self._catalog_list.worker
         self._finish_loading_more("catalogs", old_worker)
-        worker = self._make_catalog_worker(workgroup, restored_page=restored_page)
+        worker = self._make_catalog_worker(workgroup)
         self._catalog_list.worker = worker
         old_worker.pager.dispose()
         return worker
@@ -2929,16 +2954,10 @@ class AthenaPageVM(IsolatedComponentVM):
         self,
         workgroup: str,
         catalog: str,
-        *,
-        restored_page: tuple[tuple[DatabaseSummary, ...], str | None] | None = None,
     ) -> _PageWorker[DatabaseSummary]:
         old_worker = self._database_list.worker
         self._finish_loading_more("databases", old_worker)
-        worker = self._make_database_worker(
-            workgroup,
-            catalog,
-            restored_page=restored_page,
-        )
+        worker = self._make_database_worker(workgroup, catalog)
         self._database_list.worker = worker
         old_worker.pager.dispose()
         return worker

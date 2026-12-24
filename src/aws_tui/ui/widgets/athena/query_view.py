@@ -536,9 +536,13 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         round trip: no repaint, no key handling, and no way to reach the cancel
         key -- while clicking the very same control stayed responsive, because
         the button path already dispatched. Both paths now take this one.
+
+        The worker is not exclusive: replacing it would cancel the running
+        query and start a second, billed one. The view model ignores a Run
+        while it is busy.
         """
         self._sync_sql_from_editor()
-        self._run_lifecycle_worker(self._vm.execute, group="athena-query-execute")
+        self._run_lifecycle_worker(self._vm.execute, group="athena-query-execute", exclusive=False)
 
     def dispatch_cancel(self) -> None:
         """Cancel on a worker, for the same reason as :meth:`dispatch_execute`."""

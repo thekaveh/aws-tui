@@ -1691,6 +1691,46 @@ async def test_open_table_reports_a_provider_failure_while_discovering_it_as_tha
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("level", ["databases", "tables"])
+async def test_open_table_reports_a_failed_later_discovery_page_as_that_failure(
+    level: str,
+) -> None:
+    """A provider failure on a later discovery page read "discovery did not complete"."""
+    fake = seeded_glue()
+    fake.add_table("analytics", "orders")
+    fake.add_table("warehouse", "lines")
+    fake.database_page_size = 1
+    fake.table_page_size = 1
+    vm = make_catalog_vm(fake)
+    await vm.setup()
+    listed_databases, listed_tables = fake.list_databases_page, fake.list_tables_page
+
+    async def fail_later_databases(*, start_token: str | None = None):  # type: ignore[no-untyped-def]
+        if start_token is not None:
+            raise ProviderError("network down")
+        return await listed_databases(start_token=start_token)
+
+    async def fail_later_tables(database: str, *, start_token: str | None = None):  # type: ignore[no-untyped-def]
+        if start_token is not None:
+            raise ProviderError("network down")
+        return await listed_tables(database, start_token=start_token)
+
+    if level == "databases":
+        fake.list_databases_page = fail_later_databases  # type: ignore[method-assign]
+        missing = TableRef("AwsDataCatalog", "warehouse", "lines", "dev", "us-east-1")
+    else:
+        fake.list_tables_page = fail_later_tables  # type: ignore[method-assign]
+        missing = TableRef("AwsDataCatalog", "analytics", "not_listed", "dev", "us-east-1")
+    with pytest.raises(ProviderError) as caught:
+        await asyncio.wait_for(vm.open_table(missing), timeout=2)
+
+    error_text = vm.databases_error_text if level == "databases" else vm.tables_error_text
+    assert error_text is not None
+    assert str(caught.value) == error_text
+    assert str(caught.value) != "Glue catalog discovery did not complete"
+
+
+@pytest.mark.asyncio
 async def test_a_partial_statistics_result_keeps_its_rows_and_says_why_it_is_incomplete() -> None:
     """A later statistics batch failed after the first one succeeded.
 

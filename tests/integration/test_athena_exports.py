@@ -16,6 +16,7 @@ from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.widgets.athena.export_modal import AthenaExportModal
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
+from aws_tui.vm.chrome.toast_vm import ToastLevel
 from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.integration.test_athena_page import _mounted_athena_app
 from tests.integration.test_glue_page import open_service
@@ -95,6 +96,29 @@ async def review_export(modal, page, pilot, path):
         what="ready export review",
     )
     await pilot.pause()
+
+
+async def test_completed_export_toast_goes_through_the_app_toast_stack(tmp_path):
+    """The completion toast used Textual's notify, outside the app's toast taxonomy."""
+    async with _mounted_athena_app(tmp_path) as (app, ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        await review_export(modal, page, pilot, tmp_path / "toast.csv")
+        await focus_and_settle(modal.query_one("#athena-export-write"))
+        await pilot.press("enter")
+        await wait_until(
+            lambda: not page.exports.busy and modal._review is None, what="export settled"
+        )
+        assert page.exports.receipt is not None
+
+        toasts = [
+            toast.model
+            for toast in ctx.root_vm.chrome.toast_stack.toasts
+            if "Athena export completed" in toast.model.text
+        ]
+        assert len(toasts) == 1
+        assert toasts[0].level is ToastLevel.SUCCESS
+        assert "Transfer:" in toasts[0].text
+        await pilot.press("escape")
 
 
 @pytest.mark.parametrize("format", ["csv", "json", "original"])

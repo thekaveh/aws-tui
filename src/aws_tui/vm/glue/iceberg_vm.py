@@ -566,26 +566,6 @@ class GlueIcebergVM(IsolatedComponentVM):
         self._cancel_metadata_tasks()
         self._preview.bind(None, profile=self._aws_profile, region="")
 
-    async def clear_table_and_drain(self) -> None:
-        """Invalidate metadata and durably drain provider work."""
-        if not self._is_disposed() and not self._shutdown_started:
-            self._binding_mutation_epoch += 1
-            binding_mutation_epoch = self._binding_mutation_epoch
-        else:
-            binding_mutation_epoch = None
-        async with self._drain_lock:
-            if self._shutdown_complete:
-                return
-            if (
-                binding_mutation_epoch is not None
-                and binding_mutation_epoch == self._binding_mutation_epoch
-                and not self._is_disposed()
-                and not self._shutdown_started
-            ):
-                self._invalidate_binding()
-            await self._cancel_and_drain_metadata_tasks()
-            await self._preview.cancel()
-
     async def cancel_metadata_loads_and_drain_silently(self) -> None:
         """Supersede provider loads without changing or publishing the binding."""
         has_drain_lease = not self._is_disposed() and not self._shutdown_started

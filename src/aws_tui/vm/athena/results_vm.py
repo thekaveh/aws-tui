@@ -16,7 +16,6 @@ from aws_tui.domain.query import (
     QueryContext,
     QueryState,
     ResultColumn,
-    ResultPage,
 )
 from aws_tui.domain.s3_uri import parse_s3_uri
 from aws_tui.vm._component import IsolatedComponentVM
@@ -667,25 +666,18 @@ class AthenaResultsVM(IsolatedComponentVM):
         self,
         execution_id: str | None,
         generation: int,
-        *,
-        restored_page: ResultPage | None = None,
     ) -> _PagerGeneration:
         worker = _PagerGeneration(generation, execution_id)
 
         async def fetch(token: str | None) -> tuple[list[ResultRow], str | None]:
-            nonlocal restored_page
             task = worker.track_current_task()
             try:
-                if token is None and restored_page is not None:
-                    page = restored_page
-                    restored_page = None
-                elif execution_id is None:
+                if execution_id is None:
                     return [], None
-                else:
-                    page = await self._client.get_results_page(
-                        execution_id,
-                        start_token=token,
-                    )
+                page = await self._client.get_results_page(
+                    execution_id,
+                    start_token=token,
+                )
                 if not self._is_current_worker(worker):
                     return [], None
                 if token is None:
@@ -712,8 +704,6 @@ class AthenaResultsVM(IsolatedComponentVM):
         self,
         execution_id: str | None,
         generation: int,
-        *,
-        restored_page: ResultPage | None = None,
     ) -> _PagerGeneration:
         self._filter_text = ""
         self._sort_column = None
@@ -721,11 +711,7 @@ class AthenaResultsVM(IsolatedComponentVM):
         self._selection = None
         old_worker = self._worker
         self._finish_loading_more(old_worker)
-        worker = self._make_worker(
-            execution_id,
-            generation,
-            restored_page=restored_page,
-        )
+        worker = self._make_worker(execution_id, generation)
         self._worker = worker
         self._pager = worker.pager
         self._retire_worker(old_worker)
