@@ -675,6 +675,35 @@ async def test_cancelled_prepared_refresh_does_not_leave_the_list_loading() -> N
 
 
 @pytest.mark.asyncio
+async def test_cancelled_prepared_selection_does_not_leave_the_detail_loading() -> None:
+    """Leaving Saved while a prepared statement loads left its detail LOADING.
+
+    The selection has no reply left to settle it, and a LOADING detail makes the
+    snapshot invalid, so every Athena handoff was refused as "busy" until the
+    Saved tab was opened again.
+    """
+    client = _seeded_client()
+    client.block_prepared_detail = True
+    vm = make_saved_vm(client)
+    await vm.setup()
+
+    selection = asyncio.create_task(vm.select_prepared_statement("prepared-1"))
+    await client.prepared_detail_started.wait()
+    assert vm.detail_state is PaneState.LOADING
+
+    selection.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await selection
+
+    assert vm.detail_state is PaneState.EMPTY
+    assert vm.selected_kind is None
+    assert vm.selected_query_id is None
+    assert vm.export_snapshot().detail_state is PaneState.EMPTY
+    await vm.shutdown()
+    vm.dispose()
+
+
+@pytest.mark.asyncio
 async def test_overlapping_named_load_more_keeps_busy_until_the_first_page_lands() -> None:
     """A second named load-more cleared the busy flag while the first page was loading."""
     client = _seeded_client()

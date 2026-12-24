@@ -718,7 +718,9 @@ class AthenaQueryVM(IsolatedComponentVM):
             )
             if not cancelled_with_reported_stop_failure:
                 return False
-            return snapshot.query_error is None and snapshot.results.execution_id is None
+            return snapshot.query_error is None and (
+                snapshot.results.execution_id is None or history_results
+            )
         if snapshot.state is QueryState.SUCCEEDED:
             return snapshot.query_error is None and (
                 history_results
@@ -1082,8 +1084,15 @@ class AthenaQueryVM(IsolatedComponentVM):
             if not self._can_interrupt():
                 return
             ref = self._execution_ref
-            if self._owns_active_query and ref is not None and not await self._try_stop(ref):
-                return
+            if self._owns_active_query and ref is not None:
+                if not await self._try_stop(ref):
+                    return
+                if self._pane_state is PaneState.IDLE and self._error_text is not None:
+                    # A RUNNING tick returned the pane to IDLE but kept the text
+                    # of an earlier failed stop. This stop landed, so that text
+                    # is stale, and CANCELLED + IDLE + error is unexportable.
+                    self._error_text = None
+                    self._publish("error_text")
             self._forget_request_intent()
             self._lifecycle_transition = True
             self._generation += 1

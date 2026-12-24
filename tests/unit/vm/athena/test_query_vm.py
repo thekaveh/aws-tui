@@ -1808,6 +1808,97 @@ async def test_a_mid_flight_poll_tick_does_not_erase_a_failed_stop_error() -> No
     vm.dispose()
 
 
+@pytest.mark.asyncio
+async def test_a_successful_stop_clears_the_error_of_an_earlier_failed_stop() -> None:
+    """A stop that lands ends the failed-stop report it answers.
+
+    A failed Stop sets ``error_text``; the next RUNNING tick returns the pane to
+    IDLE but keeps the text (pinned above). A second Stop that succeeded then
+    left CANCELLED + IDLE + the stale text, which the snapshot check rejects:
+    export raised "Athena query snapshot is invalid" and the composition root
+    refused every Glue and S3 handoff until the next Run or context change.
+    """
+    fake = seeded_athena([QueryState.RUNNING])
+    ticked = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated_sleep(_: float) -> None:
+        ticked.set()
+        await release.wait()
+        release.clear()
+
+    vm = make_query_vm(fake, sleep=gated_sleep)
+    vm.set_sql("SELECT 1")
+    execution = asyncio.create_task(vm.execute())
+    try:
+        await asyncio.wait_for(ticked.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        ticked.clear()
+        fake.stop_error = ProviderError("throttled")
+        await vm.cancel()
+        assert vm.error_text == "Athena query request failed"
+
+        release.set()
+        await asyncio.wait_for(ticked.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text == "Athena query request failed"
+
+        fake.stop_error = None
+        await vm.cancel()
+
+        assert fake.stop_calls == ["q-app-1", "q-app-1"]
+        assert vm.state is QueryState.CANCELLED
+        assert vm.export_snapshot().state is QueryState.CANCELLED
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text is None, "a successful stop kept the earlier stop failure"
+    finally:
+        release.set()
+        await vm.shutdown()
+        await asyncio.gather(execution, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_history_results_stay_exportable_after_a_reported_stop_failure() -> None:
+    """History results are not judged against the cancelled execution.
+
+    A failed Stop and then a successful one leave CANCELLED + ERROR + the
+    stop-failure text, a state the snapshot check accepts. That branch alone
+    had no History exemption, so opening History results then made every
+    export raise and blocked the S3 and Glue handoffs.
+    """
+    fake = seeded_athena([QueryState.RUNNING])
+    fake.result_pages[("hist-1", None)] = ResultPage((_COLUMN,), (("h",),), None)
+    sleep_started = asyncio.Event()
+
+    async def blocking_sleep(_: float) -> None:
+        sleep_started.set()
+        await asyncio.Event().wait()
+
+    vm = make_query_vm(fake, sleep=blocking_sleep)
+    vm.set_sql("SELECT 1")
+    execution = asyncio.create_task(vm.execute())
+    try:
+        await asyncio.wait_for(sleep_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        fake.stop_error = ProviderError("throttled")
+        await vm.cancel()
+        fake.stop_error = None
+        await vm.cancel()
+        assert vm.state is QueryState.CANCELLED
+        assert vm.pane_state is PaneState.ERROR
+        assert vm.error_text == "Athena query request failed"
+        vm.export_snapshot()
+
+        await vm.results.load("hist-1", from_history=True)
+
+        snapshot = vm.export_snapshot()
+        assert snapshot.results.execution_id == "hist-1"
+        assert snapshot.results.from_history
+    finally:
+        await vm.shutdown()
+        await asyncio.gather(execution, return_exceptions=True)
+        vm.dispose()
+
+
 async def test_draft_query_hooks_are_off_by_default_without_storage(tmp_path):
     from tests.athena_drafts_helpers import runtime_at
 

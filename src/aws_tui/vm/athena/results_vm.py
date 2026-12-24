@@ -39,7 +39,6 @@ from aws_tui.vm.messages import OpenS3LocationRequest
 from aws_tui.vm.service_diagnostics import report_unexpected_service_error
 
 _RESULTS_ERROR = "Athena results request failed"
-_RESULTS_LIMIT_ERROR = "Athena result row safety limit reached"
 _COLUMN_ERROR = "Athena returned inconsistent result columns"
 _SNAPSHOT_ERROR = "Athena results snapshot is invalid"
 _SNAPSHOT_ERROR_STATES = frozenset(
@@ -320,11 +319,8 @@ class AthenaResultsVM(IsolatedComponentVM):
             self._publish("error_text")
             return
         except PagerCollectionLimitError:
-            if not self._is_current_worker(worker):
-                return
-            self._error_text = _RESULTS_LIMIT_ERROR
-            self._set_state(PaneState.ERROR)
-            self._publish("error_text")
+            if self._is_current_worker(worker):
+                self._settle_at_row_limit()
             return
         except ProviderError as exc:
             if not self._is_current_worker(worker):
@@ -598,11 +594,8 @@ class AthenaResultsVM(IsolatedComponentVM):
             self._publish("error_text")
             return
         except PagerCollectionLimitError:
-            if not self._is_current_worker(worker):
-                return
-            self._error_text = _RESULTS_LIMIT_ERROR
-            self._set_state(PaneState.ERROR)
-            self._publish("error_text")
+            if self._is_current_worker(worker):
+                self._settle_at_row_limit()
             return
         except ProviderError as exc:
             if not self._is_current_worker(worker):
@@ -637,6 +630,15 @@ class AthenaResultsVM(IsolatedComponentVM):
         self._publish("rendered_rows")
         self._notify_projection()
         self._publish("has_more")
+        self._set_state(PaneState.IDLE if self.rows else PaneState.EMPTY)
+
+    def _settle_at_row_limit(self) -> None:
+        # The row ceiling is a scope warning, as in the history and saved lists:
+        # the pager dropped the page that would cross it, and ``limit_reached``
+        # tells the view. The rows already loaded stay valid.
+        self._error_text = None
+        self._notify_all()
+        self._publish("limit_reached")
         self._set_state(PaneState.IDLE if self.rows else PaneState.EMPTY)
 
     def _can_load_more(self, worker: _PagerGeneration) -> bool:

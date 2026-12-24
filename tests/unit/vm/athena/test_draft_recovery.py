@@ -204,6 +204,35 @@ async def test_cancelled_recovery_restores_prior_guard(tmp_path, monkeypatch):
     await close(page, runtime)
 
 
+@pytest.mark.parametrize("outcome", ["decline", "cancel"])
+async def test_abandoned_recovery_keeps_the_reason_run_is_blocked(tmp_path, monkeypatch, outcome):
+    """A declined or cancelled retry restores the guard AND its explanation.
+
+    A stale restore turns the guard on with a warning. A retry cleared the
+    warning; declining it or cancelling it put the guard back but not the text,
+    so Run stayed disabled and the drafts dialog said nothing about why.
+    """
+    page, runtime, _, client, saved = await seeded(tmp_path, monkeypatch, unsaved=True)
+    page._source_is_current = no
+    assert not await page.restore_draft(saved.id, yes)
+    await assert_stale(page, client)
+    page._source_is_current = yes
+
+    if outcome == "decline":
+        assert not await page.restore_draft(saved.id, no)
+    else:
+        client.block_workgroup_detail_for = "primary"
+        task = asyncio.create_task(page.restore_draft(saved.id, yes))
+        await client.workgroup_detail_started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert page.query.sql == "SELECT 'UNSAVED'"
+    await assert_stale(page, client)
+    await close(page, runtime)
+
+
 @pytest.mark.parametrize(
     "change", ["source", "provider", "editor", "context", "shutdown", "disable"]
 )

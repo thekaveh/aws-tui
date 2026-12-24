@@ -306,6 +306,10 @@ class AthenaSavedVM(IsolatedComponentVM):
         except asyncio.CancelledError:
             if not self._is_current_detail(generation, context_generation, name):
                 return
+            # A read cancelled in flight has no reply left to end its LOADING
+            # state, and a PREPARED selection without its detail is invalid.
+            self._clear_selection()
+            self._notify_selection()
             raise
         except ProviderError as exc:
             if self._is_current_detail(generation, context_generation, name):

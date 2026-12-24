@@ -76,6 +76,11 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Left and Right move between the buttons of the filter, find and sort, new folder and rename, move review, folder upload, sync, S3 object details, S3 versions and Glue comparison dialogs. Before, the keys did nothing in those dialogs.
 - After the Athena export dialog refuses a review, for example for an empty path or a missing folder, the path field has the focus again. Before, no control had the focus.
 - `Enter` in a Glue comparison region field applies that region, as **Apply region** does. Before, `Enter` did nothing there.
+- A second Athena Stop that succeeds after a failed one now clears the old error, and the page stays exportable. Before, the stale "Athena query request failed" made export fail and blocked the Glue and S3 handoffs until the next Run.
+- After an Athena cancel that reported a stop failure, opening History results no longer blocks export. Before, every export failed and the S3 and Glue handoffs were refused.
+- If you leave the Saved tab while a prepared statement loads, the selection now clears. Before, the detail stayed loading and Athena handoffs were refused as "busy" until you opened Saved again.
+- Reaching the 10,000-row Athena result limit now keeps the loaded rows and shows the safety-limit marker. Before, the pane switched to the error "Athena result row safety limit reached".
+- A declined or cancelled retry of a draft restore now keeps the warning that explains why Run is disabled. Before, Run stayed disabled with no explanation.
 - With `pane.switch_focus` mapped to another key, `Tab` in the Athena query controls reaches the **Reuse** button and leaves it again. Before, Tab skipped Reuse, and on Reuse it did nothing.
 - A Glue or Athena page whose loading a rejected source change interrupted now finishes loading. Before, it could stay at "loading" until a manual refresh.
 - An Athena `SHOW` or `DESCRIBE` result keeps a first row that equals the column name, for example `SHOW COLUMNS` on a table whose first column is named `field`. Before, that row was dropped as if it were a header.

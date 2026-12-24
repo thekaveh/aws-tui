@@ -426,6 +426,7 @@ class AthenaPageVM(IsolatedComponentVM):
             return False
         self._draft_restore_running = True
         prior_guard = self.query.draft_recovery_guard
+        prior_error = self._draft_recovery_error
         self.query.set_draft_recovery_guard(True)
         before_guard = self.query.draft_recovery_guard_revision
         self._draft_recovery_error = None
@@ -522,6 +523,7 @@ class AthenaPageVM(IsolatedComponentVM):
             cancelled = True
             if self.query.draft_recovery_guard_revision == before_guard:
                 self.query.set_draft_recovery_guard(prior_guard)
+                self._draft_recovery_error = prior_error
             raise
         except Exception:
             # A lifecycle guard may reject after its lock was awaited. Discard
@@ -532,6 +534,7 @@ class AthenaPageVM(IsolatedComponentVM):
             if declined:
                 if self.query.draft_recovery_guard_revision == before_guard:
                     self.query.set_draft_recovery_guard(prior_guard)
+                    self._draft_recovery_error = prior_error
             elif not accepted and self._is_alive() and not cancelled:
                 self._draft_recovery_error = "Draft context is unavailable or changed. Select the exact original context and retry."
                 self.query.set_draft_recovery_guard(True)
