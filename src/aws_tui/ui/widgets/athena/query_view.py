@@ -581,6 +581,7 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             self.query_one("#athena-cancel", Button),
             self.query_one("#athena-drafts", Button),
             self.query_one("#athena-authoring", Button),
+            self.query_one("#athena-query-options", Button),
             self.query_one("#athena-query-status", Static),
             self.query_one("#athena-query-detail", VerticalScroll),
         )
@@ -589,6 +590,8 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         try:
             index = targets.index(focused)
         except ValueError:
+            # A control this ring does not list must not trap Tab.
+            self._move_focus_outside_surface(focus_chain, forward=forward)
             return
         candidates = targets[index + 1 :] if forward else targets[:index][::-1]
         for target in candidates:
@@ -782,14 +785,7 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             elif type(value) is not int or value < 10_000_000:
                 cutoff = "Invalid workgroup metadata"
             else:
-                readable = (
-                    humanize_bytes(value)
-                    .replace("kB", "KiB")
-                    .replace("MB", "MiB")
-                    .replace("GB", "GiB")
-                    .replace("TB", "TiB")
-                )
-                cutoff = f"{value} bytes ({readable})"
+                cutoff = f"{value} bytes ({humanize_bytes(value)})"
         rows.append(f"Scan cutoff     {cutoff}")
         reason = self._vm.reuse_unavailable_reason
         reuse = (

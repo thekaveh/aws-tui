@@ -1520,6 +1520,35 @@ async def test_default_focus_and_tab_cycle_are_stable() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tab_reaches_and_leaves_the_reuse_button() -> None:
+    """The view's own Tab ring left Reuse out: Tab skipped it, and on Reuse Tab did nothing.
+
+    The app's default keymap routes Tab through the page ring, so this harness, like a
+    keymap that moves pane.switch_focus off Tab, exercises the view's own ring.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    vm.query.set_sql("SELECT 1")
+    app = _AthenaApp(vm)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        authoring = app.query_one("#athena-authoring", Button)
+        reuse = app.query_one("#athena-query-options", Button)
+        await wait_until(
+            lambda: authoring in app.screen.focus_chain and reuse in app.screen.focus_chain,
+            what="authoring and Reuse are focusable",
+        )
+        authoring.focus()
+        await pilot.press("tab")
+        await wait_until(lambda: reuse.has_focus, what="Tab from authoring reached Reuse")
+        await pilot.press("tab")
+        await wait_until(lambda: not reuse.has_focus, what="Tab left Reuse")
+        reuse.focus()
+        await pilot.press("shift+tab")
+        await wait_until(lambda: authoring.has_focus, what="Shift+Tab from Reuse reached authoring")
+
+
+@pytest.mark.asyncio
 async def test_query_controls_are_compact_above_editor_and_inside_their_frame() -> None:
     vm, _client = _build_vm()
     await vm.setup()

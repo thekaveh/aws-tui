@@ -1777,6 +1777,49 @@ async def test_query_detail_for_a_different_execution_id_is_rejected() -> None:
         await client.get_query_execution("REQUESTED-EXECUTION")
 
 
+@pytest.mark.parametrize(
+    ("statement_type", "rows"),
+    [
+        ("UTILITY", (("field",), ("event_id",))),
+        ("DDL", (("field",), ("event_id",))),
+        ("DML", (("event_id",),)),
+    ],
+)
+async def test_first_page_keeps_a_data_row_equal_to_the_column_names_without_a_header(
+    statement_type: str, rows: tuple[tuple[str, ...], ...]
+) -> None:
+    """SHOW and DESCRIBE pages have no header row, so a row equal to the names is data.
+
+    ``SHOW COLUMNS`` on a table whose first column is named ``field`` lost that row.
+    """
+    response = {
+        "ResultSet": {
+            "ResultSetMetadata": {"ColumnInfo": [{"Name": "field", "Type": "varchar"}]},
+            "Rows": [
+                {"Data": [{"VarCharValue": "field"}]},
+                {"Data": [{"VarCharValue": "event_id"}]},
+            ],
+        }
+    }
+    client, boto, _session = _athena_client("get_query_results", response)
+    execution = _query_execution()
+    execution["QueryExecution"]["StatementType"] = statement_type  # type: ignore[index]
+    boto.get_query_execution.return_value = execution
+
+    page = await client.get_results_page("q-123")
+
+    assert page.rows == rows
+    boto.get_query_execution.assert_awaited_once_with(QueryExecutionId="q-123")
+
+
+async def test_a_later_page_does_not_look_up_the_statement_type() -> None:
+    client, boto, _session = _athena_client("get_query_results", FIRST_RESULT_RESPONSE)
+
+    await client.get_results_page("q-123", start_token="results-2")
+
+    boto.get_query_execution.assert_not_awaited()
+
+
 async def test_first_page_without_a_header_row_keeps_every_data_row() -> None:
     """The header heuristic must compare, not assume.
 

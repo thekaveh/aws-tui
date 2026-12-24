@@ -858,9 +858,13 @@ class AthenaClient:
                 "athena",
             ) as client:
                 response = await client.get_query_results(**kwargs)
+                header_row = start_token is None and await _first_page_has_header(
+                    client, execution_id
+                )
             return _map_result_page(
                 _response_mapping(response),
                 first_page=start_token is None,
+                header_row=header_row,
             )
         except Exception as exc:
             _raise_mapped_athena_error(
@@ -1248,10 +1252,29 @@ def _map_query_error(
     )
 
 
+async def _first_page_has_header(client: Any, execution_id: str) -> bool:
+    """Tell whether the first result page starts with the column-name row.
+
+    Athena adds that row only to DML results such as SELECT. SHOW and DESCRIBE
+    results (statement type DDL or UTILITY) start with data, and a first data
+    row that equals the column names is data. When the statement type cannot be
+    read, the caller keeps comparing row 0 with the column names.
+    """
+    try:
+        execution = _response_mapping(
+            await client.get_query_execution(QueryExecutionId=execution_id)
+        )
+        statement_type = _optional_mapping(execution, "QueryExecution").get("StatementType")
+    except Exception:
+        return True
+    return statement_type not in {"DDL", "UTILITY"}
+
+
 def _map_result_page(
     response: Mapping[str, Any],
     *,
     first_page: bool,
+    header_row: bool = True,
 ) -> ResultPage:
     result_set = _required_mapping(response, "ResultSet")
     metadata = _optional_mapping(result_set, "ResultSetMetadata")
@@ -1274,7 +1297,7 @@ def _map_result_page(
         )
         for row in _mapping_items(_optional_sequence(result_set, "Rows"))
     )
-    if first_page and rows and tuple(column.name for column in columns) == rows[0]:
+    if first_page and header_row and rows and tuple(column.name for column in columns) == rows[0]:
         rows = rows[1:]
     return ResultPage(columns, rows, _response_token(response))
 

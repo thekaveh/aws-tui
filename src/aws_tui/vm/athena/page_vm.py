@@ -2261,21 +2261,6 @@ class AthenaPageVM(IsolatedComponentVM):
             setup_active=True,
         )
 
-    async def refresh_for_credential_recovery(self) -> PaneState:
-        """Await one read-only refresh for the currently visible surface."""
-        if self._active_view == "history":
-            await self.history.refresh()
-        elif self._active_view == "saved":
-            await self.saved.refresh_named_queries()
-            if self.saved.named_state in _RECOVERY_FAILURE_STATES:
-                return self.saved.named_state
-            await self.saved.refresh_prepared_statements()
-        elif self._active_view == "results" and self.results.execution_id is not None:
-            await self.results.load(self.results.execution_id)
-        else:
-            await self.refresh_query_context()
-        return self.credential_recovery_state()
-
     def credential_recovery_state(self) -> PaneState:
         """Return the terminal state of the currently loaded read-only surface."""
         if self._active_view == "history":
