@@ -110,8 +110,9 @@ class ContentHostVM(IsolatedComponentVM):
         """Adopt content, or leave a rejected candidate owned by its caller.
 
         Compare ownership after setup drains and again after shutdown. A
-        rejection before shutdown preserves the outgoing tree; a later loss
-        leaves the host empty for its newer owner. The caller must drain and
+        rejection before shutdown preserves the outgoing tree and restarts
+        the setup that the drain interrupted; a later loss leaves the host
+        empty for its newer owner. The caller must drain and
         dispose a rejected candidate.
         """
         try:
@@ -172,13 +173,17 @@ class ContentHostVM(IsolatedComponentVM):
         # dispose it (the task holds a reference to the VM; if we
         # dispose first the task may dereference disposed state).
         shutdown_cancelled = False
+        # A rejection below keeps the outgoing VM, so its setup must not stay cancelled.
+        setup_interrupted = self._setup_task is not None and not self._setup_task.done()
         try:
             await self._cancel_and_drain_setup()
             # Setup cleanup can yield while the outgoing page still accepts
             # input. Fence prepared recovery before shutting down that page.
             if ownership_is_current is not None and not ownership_is_current():
+                self._resume_kept_setup(setup_interrupted)
                 return False
             if claim_input is not None and not claim_input():
+                self._resume_kept_setup(setup_interrupted)
                 return False
             shutdown_cancelled = await self._shutdown_current_for_swap()
         except BaseException:
@@ -232,24 +237,34 @@ class ContentHostVM(IsolatedComponentVM):
                 if inspect.isawaitable(result):
                     await result
             else:
-                self._setup_task = loop.create_task(
-                    self._run_setup(setup),
-                    name=f"content-host-setup-{service_id}",
-                )
-                # Drain exceptions so a non-cancel raise from the
-                # awaitable (NoCredentialsError, ProviderError,
-                # botocore client error, programmer bug) doesn't
-                # silently log "Task exception was never
-                # retrieved" to stderr — invisible in a TUI.
-                # Same R36 / R37 shield pattern as
-                # CommandPaletteVM._spawn_awaitable and
-                # ToastStackVM auto-dismiss. Without this the
-                # task finishes with a non-cancel exception,
-                # _cancel_pending_setup short-circuits at
-                # task.done() and drops the reference, and
-                # asyncio's GC emits the warning.
-                self._setup_task.add_done_callback(self._on_setup_done)
+                self._start_setup_task(loop, setup, service_id)
         return True
+
+    def _resume_kept_setup(self, interrupted: bool) -> None:
+        """Restart the kept VM's setup when a rejected swap cancelled it unfinished.
+
+        Without this the kept page stayed in LOADING until a manual refresh.
+        """
+        setup = getattr(self._current, "setup", None) if interrupted else None
+        if callable(setup):
+            self._start_setup_task(asyncio.get_running_loop(), setup, self._current_id)
+
+    def _start_setup_task(
+        self, loop: asyncio.AbstractEventLoop, setup: Any, service_id: str | None
+    ) -> None:
+        self._setup_task = loop.create_task(
+            self._run_setup(setup),
+            name=f"content-host-setup-{service_id}",
+        )
+        # Drain exceptions so a non-cancel raise from the awaitable
+        # (NoCredentialsError, ProviderError, botocore client error,
+        # programmer bug) doesn't silently log "Task exception was never
+        # retrieved" to stderr — invisible in a TUI. Same R36 / R37 shield
+        # pattern as CommandPaletteVM._spawn_awaitable and ToastStackVM
+        # auto-dismiss. Without this the task finishes with a non-cancel
+        # exception, _cancel_pending_setup short-circuits at task.done()
+        # and drops the reference, and asyncio's GC emits the warning.
+        self._setup_task.add_done_callback(self._on_setup_done)
 
     async def shutdown(self) -> None:
         """Await the current VM's optional graceful-shutdown hook."""
