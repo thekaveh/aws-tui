@@ -132,6 +132,16 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
         self._sync_controls()
         self._status(_STALE)
 
+    def action_commit_focused(self) -> None:
+        # Enter is the app's priority descend key; AwsTuiApp.action_descend routes it here.
+        focused = self.focused
+        if isinstance(focused, ModalButton):
+            focused.press()
+        elif isinstance(focused, Switch):
+            focused.toggle()
+        else:
+            self._start(self._mode)
+
     def action_open(self) -> None:
         self._start("open")
 

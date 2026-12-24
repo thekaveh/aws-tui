@@ -69,6 +69,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Editing an S3-compatible connection whose keys cannot be read no longer ends aws-tui. The pane keeps its current source, and a notice says that authentication is required. Before, the app exited, and the other pane was not reloaded.
 - Up and Down now move the focused list or scroll area of a dialog that has no keys of its own, for example the SQL authoring choices, the move review paths, the EMR clone review and the EMR dashboard. In **Workspaces**, Up and Down move the list highlight while you type a name. Before, the keys did nothing.
 - `Enter` in a field of the EMR **Clone** or **New job** dialog opens the review, as the EMR guide says. Before, it showed "Review the clone before submitting".
+- `Enter` in the EMR dashboard review dialog toggles **Access system profile logs**, and in **Attempt** runs the action that the dialog opened with, **Open** or **Copy**. Before, `Enter` did nothing there.
 - With `pane.switch_focus` mapped to another key, `Tab` in the Athena query controls reaches the **Reuse** button and leaves it again. Before, Tab skipped Reuse, and on Reuse it did nothing.
 - A Glue or Athena page whose loading a rejected source change interrupted now finishes loading. Before, it could stay at "loading" until a manual refresh.
 - An Athena `SHOW` or `DESCRIBE` result keeps a first row that equals the column name, for example `SHOW COLUMNS` on a table whose first column is named `field`. Before, that row was dropped as if it were a header.

@@ -137,6 +137,39 @@ async def test_reviewed_dashboard_uses_selected_run_and_options(
         fake.dispose()
 
 
+async def test_enter_toggles_the_switch_and_starts_the_review_from_the_attempt_field(
+    tmp_path, monkeypatch
+):
+    """Enter is the app's priority descend key; a dialog with no commit handler swallowed it."""
+    ctx, fake = context(tmp_path, monkeypatch)
+    fake.add_job_run(application_id="application001", job_run_id="run001")
+    app = AwsTuiApp(ctx)
+    try:
+        browser = Browser()
+        ctx.browser = browser
+        async with app.run_test(size=(80, 24)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            await pilot.press("U")
+            await wait_until(
+                lambda: bool(app.screen.query("#emr-dashboard-open")), what="dashboard review"
+            )
+            modal = app.screen
+            switch = modal.query_one("#emr-dashboard-system-logs", Switch)
+            await focus_and_settle(switch)
+            await pilot.press("enter")
+            await wait_until(lambda: switch.value, what="system logs switch toggled by Enter")
+            attempt = modal.query_one("#emr-dashboard-attempt", Input)
+            attempt.value = "2"
+            await focus_and_settle(attempt)
+            await pilot.press("enter")
+            await wait_until(lambda: len(browser.urls) == 1, what="review started by Enter")
+            calls = [c[1] for c in fake.calls if c[0] == "get_dashboard_for_job_run"]
+            assert calls == [("application001", "run001", 2, True)]
+    finally:
+        ctx.root_vm.dispose()
+        fake.dispose()
+
+
 @pytest.mark.parametrize("route", ["copy", "copy-remap", "copy-palette", "fallback"])
 async def test_copy_routes_and_browser_fallback_use_real_clipboard_pipeline(
     tmp_path, monkeypatch, route

@@ -184,7 +184,8 @@ Leave **Attempt** blank for the latest attempt, or enter a positive whole number
 **Access system profile logs** starts off. Enable it explicitly when you need
 system profile logs for a Lake Formation-enabled job.
 
-Choose **Open** or **Copy** after review. Each accepted action requests a fresh
+Choose **Open** or **Copy** after review. `Enter` in **Attempt** runs the
+action that the dialog opened with. Each accepted action requests a fresh
 link for that exact run; repeated actions do not reuse a cached link.
 AWS links expire one hour after generation. Request another link after expiry.
 The [AWS dashboard API reference](https://docs.aws.amazon.com/emr-serverless/latest/APIReference/API_GetDashboardForJobRun.html)
