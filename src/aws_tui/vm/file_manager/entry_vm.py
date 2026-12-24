@@ -24,7 +24,6 @@ from vmx import (
     Message,
     MessageHub,
     PropertyChangedMessage,
-    RelayCommand,
 )
 
 from aws_tui.domain.filesystem import EntryKind, FileEntry
@@ -105,10 +104,6 @@ class EntryVM:
             .model(initial_state)
             .services(hub, dispatcher)
             .build()
-        )
-
-        self._toggle_mark_command: RelayCommand = (
-            RelayCommand.builder().task(self.toggle_mark).build()
         )
 
         # Per-VM Observable (round-3 §9.bis.11 / PR #103 retirement path):
@@ -205,10 +200,6 @@ class EntryVM:
         return self._inner.model.entry.kind is EntryKind.DIRECTORY
 
     @property
-    def toggle_mark_command(self) -> RelayCommand:
-        return self._toggle_mark_command
-
-    @property
     def inner(self) -> ComponentVMOf[EntryState]:
         """Underlying VMx VM — used by the parent ``CompositeVM`` only."""
         return self._inner
@@ -234,7 +225,6 @@ class EntryVM:
             return
         self._disposed = True
         self._inner_property_sub.dispose()
-        self._toggle_mark_command.dispose()
         # Complete and tear the subject down BEFORE the inner VM: a bound row
         # that is still mounted (Textual removes children asynchronously) must
         # be told the stream ended rather than left holding a live observer on

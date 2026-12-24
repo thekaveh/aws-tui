@@ -61,7 +61,7 @@ class S3ConnectionFormVM:
     ----------
     initial:
         Initial :class:`S3CompatForm`. Used for both the working model
-        AND the snapshot the deny/revert path falls back to.
+        AND the snapshot the form's deny path falls back to.
     persister:
         Async callable invoked when the user approves the form.
         Raises propagate to ``submit()`` awaiters.
@@ -144,10 +144,6 @@ class S3ConnectionFormVM:
         """Persist the form. Auto-gated: disabled when there are errors,
         and (under strict) when the form is unchanged."""
         return self._inner.approve_command
-
-    @property
-    def revert_command(self) -> RelayCommand:
-        return self._inner.deny_command
 
     @property
     def on_errors_changed(self) -> rx.Observable[dict[str, str]]:

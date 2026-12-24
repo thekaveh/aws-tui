@@ -511,7 +511,7 @@ async def test_quick_look_follows_its_view_model_not_the_hub(
             await pilot.pause()
             assert schedules == [], "the modal still filters the shared hub"
 
-            vm.find_command.execute("Hello")
+            vm._publish("title")
             assert schedules == [], "the modal reacted to a property it never listened to"
             vm.open_command.execute(
                 QuickLookContent(

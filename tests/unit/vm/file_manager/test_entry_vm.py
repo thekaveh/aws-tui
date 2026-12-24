@@ -107,10 +107,10 @@ def test_toggle_mark_flips_and_publishes() -> None:
     )
     vm = EntryVM(entry=_file_entry(), hub=hub, dispatcher=NULL_DISPATCHER)
     vm.construct()
-    vm.toggle_mark_command.execute()
+    vm.toggle_mark()
     assert vm.is_marked
     assert "is_marked" in received
-    vm.toggle_mark_command.execute()
+    vm.toggle_mark()
     assert not vm.is_marked
     vm.dispose()
 

@@ -287,15 +287,6 @@ class RootVM(ComponentVM):
         vm = service.build_vm(self._connection)
         await self._adopt_service_vm(service_id, vm)
 
-    def build_service_vm(self, service_id: str, connection: Connection) -> object:
-        """Build, but do not construct or adopt, a supported service VM."""
-        service = self._registry.get(service_id)
-        if not service.supports(connection):
-            raise RuntimeError(
-                f"service {service_id!r} does not support connection {connection.name!r}"
-            )
-        return service.build_vm(connection)
-
     def build_recovery_service_vm(
         self,
         service_id: str,

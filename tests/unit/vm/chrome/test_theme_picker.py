@@ -38,32 +38,6 @@ def test_active_theme_returns_constructor_value() -> None:
         vm.dispose()
 
 
-def test_next_theme_cycles_forward() -> None:
-    vm = _build(active="carbon")
-    try:
-        assert vm.next_theme() == "voidline"
-    finally:
-        vm.dispose()
-
-
-def test_next_theme_wraps_at_end() -> None:
-    vm = _build(active="amber")  # last in the tuple
-    try:
-        assert vm.next_theme() == "carbon", "next after the last must wrap to the first"
-    finally:
-        vm.dispose()
-
-
-def test_next_theme_handles_unregistered_active() -> None:
-    """If active_theme isn't in the registered list (e.g. user theme),
-    next_theme returns the first registered theme."""
-    vm = _build(active="phantom")
-    try:
-        assert vm.next_theme() == "carbon"
-    finally:
-        vm.dispose()
-
-
 def test_set_active_updates_options_and_emits_property_changed() -> None:
     vm = _build(active="carbon")
     try:

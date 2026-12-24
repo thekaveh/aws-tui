@@ -203,10 +203,6 @@ class ThemePickerVM(IsolatedComponentVM):
             self._inner.current = option.inner if option is not None else None
         self._publish("active_theme")
 
-    def next_theme(self) -> str:
-        """Return the next theme in the cycle order. Wraps at the end."""
-        return next_theme_name([opt.name for opt in self._options], self._active_theme)
-
     # ── Internal ────────────────────────────────────────────────────────────
 
     def _pick(self, name: str | None) -> None:
