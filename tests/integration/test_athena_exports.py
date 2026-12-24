@@ -323,6 +323,22 @@ async def test_export_controls_fit_small_terminal_and_focus_ring(tmp_path, size)
         await pilot.press("escape")
 
 
+async def test_a_refresh_during_dialog_teardown_finds_no_control_and_does_nothing(tmp_path):
+    """Leaving the page removes the dialog's children one at a time.
+
+    A refresh queued before could then find the dialog mounted with a control gone,
+    and NoMatches ended the app.
+    """
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        await modal.query_one("#athena-export-replace-label").remove()
+        assert modal.is_mounted
+
+        modal._refresh()
+
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("leave", [False, True])
 async def test_cancel_or_leave_during_complete_export_never_publishes_partial_output(
     tmp_path, leave

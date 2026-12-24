@@ -200,6 +200,44 @@ def _rows(overlay: TransfersOverlay) -> list[TransferRowWidget]:
 
 
 @pytest.mark.asyncio
+async def test_overlay_requeues_a_rebuild_lost_with_a_closed_dialog() -> None:
+    """Textual drops a rebuild queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later rebuild: running transfers never
+    appeared and the overlay stayed hidden.
+    """
+    from textual.screen import ModalScreen
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        app = _OverlayApp(vm, hub=hub)
+        async with app.run_test(size=(80, 40)) as pilot:
+            overlay = app.query_one(TransfersOverlay)
+            await wait_until(lambda: overlay.has_class("-hidden"), what="empty overlay hidden")
+            await _after_queued_callbacks(overlay)
+            await _after_queued_callbacks(overlay)
+            assert not overlay._rebuild_scheduled
+            overlay._rebuild_scheduled = True  # its queued rebuild was lost
+            hub.send(_queued(0, TransferState.RUNNING))
+            hub.send(_queued(1, TransferState.RUNNING))
+            assert not _rows(overlay)
+
+            pilot.app.push_screen(ModalScreen[None]())
+            pilot.app.pop_screen()
+
+            await wait_until(
+                lambda: len(_rows(overlay)) == 2 and not overlay.has_class("-hidden"),
+                what="rebuild queued again",
+            )
+            assert not overlay._rebuild_scheduled
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
 async def test_transfer_rows_bind_to_their_own_transfer_and_never_to_the_hub() -> None:
     """The hub's observer count must not grow with the number of transfer rows.
 

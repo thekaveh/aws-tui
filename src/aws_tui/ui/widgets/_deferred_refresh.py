@@ -13,7 +13,7 @@ that was not lost then runs twice, which is harmless.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from textual.widget import Widget
 
@@ -21,7 +21,7 @@ from textual.widget import Widget
 def requeue_pending_refresh_on_screen_change(
     widget: Widget,
     pending: Callable[[], bool],
-    flush: Callable[[], None],
+    flush: Callable[[], Awaitable[None] | None],
 ) -> None:
     """Queue ``flush`` again after each screen change while ``pending()`` is true.
 

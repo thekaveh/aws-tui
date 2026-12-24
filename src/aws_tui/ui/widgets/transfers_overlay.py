@@ -32,6 +32,7 @@ from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
 from aws_tui.ui.formatters import humanize_bytes
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.file_manager.transfer_history_vm import TransferHistoryVM
 from aws_tui.vm.file_manager.transfer_vm import TransferState, TransferVM
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
@@ -419,6 +420,9 @@ class TransfersOverlay(Widget, can_focus=True):
                     on_next=self._on_history_property_changed
                 )
             )
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._rebuild_scheduled, self._rebuild_if_still_pending
+        )
         await self._rebuild()
 
     def on_unmount(self) -> None:
@@ -462,6 +466,11 @@ class TransfersOverlay(Widget, can_focus=True):
     def _on_history_property_changed(self, property_name: str) -> None:
         if property_name in {"load_state", "error_text", "records", "inspection"}:
             self._schedule_rebuild()
+
+    async def _rebuild_if_still_pending(self) -> None:
+        """Run the re-queued rebuild only if the original callback was really lost."""
+        if self._rebuild_scheduled:
+            await self._run_scheduled_rebuild()
 
     def _schedule_rebuild(self) -> None:
         """Queue one rebuild for a burst of changes.

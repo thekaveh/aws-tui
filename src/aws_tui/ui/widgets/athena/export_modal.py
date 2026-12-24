@@ -10,6 +10,7 @@ from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.dom import DOMNode
 from textual.events import Click
 from textual.widgets import Input, OptionList, Select, Static, Switch
@@ -115,6 +116,14 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
     def _refresh(self) -> None:
         if not self.is_mounted:
             return
+        try:
+            self._refresh_controls()
+        except NoMatches:
+            # Leaving the page removes this dialog's children one at a time, so a
+            # refresh queued before can find the dialog mounted with a control gone.
+            return
+
+    def _refresh_controls(self) -> None:
         busy = self._working or self._vm.busy
         reviewed = self._review is not None
         self.query_one("#athena-export-form").display = not reviewed
