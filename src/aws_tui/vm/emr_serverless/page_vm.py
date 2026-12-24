@@ -1,6 +1,7 @@
 """EmrServerlessPageVM — orchestration root for the EMR page.
 
-Owns four child VMs (applications / job runs / detail / job run logs) and wires
+Owns five child VMs (applications / job runs / detail / job run logs /
+dashboards) and wires
 the master-detail reactivity between them. The auto-refresh
 pollers live in the widget layer (``EmrServerlessPage.on_mount``)
 via Textual's ``set_interval`` — there's no domain-tier

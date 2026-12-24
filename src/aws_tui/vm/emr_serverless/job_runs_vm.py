@@ -220,9 +220,11 @@ class JobRunsVM(IsolatedComponentVM):
         boto page through :meth:`list_job_runs_page`. A refresh of a loaded
         list (manual ``r``, the periodic poller) replaces the list with the
         fresh first page and then follows its continuation tokens until the
-        list again holds as many runs as before and the selected run. Pages
-        added with ``load_more`` and a selection on one of them survive the
-        poll; the rows are reconciled once, after the last page."""
+        list again holds as many runs as before, and at most one page more to
+        find the selected run. Pages added with ``load_more`` and a selection on
+        one of them survive the poll; the rows are reconciled once, after the
+        last page. A later page that fails ends the re-read there: the list keeps
+        the pages read so far and reports the page error."""
         if self._application_id is None:
             self._clear_items()
             self._set_state(PaneState.EMPTY)
@@ -269,13 +271,20 @@ class JobRunsVM(IsolatedComponentVM):
         finally:
             self._paging_identity = None
         # The rows are not reconciled yet, so the selection still names its row
-        # even when the fresh first page no longer holds it.
+        # even when the fresh first page no longer holds it. The search for it
+        # stops one page past the loaded list: a run that new runs pushed further
+        # down is dropped, so a poll never pages the whole list.
+        selection_bound = len(prior_items) + max(len(self._items), 1)
         while (
             self._owns_paging(pager, target_app_id)
             and self.has_more
             and (
                 len(self._items) < len(prior_items)
-                or (self.selected_id is not None and not self.has_loaded_run(self.selected_id))
+                or (
+                    self.selected_id is not None
+                    and not self.has_loaded_run(self.selected_id)
+                    and len(self._items) < selection_bound
+                )
             )
         ):
             if not await self._append_page_locked(target_app_id):

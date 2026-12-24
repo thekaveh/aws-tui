@@ -914,6 +914,42 @@ async def test_poll_keeps_pages_loaded_with_load_more_and_their_selection() -> N
 
 
 @pytest.mark.asyncio
+async def test_poll_reads_at_most_one_page_past_the_loaded_list_for_a_lost_selection() -> None:
+    """A selection that new runs pushed far down must not make every poll page the whole list.
+
+    The poll keeps the pages that were loaded and looks one page further for the
+    selected run; past that, the selection is dropped, as before the poll kept pages.
+    """
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(2):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.RUNNING)
+    vm.set_application("a1")
+    await vm.refresh()
+    vm.select_by_id([run.job_run_id for run in vm.runs][-1])
+    try:
+        for index in range(8):
+            fake.add_job_run(
+                application_id="a1",
+                job_run_id=f"new{index}",
+                state=JobRunState.RUNNING,
+                created_at=DEMO_NOW + timedelta(seconds=index + 1),
+            )
+        before = sum(1 for name, _ in fake.calls if name == "list_job_runs_page")
+
+        await vm.refresh()
+
+        pages = sum(1 for name, _ in fake.calls if name == "list_job_runs_page") - before
+        assert pages == 2
+        assert vm.selected_id is None
+        assert len(vm.runs) == 4
+        assert vm.state is PaneState.IDLE
+    finally:
+        vm.dispose()
+
+
+@pytest.mark.asyncio
 async def test_superseded_load_more_page_does_not_publish_into_the_new_list(monkeypatch) -> None:
     """An application switch and back during a page read left the stale read to publish rows."""
     vm, fake = _make()
