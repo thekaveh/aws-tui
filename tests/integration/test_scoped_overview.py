@@ -51,7 +51,8 @@ async def choose_scope(app, ctx, pilot, kind):
         lambda: ctx.root_vm.content_host.current_id == service_id, what="service selection"
     )
     # The page loads in the content host's own setup task, which drain_workers does not
-    # wait for; a scope chosen or a screenshot taken before it ends sees a half-loaded page.
+    # wait for. Before it ends, select_workgroup below is a silent no-op and the page
+    # behind a later dialog is still loading.
     setup_task = ctx.root_vm.content_host._setup_task
     if setup_task is not None and not setup_task.done():
         await asyncio.wait_for(setup_task, timeout=SERVICE_SETUP_TIMEOUT_SECONDS)
@@ -59,6 +60,7 @@ async def choose_scope(app, ctx, pilot, kind):
     page = ctx.root_vm.content_host.current
     if kind == "athena":
         await page.select_workgroup("analysts")
+        assert page.context.workgroup == "analysts", "the workgroup choice was ignored"
     elif kind == "glue-job":
         await page.select_view("jobs")
         await page.select_job("chosen")
