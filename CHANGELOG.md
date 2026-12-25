@@ -375,6 +375,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Overwriting a file refuses when a folder replaced the destination file during the copy. Before, the copy backed up the folder and then deleted it.
 - Historical S3 versions open on MinIO and Ceph. Before, millisecond listing times never matched the whole-second HEAD header, so every historical version was refused as changed.
 - An AWS profile whose `region` is set in `~/.aws/credentials` shows and uses that region, as the AWS CLI and boto3 do. Before, aws-tui used only the config file region or the default region.
+- An Original AWS CSV export of a client-side encrypted (CSE_KMS) result stops and tells you to choose normalized CSV or JSON. Before, it saved the encrypted bytes and said "Export saved".
+- An Original AWS CSV export that is over the size limit, or whose result changed after the review, says why it failed. Before, it said only "Export could not be completed".
+- A wrong secret key or an expired signature on a JSON-protocol service (`InvalidSignatureException`) shows the sign-in guidance in Glue, Athena and EMR Serverless. Before, it showed a generic failure.
+- The Athena results summary for a query that returns zero rows names the execution and says "no rows". Before, it said "No results loaded".
 
 
 ## [0.9.0] - 2026-11-12

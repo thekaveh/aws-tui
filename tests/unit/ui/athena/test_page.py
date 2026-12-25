@@ -1440,6 +1440,33 @@ async def test_results_preserve_null_empty_and_markup_like_values_literally() ->
         assert "NULL" in svg
 
 
+async def test_a_zero_row_execution_summary_names_the_execution_and_no_rows() -> None:
+    client = PageClient()
+
+    async def results(execution_id: str, *, start_token: str | None = None) -> ResultPage:
+        assert execution_id == "zero-rows"
+        assert start_token is None
+        return ResultPage((ResultColumn("id", "integer", "NULLABLE"),), (), None)
+
+    client.get_results_page = results  # type: ignore[method-assign]
+    vm, _client = _build_vm(client)
+    await vm.setup()
+    await vm.results.load("zero-rows")
+    await vm.select_view("results")
+    app = _AthenaApp(vm)
+
+    async with app.run_test():
+        summary = app.query_one("#athena-results-summary", Static)
+        await wait_until(lambda: summary.content != "", what="the results summary is filled")
+        assert summary.content == "Execution zero-rows · no rows"
+
+        vm.results.clear()
+        await wait_until(
+            lambda: summary.content == "No results loaded",
+            what="a cleared results view says no results are loaded",
+        )
+
+
 @pytest.mark.asyncio
 async def test_results_allow_duplicate_aws_column_aliases_without_losing_cells() -> None:
     client = PageClient()

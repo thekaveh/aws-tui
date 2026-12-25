@@ -6,10 +6,14 @@ import botocore.exceptions
 
 AWS_AUTH_ERROR_CODES = frozenset(
     {
+        # JSON-protocol services return InvalidSignatureException for a wrong
+        # secret key or an expired signature; EC2-style query APIs use AuthFailure.
+        "AuthFailure",
         "ExpiredToken",
         "ExpiredTokenException",
         "InvalidAccessKeyId",
         "InvalidClientTokenId",
+        "InvalidSignatureException",
         "SignatureDoesNotMatch",
         "TokenRefreshRequired",
         "UnrecognizedClientException",

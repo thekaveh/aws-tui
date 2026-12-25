@@ -9,6 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from aws_tui.domain.athena import (
+    ResultArtifactChangedError,
+    ResultArtifactLimitError,
+    ResultArtifactUnsupportedError,
+)
 from aws_tui.domain.filesystem import (
     NotFoundError,
     PermissionDeniedError,
@@ -141,6 +146,64 @@ async def test_artifact_limits_or_corruption_never_report_complete(kind):
         assert body.closed
     else:
         s3.get_object.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("too-large", ResultArtifactLimitError),
+        ("changed-etag", ResultArtifactChangedError),
+        ("truncated", ResultArtifactChangedError),
+        ("precondition", ResultArtifactChangedError),
+        ("execution", ResultArtifactChangedError),
+    ],
+)
+async def test_artifact_over_the_limit_or_changed_raises_a_typed_value_free_refusal(kind, expected):
+    client, boto, _session, s3, body, raw = fixture()
+    detail = await client.get_query_execution("q-123")
+    if kind == "too-large":
+        s3.head_object.return_value["ContentLength"] = 101
+    elif kind == "changed-etag":
+        s3.get_object.return_value["ETag"] = '"other"'
+    elif kind == "truncated":
+        body.data = b"a"
+    elif kind == "precondition":
+        s3.get_object.side_effect = _client_error("PreconditionFailed", "PRIVATE", operation="Get")
+    else:
+        new = deepcopy(raw)
+        new["QueryExecution"]["ResultConfiguration"]["OutputLocation"] = (
+            "s3://sensitive-results/other.csv"
+        )
+        boto.get_query_execution.return_value = new
+    with pytest.raises(expected) as raised:
+        await collect(client, detail)
+    assert type(raised.value) is expected
+    assert "PRIVATE" not in str(raised.value)
+    assert "sensitive-results" not in str(raised.value)
+
+
+@pytest.mark.parametrize("envelope_key", ["x-amz-key-v2", "x-amz-key", "X-Amz-Cek-Alg"])
+async def test_client_side_encrypted_artifact_is_refused_after_the_head_without_a_get(
+    envelope_key,
+):
+    client, boto, _session, s3, _body, _raw = fixture()
+    detail = await client.get_query_execution("q-123")
+    s3.head_object.return_value["Metadata"] = {envelope_key: "PRIVATE_ENVELOPE_KEY"}
+    with pytest.raises(ResultArtifactUnsupportedError, match="client-side encrypted") as raised:
+        await collect(client, detail)
+    assert "PRIVATE" not in str(raised.value)
+    s3.head_object.assert_awaited_once()
+    s3.get_object.assert_not_awaited()
+    boto.start_query_execution.assert_not_awaited()
+
+
+async def test_artifact_with_unrelated_user_metadata_is_still_read():
+    client, _boto, _session, s3, body, _raw = fixture()
+    detail = await client.get_query_execution("q-123")
+    s3.head_object.return_value["Metadata"] = {"owner": "analytics"}
+    expected = body.data
+    assert await collect(client, detail) == expected
+    s3.get_object.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

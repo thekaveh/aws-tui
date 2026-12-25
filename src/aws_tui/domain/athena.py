@@ -120,6 +120,35 @@ class ResultArtifactAccessError(PermissionDeniedError):
         super().__init__(message)
 
 
+class ResultArtifactUnsupportedError(ValidationError):
+    """The original result object is client-side encrypted, so its bytes are not CSV."""
+
+    def __init__(self) -> None:
+        super().__init__("Original result artifact is client-side encrypted")
+
+
+class ResultArtifactLimitError(ValidationError):
+    """The original result object is larger than the export byte limit."""
+
+    def __init__(self) -> None:
+        super().__init__("Original result export limit exceeded")
+
+
+class ResultArtifactChangedError(ValidationError):
+    """The execution or its original result object changed after the review."""
+
+    def __init__(self) -> None:
+        super().__init__("Original result artifact changed; review the export again")
+
+
+_ARTIFACT_VALIDATION_ERRORS = (
+    ResultArtifactUnsupportedError,
+    ResultArtifactLimitError,
+    ResultArtifactChangedError,
+)
+# S3 encryption clients keep the wrapped data key in these user-metadata entries.
+_CLIENT_SIDE_ENCRYPTION_METADATA = frozenset({"x-amz-key-v2", "x-amz-key", "x-amz-cek-alg"})
+
 _ACCESS_DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
 _NOT_FOUND_CODES = frozenset({"ResourceNotFoundException"})
 _THROTTLED_CODES = frozenset(
@@ -908,18 +937,24 @@ class AthenaClient:
                 or actual.context != expected.context
                 or actual.output_location != expected.output_location
                 or actual.managed_query_results_enabled != expected.managed_query_results_enabled
-                or actual.managed_query_results_enabled
+            ):
+                raise ResultArtifactChangedError()
+            if (
+                actual.managed_query_results_enabled
                 or actual.summary.state != QueryState.SUCCEEDED
                 or expected.summary.state != QueryState.SUCCEEDED
                 or actual.summary.statement_type != "DML"
                 or location is None
                 or not location.path.endswith(".csv")
             ):
-                raise ValidationError("Original CSV is unavailable or execution settings changed")
+                raise ValidationError("Original CSV is unavailable for this execution")
             service = "S3"
             async with await self._aws_session.client(self._connection, "s3") as client:
                 key = location.path.removeprefix("/")
                 head = await client.head_object(Bucket=location.bucket, Key=key)
+                if _client_side_encrypted(head):
+                    # The object holds ciphertext; never save it as the original CSV.
+                    raise ResultArtifactUnsupportedError()
                 size, etag, version = _artifact_metadata(head, max_bytes=max_bytes)
                 kwargs: dict[str, Any] = {
                     "Bucket": location.bucket,
@@ -934,7 +969,7 @@ class AthenaClient:
                 # continue reading through StreamingBody for sized reads.
                 async with body:
                     if _artifact_metadata(response, max_bytes=max_bytes) != (size, etag, version):
-                        raise ValidationError("Original result artifact changed")
+                        raise ResultArtifactChangedError()
                     received = 0
                     while True:
                         chunk = await body.read(chunk_bytes)
@@ -943,11 +978,13 @@ class AthenaClient:
                         if not chunk:
                             break
                         received += len(chunk)
-                        if received > size or received > max_bytes:
-                            raise ValidationError("Original result export limit exceeded")
+                        if received > max_bytes:
+                            raise ResultArtifactLimitError()
+                        if received > size:
+                            raise ResultArtifactChangedError()
                         yield chunk
                     if received != size:
-                        raise ValidationError("Original result artifact is incomplete")
+                        raise ResultArtifactChangedError()
         except Exception as exc:
             _raise_artifact_error(exc, service=service)
 
@@ -1137,7 +1174,6 @@ def _artifact_metadata(response: Any, *, max_bytes: int) -> tuple[int, str, str 
     if (
         type(size) is not int
         or size < 0
-        or size > max_bytes
         or type(etag) is not str
         or not etag
         or len(etag) > 1024
@@ -1145,8 +1181,24 @@ def _artifact_metadata(response: Any, *, max_bytes: int) -> tuple[int, str, str 
             version is not None and (type(version) is not str or not version or len(version) > 1024)
         )
     ):
-        raise ValidationError("Original result artifact metadata is invalid or exceeds limits")
+        raise ValidationError("Original result artifact metadata is invalid")
+    if size > max_bytes:
+        raise ResultArtifactLimitError()
     return size, etag, version
+
+
+def _client_side_encrypted(response: Any) -> bool:
+    """Whether the HEAD response carries an S3 encryption client's key envelope."""
+    metadata = response.get("Metadata")
+    if metadata is None:
+        return False
+    if not isinstance(metadata, Mapping):
+        raise ValidationError("Original result artifact metadata is invalid")
+    return any(
+        type(name) is str
+        and name.casefold().removeprefix("x-amz-meta-") in _CLIENT_SIDE_ENCRYPTION_METADATA
+        for name in metadata
+    )
 
 
 def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -> NoReturn:
@@ -1160,9 +1212,7 @@ def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -
         if code in _ACCESS_DENIED_CODES or code == "403":
             raise ResultArtifactAccessError(service) from None
         if code in {"PreconditionFailed", "412"}:
-            raise ValidationError(
-                "Original result artifact changed; review the export again"
-            ) from None
+            raise ResultArtifactChangedError() from None
         mapped = _map_athena_error(exc, sensitive_values=())
     else:
         mapped = (
@@ -1178,6 +1228,9 @@ def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -
         raise ProviderUnreachableError(f"{service} result endpoint is unavailable") from None
     if isinstance(mapped, ThrottledError):
         raise ThrottledError(f"{service} result reads are throttled; retry later") from None
+    if isinstance(mapped, _ARTIFACT_VALIDATION_ERRORS):
+        # A fresh instance keeps the fixed, value-free message.
+        raise type(mapped)() from None
     if isinstance(mapped, ValidationError):
         raise ValidationError(
             "Original CSV is unavailable, changed, invalid or exceeds export limits"

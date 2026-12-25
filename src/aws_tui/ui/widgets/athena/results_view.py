@@ -220,6 +220,9 @@ class AthenaResultsView(DeferredWorkerMixin, Widget):
         if placeholder is None or self._vm.state is PaneState.IDLE:
             execution = self._vm.execution_id or "No execution"
             status.update(f"Execution {execution}")
+        elif self._vm.state is PaneState.EMPTY and self._vm.execution_id is not None:
+            # A successful query can return zero rows; that is not "no results loaded".
+            status.update(f"Execution {self._vm.execution_id} · no rows")
         else:
             status.update(placeholder[0])
         status.set_class(self._vm.state is PaneState.FORBIDDEN, "-warning")

@@ -35,6 +35,8 @@ AUTH_MAPPERS: tuple[tuple[str, Callable[[BaseException], ProviderError | None]],
         "ExpiredToken",
         "InvalidAccessKeyId",
         "SignatureDoesNotMatch",
+        "InvalidSignatureException",
+        "AuthFailure",
         "TokenRefreshRequired",
     ],
 )

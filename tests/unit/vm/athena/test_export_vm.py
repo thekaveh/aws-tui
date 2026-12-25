@@ -27,6 +27,8 @@ from aws_tui.domain.query import (
 )
 from aws_tui.infra.result_export_store import ResultExportStore
 from aws_tui.vm.athena.export_vm import AthenaExportVM
+from tests.unit.domain.test_athena import _client_error as artifact_client_error
+from tests.unit.domain.test_athena_artifact import fixture as artifact_fixture
 
 CONTEXT = QueryContext("private-source", "us-east-1", "analytics", "catalog", "database")
 COLUMNS = (ResultColumn("private-column", "varchar", "NULLABLE"),)
@@ -770,6 +772,68 @@ async def test_artifact_access_guidance_is_specific_and_value_free(tmp_path, ser
     assert vm.status_message == expected
     assert "private" not in vm.status_message
     assert "s3:" not in vm.status_message
+    assert not list(tmp_path.iterdir())
+
+
+async def _reviewed_original_over_the_athena_client(tmp_path):
+    """Review an Original AWS CSV export through the real domain client and fake S3."""
+    client, _boto, _session, s3, body, raw = artifact_fixture()
+    detail = await client.get_query_execution("q-123")
+    vm, results, context = make_vm(client, limits=ExportLimits(max_bytes=100))
+    results.execution_id = "q-123"
+    context[0] = detail.context
+    review = await vm.prepare(scope="complete", format="original", path=tmp_path / "result")
+    assert review is not None
+    return vm, review, s3, body, raw
+
+
+async def test_a_client_side_encrypted_original_is_refused_without_reading_its_bytes(tmp_path):
+    vm, review, s3, _body, _raw = await _reviewed_original_over_the_athena_client(tmp_path)
+    s3.head_object.return_value["Metadata"] = {
+        "x-amz-key-v2": "PRIVATE_ENVELOPE_KEY",
+        "x-amz-cek-alg": "AES/GCM/NoPadding",
+        "x-amz-wrap-alg": "kms+context",
+    }
+
+    assert await vm.run(review) is None
+
+    assert vm.status_message == (
+        "Original AWS CSV is unavailable for this execution; choose normalized CSV/JSON"
+    )
+    s3.get_object.assert_not_awaited()
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("over-limit", "Export limit reached; choose a smaller result or loaded view"),
+        ("execution", "Export data or execution changed; reload results and review again"),
+        ("etag", "Export data or execution changed; reload results and review again"),
+        ("precondition", "Export data or execution changed; reload results and review again"),
+        ("truncated", "Export data or execution changed; reload results and review again"),
+    ],
+)
+async def test_an_original_over_the_limit_or_changed_says_why_it_failed(tmp_path, change, expected):
+    vm, review, s3, body, raw = await _reviewed_original_over_the_athena_client(tmp_path)
+    if change == "over-limit":
+        s3.head_object.return_value["ContentLength"] = 101
+    elif change == "execution":
+        raw["QueryExecution"]["ResultConfiguration"]["OutputLocation"] = (
+            "s3://sensitive-results/other.csv"
+        )
+    elif change == "etag":
+        s3.get_object.return_value["ETag"] = '"other"'
+    elif change == "precondition":
+        s3.get_object.side_effect = artifact_client_error(
+            "PreconditionFailed", "PRIVATE", operation="GetObject"
+        )
+    else:
+        body.data = b"a"
+
+    assert await vm.run(review) is None
+
+    assert vm.status_message == expected
     assert not list(tmp_path.iterdir())
 
 
