@@ -1338,7 +1338,7 @@ def test_credential_notices_name_the_palette_retry_that_works_everywhere(
     app._show_generic_credential_guidance(connection)
     app._raise_local_fallback_toast()
 
-    hint = "choose Retry active source credentials in the command palette"
+    hint = "open the command palette and choose Retry active source credentials"
     assert str(advised[0]["message"]).endswith(f"then {hint}.")
     assert advised[1]["action"] == hint
     assert all("press" not in str(call.get("message", "")) for call in advised)

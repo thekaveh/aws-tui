@@ -193,7 +193,7 @@ async def test_boot_chain_stops_when_the_time_budget_is_exhausted(
     assert app._boot_in_flight is False
 
 
-_HINT = "choose Retry active source credentials in the command palette"
+_HINT = "open the command palette and choose Retry active source credentials"
 
 
 @pytest.mark.asyncio

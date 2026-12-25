@@ -366,6 +366,45 @@ async def test_actual_app_keyboard_enable_save_restore_delete_disable(tmp_path, 
         assert not list(runtime.directory.glob("*.json"))
 
 
+async def test_disabling_drafts_through_the_dialog_gives_the_focus_back_to_the_toggle(
+    tmp_path, monkeypatch
+):
+    """After the dialog closes, Settings puts the focus on its first section title.
+
+    The keyboard user confirmed through the toggle, so the focus goes back there.
+    """
+    async with mounted_draft_app(tmp_path, monkeypatch, size=(120, 40)) as (
+        app,
+        _ctx,
+        runtime,
+        _store,
+        _config,
+        _client,
+        pilot,
+    ):
+        app.action_open_settings()
+        await wait_until(lambda: bool(app.query(SettingsView)), what="Settings mounted")
+        await drain_workers(app)
+        app.focus_active_service_pane()
+        await pilot.pause()
+        await pilot.press("enter")  # Collapse Connections to expose the complete draft panel.
+        await pilot.pause()
+        await tab_to(pilot, "athena-drafts-toggle")
+        await pilot.press("enter")
+        await drain_workers(app)
+        assert runtime.enabled
+        await tab_to(pilot, "athena-drafts-toggle")
+        await pilot.press("enter")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="disable confirmation")
+        await pilot.press("tab", "enter")
+        await drain_workers(app)
+        assert not runtime.enabled
+        await wait_until(
+            lambda: app.focused is not None and app.focused.id == "athena-drafts-toggle",
+            what="the focus back on the drafts toggle after the dialog",
+        )
+
+
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 async def test_actual_app_priority_arrows_scroll_long_metadata_and_keep_editor(
     tmp_path, monkeypatch, size

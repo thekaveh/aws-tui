@@ -304,7 +304,7 @@ async def test_production_router_honors_glue_view_rebindings_without_old_default
 
 @pytest.mark.asyncio
 async def test_arrow_keys_move_the_cursor_of_an_overflowing_iceberg_table(
-    app_context_factory,
+    app_context_factory, caplog
 ) -> None:  # type: ignore[no-untyped-def]
     """Up/Down select another snapshot when the metadata table scrolls.
 
@@ -330,6 +330,15 @@ async def test_arrow_keys_move_the_cursor_of_an_overflowing_iceberg_table(
     )
     vm.construct()
     await vm.setup()
+    # The brand banner names the hosted service through the registry.
+    ctx.registry.register(
+        GlueService(
+            hub=ctx.hub,
+            dispatcher=ctx.dispatcher,
+            aws_session=ctx.aws_session,
+            glue_client_factory=lambda _connection: fake,
+        )
+    )
     app = AwsTuiApp(ctx)
     try:
         async with app.run_test(size=(120, 40)) as pilot:
@@ -374,6 +383,7 @@ async def test_arrow_keys_move_the_cursor_of_an_overflowing_iceberg_table(
                 what="Up to move the snapshot table cursor back",
             )
             assert iceberg.selected_snapshot_id == first
+        assert "MessageHub subscriber raised" not in caplog.text
     finally:
         await vm.shutdown()
         vm.dispose()

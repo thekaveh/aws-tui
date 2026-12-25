@@ -373,7 +373,8 @@ _SOURCE_SERVICE_IDS = frozenset({"s3", "emr-serverless", "glue", "athena"})
 # The one retry that works on every page and in every pane state. A key does not:
 # on EMR Serverless ``a`` opens the application picker, ``a`` selects all rows in an
 # idle file pane, ``r`` only lists the local panes again, and a user can remap keys.
-_RETRY_CREDENTIALS_HINT = "choose Retry active source credentials in the command palette"
+# The toast redaction rule reads the word after "credentials" as a secret, so the hint ends on it.
+_RETRY_CREDENTIALS_HINT = "open the command palette and choose Retry active source credentials"
 _ATHENA_SQL_ACTIONS = {
     "athena.sql_authoring": "menu",
     "athena.complete": "complete",
@@ -749,11 +750,14 @@ def _raise_config_risk_toasts(ctx: AppContext) -> None:
             tls_disabled_names.append(entry.name)
 
     if static_names:
+        # The toast redaction rule reads the word after "credentials" as a secret, so the
+        # wording ends on it.
+        verb = "stores" if len(static_names) == 1 else "store"
         notifications.advise(
             ctx.root_vm.chrome.toast_stack,
             subject="Settings",
-            message=f"plaintext static credentials in {', '.join(static_names)}",
-            action="move secrets to keychain or env-backed credentials",
+            message=f"{', '.join(static_names)} {verb} plaintext static credentials",
+            action="switch to keychain or env-backed credentials",
             toast_id="config-static-credentials",
         )
     if tls_disabled_names:
@@ -1960,7 +1964,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     @staticmethod
     def _friendly_outcome(outcome: str) -> str:
         return {
-            "aws-sso-expired": "SSO token expired",
+            "aws-sso-expired": "SSO session expired",
             "aws-no-creds": "no AWS credentials",
             "unreachable": "endpoint unreachable",
             "auth-required": "authentication required",
@@ -4594,7 +4598,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def _reconcile_discovery_sources(
         self,
         origin: _DiscoveryOrigin,
-        live: Callable[[], tuple[Connection, ...]],
+        live: Callable[[], tuple[Connection, ...]] | None = None,
     ) -> tuple[ActionSpec, ...]:
         service_id = origin.service_id
         candidates = self._discovery_source_candidates(service_id, live)
@@ -5459,7 +5463,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
             subject="Auth",
-            message="The view changed during the retry; retry the credentials again.",
+            message="The view changed during the retry; retry again.",
             toast_id="credential-recovery-stale",
         )
 
@@ -5681,7 +5685,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         notifications.success(
             root.chrome.toast_stack,
             subject="Auth",
-            message=f"credentials refreshed for {resolved.name}",
+            message=f"refreshed and reconnected {resolved.name}",
             toast_id="credential-recovery-success",
         )
 

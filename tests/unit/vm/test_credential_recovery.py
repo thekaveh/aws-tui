@@ -44,7 +44,7 @@ def _aws_connection() -> Connection:
             TokenState.MISSING,
             None,
             RecoveryFailureKind.CREDENTIALS_MISSING,
-            "AWS credentials are unavailable. Configure shared credentials, "
+            "aws-tui could not find AWS credentials; configure shared credentials, "
             "credential_process, environment or role credentials; verify with "
             "`aws sts get-caller-identity --profile 'engineering admin'`; then "
             "press a to retry.",
@@ -53,7 +53,7 @@ def _aws_connection() -> Connection:
             None,
             AuthRequiredError("expired token SECRET"),
             RecoveryFailureKind.CREDENTIALS_MISSING,
-            "AWS credentials are unavailable. Configure shared credentials, "
+            "aws-tui could not find AWS credentials; configure shared credentials, "
             "credential_process, environment or role credentials; verify with "
             "`aws sts get-caller-identity --profile 'engineering admin'`; then "
             "press a to retry.",
@@ -62,7 +62,7 @@ def _aws_connection() -> Connection:
             TokenState.CONNECTED,
             PermissionDeniedError("denied for AKIA-SECRET"),
             RecoveryFailureKind.ACCESS_DENIED,
-            "Credentials are valid, but this identity does not have permission "
+            "This identity is signed in, but it does not have permission "
             "to read the active source. Update IAM or resource permissions, "
             "then press a to retry.",
         ),
@@ -77,7 +77,7 @@ def _aws_connection() -> Connection:
             TokenState.CONNECTED,
             RuntimeError("secret=SECRET endpoint=https://user:pw@example.test?q=1"),
             RecoveryFailureKind.OTHER,
-            "Credential recovery could not verify the active source. Check the "
+            "Recovery could not verify the active source. Check the "
             "source configuration and logs, then press a to retry.",
         ),
     ],
@@ -157,8 +157,8 @@ def test_s3_compatible_missing_credentials_uses_provider_appropriate_guidance() 
 
     assert guidance.kind is RecoveryFailureKind.CREDENTIALS_MISSING
     assert guidance.message == (
-        "S3-compatible credentials are unavailable. Repair the configured keychain, "
-        "environment, AWS profile, or static credential source externally, then press "
+        "aws-tui could not read the S3-compatible credentials; repair the configured "
+        "keychain, environment, AWS profile, or static source externally, then press "
         "a to retry."
     )
     assert "sts" not in guidance.message
@@ -204,7 +204,7 @@ def test_missing_credentials_guidance_names_no_profile_when_the_connection_has_n
     guidance = classify_recovery_failure(connection, token_state=TokenState.MISSING, error=None)
 
     assert guidance.message == (
-        "AWS credentials are unavailable. Configure shared credentials, "
+        "aws-tui could not find AWS credentials; configure shared credentials, "
         "credential_process, environment or role credentials; verify with "
         "`aws sts get-caller-identity`; then press a to retry."
     )
@@ -229,7 +229,7 @@ def test_the_binding_identity_never_carries_endpoint_userinfo() -> None:
 
 def test_every_recovery_message_ends_with_the_callers_retry_instruction() -> None:
     """The messages said "press a to retry" even where a does something else."""
-    retry = "choose Retry active source credentials in the command palette"
+    retry = "open the command palette and choose Retry active source credentials"
     cases = [
         {"error": PermissionDeniedError("denied")},
         {"error": ProviderUnreachableError("down")},

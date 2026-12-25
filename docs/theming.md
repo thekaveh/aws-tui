@@ -170,6 +170,8 @@ The Carbon palette uses these tokens:
 
 Every shipped theme defines the same token set. Read any of them directly at `src/aws_tui/ui/themes/<name>.tcss`. That file is the palette, so it cannot drift from what the app renders.
 
+Of these tokens, `text`, `text-muted`, `accent`, `success` and `warning` are also Textual palette names. Redefining one of them in `theme.tcss` also changes the packaged CSS of the widgets and dialogs that open later ([§3.1](#31-overlay-rules)). The other tokens are theme-only. Textual names its own danger colour `$error`, so `danger` is theme-only. `$border`, `$surface` and `$foreground` are Textual palette names that are not in this table.
+
 ## 5. Theme loading and tests
 
 <a id="5-how-the-loader-works" name="5-how-the-loader-works"></a>

@@ -114,6 +114,7 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
     async def _toggle(
         self, cleanup_only: bool, retry_enable: bool = False, *, refocus: str | None = None
     ) -> None:
+        after_dialog = False
         try:
             if retry_enable:
                 await self._vm.set_enabled(True)
@@ -122,6 +123,7 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
                 await self._vm.set_enabled(False)
                 return
             enabled = self._vm.enabled or not self._vm.preference_confirmed
+            after_dialog = enabled
             if enabled and not await ask_draft_confirmation(
                 self,
                 drafts=self._vm,
@@ -139,18 +141,17 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
             self._pending = False
             if self.is_mounted:
                 self._refresh()
-                self._restore_focus(refocus)
+                self._restore_focus(refocus, after_dialog=after_dialog)
 
-    def _restore_focus(self, button_id: str | None) -> None:
+    def _restore_focus(self, button_id: str | None, *, after_dialog: bool = False) -> None:
         # Only when the change dropped the focus: a user who moved it elsewhere,
         # or opened a dialog over Settings, keeps it there. A successful cleanup
-        # or retry hides its button, so the focus then goes to the toggle.
-        if (
-            button_id is None
-            or not self.is_running
-            or not is_on_active_screen(self)
-            or self.app.focused is not None
-        ):
+        # or retry hides its button, so the focus then goes to the toggle. When
+        # this change asked for confirmation, Settings puts the focus on its first
+        # section as the dialog closes; the user confirmed through this button.
+        focused = self.app.focused if self.is_running else None
+        moved = focused is not None and not (after_dialog and focused not in self.walk_children())
+        if button_id is None or not self.is_running or not is_on_active_screen(self) or moved:
             return
         buttons = [*self.query(f"#{button_id}").results(Button)]
         if not buttons or not buttons[0].display:

@@ -82,12 +82,15 @@ def classify_recovery_failure(
     ``retry`` is the instruction that ends each message. The caller supplies it,
     because the key depends on the keymap and on the page: on EMR Serverless, ``a``
     opens the application picker.
+
+    Toasts redact each message, and that rule reads the word after "credentials" as a
+    secret. Each such word therefore ends the message or has "," or ";" after it.
     """
     if isinstance(error, PermissionDeniedError):
         return RecoveryGuidance(
             kind=RecoveryFailureKind.ACCESS_DENIED,
             message=(
-                "Credentials are valid, but this identity does not have permission "
+                "This identity is signed in, but it does not have permission "
                 "to read the active source. Update IAM or resource permissions, "
                 f"then {retry}."
             ),
@@ -117,8 +120,8 @@ def classify_recovery_failure(
             return RecoveryGuidance(
                 kind=RecoveryFailureKind.CREDENTIALS_MISSING,
                 message=(
-                    "S3-compatible credentials are unavailable. Repair the configured "
-                    "keychain, environment, AWS profile, or static credential source "
+                    "aws-tui could not read the S3-compatible credentials; repair the "
+                    "configured keychain, environment, AWS profile, or static source "
                     f"externally, then {retry}."
                 ),
                 retryable=True,
@@ -131,7 +134,7 @@ def classify_recovery_failure(
         return RecoveryGuidance(
             kind=RecoveryFailureKind.CREDENTIALS_MISSING,
             message=(
-                "AWS credentials are unavailable. Configure shared credentials, "
+                "aws-tui could not find AWS credentials; configure shared credentials, "
                 "credential_process, environment or role credentials; verify with "
                 f"`{command}`; then {retry}."
             ),
@@ -140,7 +143,7 @@ def classify_recovery_failure(
     return RecoveryGuidance(
         kind=RecoveryFailureKind.OTHER,
         message=(
-            "Credential recovery could not verify the active source. Check the "
+            "Recovery could not verify the active source. Check the "
             f"source configuration and logs, then {retry}."
         ),
         retryable=True,

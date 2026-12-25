@@ -132,7 +132,7 @@ setup**. It does not try another connection.
 Otherwise, aws-tui tries to open the selected connection in S3. If it fails, for
 example because its SSO token has expired or its endpoint does not respond,
 aws-tui marks it unreachable for the session. A toast reports the failure, for
-example `Source: dev SSO token expired — trying next`. aws-tui then tries each
+example `Source: dev SSO session expired — trying next`. aws-tui then tries each
 other connection in resolver order and opens the first one that works. The
 active connection can therefore be a different account than the selected one.
 Both panes show local storage only when every connection fails or the launch
@@ -192,7 +192,10 @@ or role source and verify it with `aws sts get-caller-identity --profile
 
 The retry acts on the active connection only. After a startup fallback
 ([§3](#3-auto-discovery-and-sso-cache-probe)), that is the connection that
-opened, not the selected one that failed.
+opened, not the selected one that failed. When every connection failed and both
+panes show local files, the active connection is the last one that startup
+tried. To retry the selected connection then, select S3 in the navigation
+([§4](#4-switching-between-connections-at-runtime)) or relaunch.
 
 The retry is pinned to the active connection's name, kind, region, profile,
 endpoint, and routing options. Credential values may rotate, but a profile or

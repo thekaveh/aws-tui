@@ -18,3 +18,22 @@ def test_integration_tests_use_isolated_aws_files(tmp_path: Path) -> None:
 
     assert os.environ["AWS_EC2_METADATA_DISABLED"] == "true"
     assert host_aws_environment(os.environ) == set()
+
+
+def test_the_isolation_names_the_ca_bundle_endpoint_and_retry_variables() -> None:
+    # The fixture and the guard above share host_aws_environment, so pin its names here.
+    host = {
+        "AWS_CA_BUNDLE": "placeholder",
+        "REQUESTS_CA_BUNDLE": "placeholder",
+        "AWS_ENDPOINT_URL": "placeholder",
+        "AWS_ENDPOINT_URL_S3": "placeholder",
+        "AWS_ENDPOINT_URL_ATHENA": "placeholder",
+        "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "placeholder",
+        "AWS_USE_FIPS_ENDPOINT": "placeholder",
+        "AWS_USE_DUALSTACK_ENDPOINT": "placeholder",
+        "AWS_MAX_ATTEMPTS": "placeholder",
+        "AWS_RETRY_MODE": "placeholder",
+        "AWS_PROFILE": "placeholder",
+    }
+    unrelated = {"HOME": "placeholder", "AWS_TUI_DEMO": "placeholder"}
+    assert host_aws_environment(host | unrelated) == set(host)
