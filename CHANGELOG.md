@@ -362,6 +362,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - An S3 rename keeps the object's storage class, encryption settings (KMS key and bucket key) and website redirect. Before, a rename of an object up to 5 GiB made a STANDARD object with only the bucket's default encryption.
 - The Settings connection form refuses an endpoint host or a region that the AWS SDK refuses, such as `minio_local` or `us east 1`, and says why. Before, Save kept the connection, and every S3 call then failed with "Invalid endpoint" or an invalid-region error.
 - In the Glue comparison, **More DBs** keeps the status of the chosen database's table listing, including a failed listing and its error. Before, the side went back to "Choose a database".
+- In the Glue comparison, a successful retry after a failed **More DBs** page shows the table listing's own status again, or no error if it had none. Before, the failed page's error stayed, and a real table-listing error such as access denied was lost.
 
 
 ## [0.9.0] - 2026-11-12

@@ -80,6 +80,9 @@ class _Side:
     started_revision: int = -1
     databases: _Pager = field(default_factory=_Pager)
     tables: _Pager = field(default_factory=_Pager)
+    # While a failed listing page shows its error: the side's own error.
+    page_failed: bool = False
+    own_error: str | None = None
 
 
 class GlueComparisonVM:
@@ -144,6 +147,7 @@ class GlueComparisonVM:
         )
         record.owner.cancel()
         record.stage = None
+        record.page_failed, record.own_error = False, None
         return record
 
     def _resolve(self, side: Side) -> bool:
@@ -487,9 +491,11 @@ class GlueComparisonVM:
         pager.token = None if limit else token
         error: str | None = None
         if kept is not None:
-            # A failed refresh keeps its error; an earlier listing error is resolved.
+            # The side's own error stands (a failed refresh keeps its error); the
+            # error of a failed page before this one is resolved.
             state, status = kept, record.state.status_text
-            error = None if kept is PaneState.IDLE else record.state.error_text
+            error = record.own_error if record.page_failed else record.state.error_text
+            record.page_failed, record.own_error = False, None
         else:
             state = PaneState.IDLE if combined else PaneState.EMPTY
             # An empty listing says so; it does not invite a choice that is not there.
@@ -564,6 +570,9 @@ class GlueComparisonVM:
         if kept is not None:
             # A listing page failed: the fetched definition and its freshness stand.
             state, status = kept, record.state.status_text
+            if not record.page_failed:
+                # The page's error replaces the side's own; the next page restores it.
+                record.page_failed, record.own_error = True, record.state.error_text
         else:
             status = (
                 "Refresh failed; showing previous fetch"

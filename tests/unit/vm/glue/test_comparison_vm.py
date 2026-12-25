@@ -777,3 +777,56 @@ async def test_more_databases_after_choosing_a_database_keeps_the_table_listing_
     assert left.status_text == listed.status_text
     assert left.error_text == listed.error_text
     await h.vm.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("listing", "state", "error_text"),
+    [
+        ("tables", PaneState.IDLE, None),
+        ("no tables", PaneState.EMPTY, None),
+        ("denied", PaneState.FORBIDDEN, "tables denied"),
+    ],
+)
+async def test_a_more_databases_retry_after_a_failed_page_restores_the_table_listing_error(
+    h, listing, state, error_text
+) -> None:
+    """A More databases retry kept the error of the page that failed before it.
+
+    An empty table listing read "offline" with no error of its own, and a failed
+    table listing lost its "tables denied" error to "offline".
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    if listing == "denied":
+        denied = Gate(error=PermissionDeniedError("tables denied"))
+        denied.release.set()
+        client.table_pages.append(denied)
+    else:
+        client.table_pages.append(([detail(ref()).summary] if listing == "tables" else [], None))
+    revision = h.vm.choose_database("left", db.ref)
+    await h.vm.load_revision("left", revision)
+    listed = h.vm.side("left")
+    assert listed.state is state
+    assert listed.error_text == error_text
+    failing = Gate(error=ProviderUnreachableError("offline"))
+    failing.release.set()
+    client.database_pages.append(failing)
+    await h.vm.load_more_databases("left", revision)
+    failed = h.vm.side("left")
+    assert failed.state is state
+    assert failed.error_text not in (None, error_text)
+    assert failed.has_more_databases
+
+    client.database_pages.append(([other], None))
+    await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert left.databases == (db, other)
+    assert left.tables == listed.tables
+    assert left.state is state
+    assert left.status_text == listed.status_text
+    assert left.error_text == error_text
+    await h.vm.shutdown()
