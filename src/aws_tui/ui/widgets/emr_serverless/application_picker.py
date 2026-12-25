@@ -19,6 +19,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from aws_tui.domain.emr_serverless import ApplicationState
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.markup import escape_markup as _escape_markup
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets.option_ids import PLACEHOLDER_OPTION_ID
@@ -474,17 +475,19 @@ class ApplicationPicker(Widget, can_focus=True):
         # error_text containing ``[…]`` would crash the trigger
         # render. Escape via _escape_markup — same guard
         # _build_options already applies for the same content.
+        # ``escape_controls`` too: an unexpected error can carry a
+        # control character, which would reach the terminal.
         state = self._vm.state
         if state is PaneState.UNREACHABLE:
-            msg = self._vm.error_text or "endpoint unreachable — press r to retry"
+            msg = escape_controls(self._vm.error_text or "endpoint unreachable — press r to retry")
             return f"⚠ {_escape_markup(msg)}"
         if state is PaneState.AUTH_REQUIRED:
             return "⚠ auth required — aws sso login --profile <X>"
         if state is PaneState.FORBIDDEN:
-            msg = self._vm.error_text or "permission denied — check IAM policy"
+            msg = escape_controls(self._vm.error_text or "permission denied — check IAM policy")
             return f"⚠ {_escape_markup(msg)}"
         if state is PaneState.ERROR:
-            msg = self._vm.error_text or "error — press r to retry"
+            msg = escape_controls(self._vm.error_text or "error — press r to retry")
             return f"⚠ {_escape_markup(msg)}"
         if state is PaneState.LOADING:
             return "loading…"
@@ -528,7 +531,7 @@ class ApplicationPicker(Widget, can_focus=True):
         if state is PaneState.LOADING:
             return [Option(prompt="loading…", id=PLACEHOLDER_OPTION_ID, disabled=True)]
         if state is PaneState.UNREACHABLE:
-            msg = self._vm.error_text or "endpoint unreachable — press r to retry"
+            msg = escape_controls(self._vm.error_text or "endpoint unreachable — press r to retry")
             return [
                 Option(prompt=f"⚠ {_escape_markup(msg)}", id=PLACEHOLDER_OPTION_ID, disabled=True)
             ]
@@ -541,12 +544,12 @@ class ApplicationPicker(Widget, can_focus=True):
                 )
             ]
         if state is PaneState.FORBIDDEN:
-            msg = self._vm.error_text or "permission denied — check IAM policy"
+            msg = escape_controls(self._vm.error_text or "permission denied — check IAM policy")
             return [
                 Option(prompt=f"⚠ {_escape_markup(msg)}", id=PLACEHOLDER_OPTION_ID, disabled=True)
             ]
         if state is PaneState.ERROR:
-            msg = self._vm.error_text or "error — press r to retry"
+            msg = escape_controls(self._vm.error_text or "error — press r to retry")
             return [
                 Option(prompt=f"⚠ {_escape_markup(msg)}", id=PLACEHOLDER_OPTION_ID, disabled=True)
             ]

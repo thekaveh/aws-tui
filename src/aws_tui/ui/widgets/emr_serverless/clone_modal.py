@@ -25,6 +25,7 @@ from aws_tui.domain.filesystem import (
     ValidationError,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin, run_owned_awaitable
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneInput, JobRunCloneVM
@@ -260,7 +261,10 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     def _set_stage(self, review: bool) -> None:
         self.query_one("#clone-edit").display = not review
         self.query_one("#clone-review-scroll").display = review
-        self.query_one("#clone-review", Static).update(self._vm.review_text if review else "")
+        # JSON writes ESC as ``\u001b`` but keeps DEL and the C1 controls.
+        self.query_one("#clone-review", Static).update(
+            escape_controls(self._vm.review_text, keep_newlines=True) if review else ""
+        )
         self.query_one("#clone-title", Static).update(
             self._vm.review_title if review else self._vm.form_title
         )

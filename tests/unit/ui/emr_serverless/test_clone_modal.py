@@ -29,7 +29,13 @@ from aws_tui.domain.filesystem import AuthRequiredError, ProviderError
 from aws_tui.ui.widgets.emr_serverless.clone_modal import JobRunCloneModal
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 
 _FIXED_TS = datetime(2026, 6, 27, 12, 0, 0, tzinfo=UTC)
 
@@ -270,6 +276,44 @@ async def test_review_shows_identity_changes_and_keeps_actions_reachable(
             vm.submit.assert_not_awaited()
     finally:
         vm.dispose()
+
+
+async def test_review_shows_control_characters_in_source_values_as_escapes() -> None:
+    """DEL and 8-bit CSI in a source run's values reached the terminal in the clone review.
+
+    The review shows the request as JSON, which writes ESC as ``\\u001b`` but
+    keeps DEL and the C1 controls as they are. The review keeps its line breaks
+    and the view model keeps the values.
+    """
+    hostile = f"{DATA_CONTROL_SEQUENCES}\x7f"
+    detail = replace(
+        _detail(),
+        entry_point_arguments=("--input", hostile),
+        spark_submit_parameters=f"--conf k={hostile}",
+    )
+    fake = _InMemoryEmr()
+    hub = MessageHub()
+    vm = JobRunCloneVM(detail, client=fake, hub=hub, dispatcher=NULL_DISPATCHER)
+    try:
+        async with _CloneModalHostApp(vm, hub).run_test(size=(160, 60)) as pilot:
+            modal = pilot.app.screen
+            modal.action_review()
+            review = modal.query_one("#clone-review", Static)
+            await wait_until(
+                lambda: modal.reviewing and review.region.height > 0, what="review shown"
+            )
+            frame = terminal_frame(pilot.app)
+
+            assert_no_data_control_sequences(frame)
+            assert "\x7f" not in frame, "raw DEL reached the terminal"
+            shown = str(review.content)
+            assert "\\x9bd\\x7f" in shown
+            assert shown.count("\n") == vm.review_text.count("\n")
+            assert vm.entry_point_arguments == detail.entry_point_arguments
+            assert "\x9b" in vm.review_text
+    finally:
+        vm.dispose()
+        fake.dispose()
 
 
 async def test_review_preserves_empty_newline_arguments_and_spark_whitespace() -> None:

@@ -7,11 +7,19 @@ from pathlib import Path
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.widgets import Static
 from vmx import NULL_DISPATCHER, MessageHub
 
 from aws_tui.ui.widgets.crash_modal import CrashChoice, CrashModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.chrome.crash_vm import CrashReport, CrashVM
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    terminal_frame,
+    wait_until,
+)
 
 
 def _report(*, can_continue: bool) -> CrashReport:
@@ -133,6 +141,60 @@ async def test_crash_modal_continue_button_enabled_when_safe() -> None:
             assert "-primary" in cont.classes
             assert "-disabled" not in cont.classes
             assert cont.disabled is False
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_crash_modal_shows_control_sequences_in_the_error_as_escapes() -> None:
+    """ESC and 8-bit CSI in an exception message reached the terminal in the crash modal.
+
+    An exception message can name a local file or an S3 key. The traceback
+    keeps its line breaks.
+    """
+    report = CrashReport(
+        timestamp=datetime(2026, 6, 14, 10, 0, 0, tzinfo=UTC),
+        exception_type="ConflictError",
+        exception_message=f"not a directory: /{DATA_CONTROL_SEQUENCES}",
+        traceback_short=(
+            'Traceback (most recent call last):\n  File "x.py", line 1\n'
+            f"ConflictError: not a directory: /{DATA_CONTROL_SEQUENCES}"
+        ),
+        dump_path=Path("/tmp/aws-tui/crash/2026-06-14T10-00-00.txt"),
+        can_continue=True,
+    )
+    hub: MessageHub = MessageHub()
+    vm = CrashVM(report, hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+
+        class _App(App[None]):
+            def compose(self) -> ComposeResult:
+                yield from ()
+
+            async def on_mount(self) -> None:
+                await self.push_screen(CrashModal(vm))
+
+        app = _App()
+        async with app.run_test(size=(140, 40)):
+            await wait_until(
+                lambda: (
+                    isinstance(app.screen, CrashModal)
+                    and app.screen.query_one(".crash-trace", Static).region.width > 0
+                ),
+                what="the crash modal laid out",
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 2
+            trace = str(app.screen.query_one(".crash-trace", Static).render())
+            assert trace.split("\n") == [
+                "Traceback (most recent call last):",
+                '  File "x.py", line 1',
+                f"ConflictError: not a directory: /{DATA_CONTROL_SEQUENCES_SHOWN}",
+            ]
     finally:
         vm.dispose()
         hub.dispose()

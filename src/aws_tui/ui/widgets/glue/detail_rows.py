@@ -148,7 +148,11 @@ class ResourceListPane(Widget):
                 if classes:
                     options.add_class(classes)
                 options.add_option(
-                    Option(Text(text, no_wrap=False), id=PLACEHOLDER_OPTION_ID, disabled=True)
+                    Option(
+                        Text(escape_controls(text, keep_newlines=True), no_wrap=False),
+                        id=PLACEHOLDER_OPTION_ID,
+                        disabled=True,
+                    )
                 )
             else:
                 for row_id, label in rows:
@@ -238,7 +242,7 @@ class DetailRows(Widget):
             text, classes = placeholder
             body.mount(
                 Static(
-                    text,
+                    escape_controls(text, keep_newlines=True),
                     classes=f"glue-detail-placeholder {classes}".strip(),
                     markup=False,
                 )

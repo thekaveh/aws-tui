@@ -152,20 +152,23 @@ class MoveReviewModal(_FileOperationModal):
 
     def compose(self) -> ComposeResult:
         count = len(self._source_paths)
+        # A connection line keeps the line break between the connection and its
+        # path. In every other line a line feed shows as ``\n``.
         lines = [
             f"{count} {'item' if count == 1 else 'items'}",
-            f"Source connection: {self._source_identity}",
+            escape_controls(f"Source connection: {self._source_identity}", keep_newlines=True),
             "Source paths:",
-            *self._source_paths,
-            f"Destination connection: {self._destination_identity}",
-            f"Destination directory: {self._destination_path}",
+            *(escape_controls(path) for path in self._source_paths),
+            escape_controls(
+                f"Destination connection: {self._destination_identity}", keep_newlines=True
+            ),
+            escape_controls(f"Destination directory: {self._destination_path}"),
             "Conflict policy: ERROR — stop on conflict; never overwrite.",
         ]
         with Vertical():
             yield Static("Review move", classes="modal-title", markup=False)
             with VerticalScroll(id="file-move-paths"):
-                review = "\n".join(escape_controls(line) for line in lines)
-                yield Static(review, id="file-move-review", markup=False)
+                yield Static("\n".join(lines), id="file-move-review", markup=False)
             with Horizontal(classes="modal-footer"):
                 yield _button("Move", "move")
                 yield _button("Rename", "rename", disabled=count != 1)

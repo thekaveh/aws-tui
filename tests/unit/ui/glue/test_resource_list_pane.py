@@ -121,3 +121,40 @@ async def test_list_labels_and_detail_rows_show_control_sequences_as_escapes() -
         assert_no_data_control_sequences(frame)
         assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 3
         assert "next line" in frame
+
+
+@pytest.mark.asyncio
+async def test_error_placeholders_show_control_sequences_as_escapes() -> None:
+    """ESC and 8-bit CSI in an unexpected error reached the terminal in the list and detail.
+
+    An unexpected error names what failed, such as a table or a job. The
+    placeholder keeps its line breaks.
+    """
+    error = f"unexpected error: {DATA_CONTROL_SEQUENCES}\nnext line"
+    app = _ListAndDetailApp()
+    async with app.run_test(size=(120, 30)):
+        app.query_one(ResourceListPane).replace(
+            (),
+            selected_id=None,
+            state=PaneState.ERROR,
+            error_text=error,
+            has_more=False,
+        )
+        app.query_one(DetailRows).replace(
+            (), state=PaneState.ERROR, error_text=error, empty_text="no detail"
+        )
+        options = app.query_one(ResourceListPane).option_list
+        await wait_until(
+            lambda: (
+                options.option_count == 1
+                and options.region.height > 0
+                and any(p.region.height > 0 for p in app.query(".glue-detail-placeholder"))
+            ),
+            what="the list and detail placeholders painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 2
+        assert frame.count("next line") == 2
+        assert "\\nnext line" not in frame

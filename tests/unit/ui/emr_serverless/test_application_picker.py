@@ -24,7 +24,15 @@ from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import ApplicationState
 from aws_tui.ui.widgets.emr_serverless.application_picker import ApplicationPicker
 from aws_tui.vm.emr_serverless.applications_vm import ApplicationsVM
-from tests.helpers import focus_and_settle, resize_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    resize_and_settle,
+    terminal_frame,
+    wait_until,
+)
 from tests.snapshot.apps.emr import EmrPageApp, _build_page_vm
 
 _dispose_later: list[Callable[[], None]] = []
@@ -776,3 +784,40 @@ async def test_bracketed_names_and_errors_are_shown_literally_in_trigger_and_pla
     assert Content.from_markup(failing._trigger_label()).plain == shown  # type: ignore[attr-defined]
     prompt = failing._build_options()[0].prompt  # type: ignore[attr-defined]
     assert Content.from_markup(str(prompt)).plain == shown
+
+
+async def test_an_unexpected_error_shows_control_sequences_as_escapes_in_trigger_and_dropdown() -> (
+    None
+):
+    """ESC and 8-bit CSI in an unexpected error reached the terminal in the picker.
+
+    The trigger and the placeholder row both show the error.
+    """
+
+    class _FailingEmr(_InMemoryEmr):
+        async def list_applications(self):  # type: ignore[no-untyped-def]
+            raise RuntimeError(f"denied {DATA_CONTROL_SEQUENCES}")
+
+    vm, hub = _make_vm(_FailingEmr())
+    await vm.refresh()
+    shown = f"⚠ unexpected error: denied {DATA_CONTROL_SEQUENCES_SHOWN}"
+    async with _PickerApp(vm, hub).run_test(size=(120, 30)) as pilot:
+        picker = pilot.app.query_one(ApplicationPicker)
+        value = picker.query_one(".app-value", Static)
+        await wait_until(lambda: "denied" in str(value.render()), what="error in the trigger")
+        assert_no_data_control_sequences(terminal_frame(pilot.app))
+        assert str(value.render()) == shown
+
+        picker.toggle_open()
+        options = pilot.app.screen.query_one(OptionList)
+        await wait_until(
+            lambda: (
+                "-open" in picker.classes
+                and options.option_count == 1
+                and options.region.height > 0
+            ),
+            what="error placeholder in the dropdown",
+        )
+        frame = terminal_frame(pilot.app)
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 2

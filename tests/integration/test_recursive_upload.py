@@ -4,7 +4,7 @@ import asyncio
 from html import unescape
 
 import pytest
-from textual.widgets import DataTable, Select, TextArea
+from textual.widgets import DataTable, Select, Static, TextArea
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.domain.cross_fs import ConflictResolution
@@ -21,6 +21,7 @@ from tests.helpers import (
     assert_no_data_control_sequences,
     drain_workers,
     focus_and_settle,
+    terminal_frame,
     wait_until,
 )
 from tests.unit.vm.file_manager.test_recursive_upload_vm import UploadFS
@@ -303,6 +304,32 @@ async def test_reviewed_keys_with_control_sequences_show_them_as_escapes(app_con
         await wait_until(lambda: modal.vm.snapshot.finished, what="object uploads drain")
         await wait_until(lambda: painted_in_state(table, "succeeded"), what="rows repainted")
         assert_keys_escaped(table)
+
+
+async def test_planning_error_with_control_sequences_shows_them_as_escapes(app_context_factory):
+    """ESC and 8-bit CSI in a planning error reached the terminal in the review status.
+
+    A planning error can name a local entry or a destination key. The status
+    keeps its line breaks.
+    """
+    from aws_tui.ui.widgets.recursive_upload import RecursiveUploadModal
+
+    app, fs, _ = await setup(app_context_factory)
+
+    async def refuse(_path):
+        raise ProviderError(f"Destination check failed at {DATA_CONTROL_SEQUENCES}\nsecond line")
+
+    fs.inspect_upload_destination = refuse
+    async with app.run_test(size=(160, 40)) as pilot:
+        await select_folder(app, pilot)
+        await pilot.press("ctrl+k", *"Upload folder to S3", "enter")
+        await wait_until(lambda: isinstance(app.screen, RecursiveUploadModal), what="upload review")
+        status = app.screen.query_one(".upload-status", Static)
+        await wait_until(lambda: "second line" in str(status.render()), what="planning error shown")
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert str(status.render()).endswith(f"{DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line")
 
 
 async def test_direct_action_refuses_unmounted_panes_with_retained_view_model(app_context_factory):

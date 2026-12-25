@@ -25,6 +25,7 @@ from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.chrome.crash_vm import CrashChoice, CrashVM
 
@@ -64,12 +65,18 @@ class CrashModal(ModalScreen[CrashChoice]):
             # crash on. The crash modal is the LAST widget that's
             # allowed to crash — its whole job is to surface
             # crashes; a second crash here is a hard app freeze.
+            # ``escape_controls`` too: a message can name a file or an S3
+            # key that holds control characters.
             yield Static(
-                f"{report.exception_type}: {report.exception_message}",
+                escape_controls(f"{report.exception_type}: {report.exception_message}"),
                 classes="modal-body crash-exc",
                 markup=False,
             )
-            yield Static(report.traceback_short, classes="modal-body crash-trace", markup=False)
+            yield Static(
+                escape_controls(report.traceback_short, keep_newlines=True),
+                classes="modal-body crash-trace",
+                markup=False,
+            )
             yield Static(str(report.dump_path), classes="modal-body crash-dump-path", markup=False)
             with Horizontal(classes="modal-footer"):
                 yield ModalButton("view trace", button_id="crash-view-btn")

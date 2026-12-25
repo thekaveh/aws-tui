@@ -16,6 +16,7 @@ from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Static, TextArea
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.s3_versions_vm import S3VersionsVM
@@ -97,7 +98,7 @@ class VersionDestinationModal(ModalScreen[str | None]):
                 else "Recover historical version to a NEW key",
                 markup=False,
             )
-            yield Static(self.scope, markup=False)
+            yield Static(escape_controls(self.scope), markup=False)
             yield Static(
                 "Enter one local filename:"
                 if self.mode == "download"
@@ -251,7 +252,7 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
             if listing is not None:
                 for index, row in enumerate(listing.versions):
                     table.add_row(
-                        Text(row.version_id),
+                        Text(escape_controls(row.version_id)),
                         Text(row.modified.strftime("%Y-%m-%d %H:%M:%S")),
                         Text(str(row.size) if row.size is not None else "unknown"),
                         Text("yes" if row.is_latest else "no"),
@@ -264,11 +265,13 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
                 table.move_cursor(row=index)
         self.query_one(TextArea).load_text(version_text(self.vm))
         self.query_one(".versions-status", Static).update(
-            self.vm.error_text
-            or (
-                "Reading selected version…"
-                if self.vm.busy
-                else f"{self.vm.state} · {self.vm.prefix_label}"
+            escape_controls(
+                self.vm.error_text
+                or (
+                    "Reading selected version…"
+                    if self.vm.busy
+                    else f"{self.vm.state} · {self.vm.prefix_label}"
+                )
             )
         )
         selected = self.vm.selected

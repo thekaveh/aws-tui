@@ -712,7 +712,7 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             message = self._status_text()
         status.update(escape_controls(f"{document}{' *' if authoring.dirty else ''} · {message}"))
         status.tooltip = Text(
-            str(authoring.path) if authoring.path else "Unsaved local SQL document"
+            escape_controls(str(authoring.path)) if authoring.path else "Unsaved local SQL document"
         )
         authoring_button.disabled = not self.authoring_available()
         options_button.disabled = not self.authoring_available()

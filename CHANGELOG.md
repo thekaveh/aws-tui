@@ -325,6 +325,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Toasts show control characters in a message or action as escapes. Before, an S3 key or file name in an error reached the terminal.
 - The S3 object details title, EMR job run names, and the Athena query detail and status line show control characters as escapes. Before, they reached the terminal.
 - A cancelled transfer is now dropped from the transfer list before one that finished later. Before, the transfer that finished later could be dropped first.
+- File manager: a line feed in a folder name shows as `\n` in the rename and new-folder dialogs. Before, it added a line under the path, so a folder name could show a second conflict policy.
+- The Athena file path tooltip, the S3 versions status line, version IDs and destination folder, and the upload and sync status line show control characters as escapes. Before, they reached the terminal.
+- The crash dialog, the Glue and EMR Serverless error placeholders, and the EMR Serverless clone review show control characters as escapes. Before, an error or a source run's arguments reached the terminal unchanged.
 
 
 ## [0.9.0] - 2026-11-12

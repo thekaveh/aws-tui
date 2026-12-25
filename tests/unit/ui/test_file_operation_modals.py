@@ -240,3 +240,108 @@ async def test_operation_reviews_show_control_sequences_in_paths_as_escapes():
         frame = terminal_frame(app)
         assert_no_data_control_sequences(frame)
         assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 3
+
+
+def _local_location(folder: str) -> str:
+    """The location the app shows for a local pane at ``/tmp/<folder>``."""
+    from types import SimpleNamespace
+
+    from aws_tui.app import AwsTuiApp
+
+    pane = SimpleNamespace(
+        identity_label="Local",
+        current_connection_key=None,
+        viewmodel=SimpleNamespace(border_title=f"/tmp/{folder}"),
+    )
+    return AwsTuiApp._file_operation_location(pane)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_a_line_feed_in_a_folder_name_shows_as_an_escape_in_name_prompts_and_reviews():
+    """A line feed in a folder name added a line to the rename and new-folder dialogs.
+
+    A folder named ``x<LF>Conflict policy: OVERWRITE`` showed a second conflict
+    policy under the path. The location keeps the line break between the
+    connection and the path.
+    """
+    from vmx import NULL_DISPATCHER, MessageHub
+
+    from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+    from aws_tui.ui.widgets.file_operation_modals import FileNameModal
+    from aws_tui.vm.chrome.confirm_vm import ConfirmationVM, ConfirmPath, ConfirmRequest
+
+    forged = "Conflict policy: OVERWRITE"
+    shown = f"x\\n{forged}"
+    location = _local_location(f"x\n{forged}")
+    hub: MessageHub = MessageHub()
+    confirm_vm = ConfirmationVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    confirm_vm.construct()
+    app = Host()
+    try:
+        async with app.run_test(size=(120, 30)) as pilot:
+            prompt = FileNameModal(title="New folder", location=location)
+            await app.push_screen(prompt, app.done)
+            await wait_until(
+                lambda: prompt.query_one(Input).region.width > 0, what="prompt laid out"
+            )
+            frame = terminal_frame(app)
+            assert frame.count(forged) == frame.count(shown) == 1, "a folder name forged a line"
+            await pilot.press("escape")
+            await wait_until(lambda: app.screen is not prompt, what="prompt closed")
+
+            request = ConfirmRequest(
+                title="Create new folder?",
+                paths=(ConfirmPath(label="To", path=f"/tmp/x\n{forged}/new"),),
+                body_lines=(location, "Conflict policy: ERROR (no replacement)."),
+                confirm_label="Create",
+            )
+            review = ConfirmModal(confirm_vm, request, hub=hub)
+            await app.push_screen(review)
+            await wait_until(
+                lambda: all(s.region.width > 0 for s in review.query(".modal-body")),
+                what="folder review laid out",
+            )
+            frame = terminal_frame(app)
+            assert frame.count(forged) == frame.count(shown) == 2, "a folder name forged a line"
+            body = str(review.query(".modal-body").first(Static).render())
+            assert body.split("\n") == ["Local", f"/tmp/{shown}"]
+    finally:
+        confirm_vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_move_review_keeps_the_connection_line_break_and_escapes_one_in_a_path():
+    """The move review showed each connection and its path as ``Local\\n/tmp/src``.
+
+    The app puts a line break between the connection and the path. A line feed
+    inside a path still shows as ``\\n``.
+    """
+    from aws_tui.ui.widgets.file_operation_modals import MoveReviewModal
+
+    app = Host()
+    async with app.run_test(size=(120, 30)):
+        review = MoveReviewModal(
+            source_identity=_local_location("src"),
+            destination_identity=_local_location("x\ny"),
+            source_paths=("/tmp/src/a\nb",),
+            destination_path="/tmp/x\ny/",
+        )
+        await app.push_screen(review, app.done)
+        text = review.query_one("#file-move-review", Static)
+        await wait_until(lambda: text.region.width > 0, what="move review laid out")
+        frame = terminal_frame(app)
+
+        assert "Local\\n" not in frame
+        lines = str(text.render()).split("\n")
+        assert lines == [
+            "1 item",
+            "Source connection: Local",
+            "/tmp/src",
+            "Source paths:",
+            "/tmp/src/a\\nb",
+            "Destination connection: Local",
+            "/tmp/x\\ny",
+            "Destination directory: /tmp/x\\ny/",
+            "Conflict policy: ERROR — stop on conflict; never overwrite.",
+        ]

@@ -237,9 +237,13 @@ class SyncModal(RecursiveUploadModal):
                     table.update_cell(identity, column, Text(escape_controls(value)))
         self._rows = rows
         snapshot = vm.snapshot
+        # A comparison error can name a local entry or a destination key.
         self.query_one(".upload-status", Static).update(
-            vm.error_text
-            or f"{vm.state} · {vm.selected_count} selected · {vm.remaining_count} remaining · attempt {snapshot.bytes_done}/{snapshot.bytes_total} bytes\nSpace: include/omit · Enter: full values · edits require Replan"
+            escape_controls(
+                vm.error_text
+                or f"{vm.state} · {vm.selected_count} selected · {vm.remaining_count} remaining · attempt {snapshot.bytes_done}/{snapshot.bytes_total} bytes\nSpace: include/omit · Enter: full values · edits require Replan",
+                keep_newlines=True,
+            )
         )
         for control in (*self.query(Input), *self.query(Select)):
             control.disabled = vm.busy and vm.state != "planning"

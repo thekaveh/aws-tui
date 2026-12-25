@@ -1736,6 +1736,42 @@ async def test_query_status_and_detail_show_control_sequences_as_escapes() -> No
         assert f"Saved {DATA_CONTROL_SEQUENCES_SHOWN}" in str(status.render())
 
 
+@pytest.mark.asyncio
+async def test_query_status_tooltip_shows_control_sequences_in_the_file_path_as_escapes() -> None:
+    """ESC and 8-bit CSI in a local SQL file path reached the terminal in the status tooltip.
+
+    The status line shows the file name; its tooltip shows the full path.
+    """
+    from textual.widgets import Tooltip
+
+    from aws_tui.vm.athena.authoring_vm import AuthoringDocumentSnapshot
+
+    vm, _client = _build_vm()
+    await vm.setup()
+
+    class _QuickTooltipApp(_AthenaApp):
+        TOOLTIP_DELAY = 0.01
+
+    app = _QuickTooltipApp(vm)
+    async with app.run_test(size=(200, 70), tooltips=True) as pilot:
+        status = app.query_one("#athena-query-status", Static)
+        vm.authoring.install_snapshot(
+            AuthoringDocumentSnapshot(
+                path=f"/tmp/{DATA_CONTROL_SEQUENCES}.sql", baseline=vm.query.sql
+            )
+        )
+        await wait_until(
+            lambda: f"{DATA_CONTROL_SEQUENCES_SHOWN}.sql" in str(status.render()),
+            what="file name shown in the status line",
+        )
+        await pilot.hover("#athena-query-status", offset=(2, 0))
+        tooltip = app.screen.query_one(Tooltip)
+        await wait_until(lambda: tooltip.display, what="path tooltip displayed")
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert str(tooltip.render()) == f"/tmp/{DATA_CONTROL_SEQUENCES_SHOWN}.sql"
+
+
 async def test_drafts_off_preserves_editor_and_focus_targets() -> None:
     vm, _ = _build_vm()
     await vm.setup()

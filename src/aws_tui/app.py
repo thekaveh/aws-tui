@@ -105,6 +105,7 @@ from aws_tui.services.s3 import S3Service
 from aws_tui.ui import notifications
 from aws_tui.ui.actions import ActionRegistry
 from aws_tui.ui.bindings import BindingResolver
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.paste_guard import guarded_driver_class
 from aws_tui.ui.query_cache import release_detached_query_results
 from aws_tui.ui.terminal_protocol import prefer_sigwinch_resize
@@ -6560,7 +6561,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if not identity:
             key = pane.current_connection_key
             identity = " · ".join(part for part in key if part) if key else "Local"
-        return f"{identity}\n{pane.viewmodel.border_title}"
+        # Each part is escaped, so the only line break is the one between the
+        # connection and the path. A line feed in a folder name shows as ``\n``.
+        return f"{escape_controls(identity)}\n{escape_controls(pane.viewmodel.border_title)}"
 
     async def action_move(self) -> None:
         """Review a move to the opposite pane, or rename one captured entry."""
