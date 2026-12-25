@@ -260,8 +260,8 @@ async def test_copy_routes_and_browser_fallback_use_real_clipboard_pipeline(
             calls = [c[1] for c in fake.calls if c[0] == "get_dashboard_for_job_run"]
             assert calls == [("application001", "run001", None, False)] * 2
             assert not [c for c in fake.calls if c[0] in {"start_job_run", "cancel_job_run"}]
-            assert "delivery requested" in str(
-                modal.query_one("#emr-dashboard-status", Static).render()
+            assert str(modal.query_one("#emr-dashboard-status", Static).render()) == (
+                "Link copied to the system clipboard."
             )
             dump = (
                 CrashDump(base_dir=tmp_path / "dump")
@@ -276,6 +276,50 @@ async def test_copy_routes_and_browser_fallback_use_real_clipboard_pipeline(
                 assert url not in dump
                 assert url.split("?", 1)[0] not in dump
             assert app._crash_report is None
+    finally:
+        ctx.root_vm.dispose()
+        fake.dispose()
+
+
+@pytest.mark.parametrize("route", ["copy", "fallback"])
+@pytest.mark.parametrize(
+    ("mechanism", "expected"),
+    [
+        ("fixture-helper", "Link not copied to the system clipboard: the helper failed."),
+        ("none", "Link sent via OSC 52 only; your terminal may ignore it."),
+    ],
+    ids=["helper-failed", "terminal-only"],
+)
+async def test_review_status_shows_the_clipboard_writer_outcome(
+    tmp_path, monkeypatch, route, mechanism, expected
+):
+    """The outcome toast is on the base screen, under the review; the review said "check" it."""
+    from aws_tui.infra.clipboard import InMemoryClipboard
+
+    ctx, fake = context(tmp_path, monkeypatch)
+    fake.add_job_run(application_id="application001", job_run_id="run001")
+    clipboard = InMemoryClipboard(ok=False, mechanism=mechanism, error_type="OSError")
+    ctx.clipboard_vm._clipboard = clipboard
+    ctx.browser = Browser(False)
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(80, 24)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            await pilot.press("alt+u" if route == "copy" else "U")
+            await wait_until(lambda: bool(app.screen.query("#emr-dashboard-copy")), what="review")
+            modal = app.screen
+            status = modal.query_one("#emr-dashboard-status", Static)
+            await focus_and_settle(
+                modal.query_one("#emr-dashboard-copy" if route == "copy" else "#emr-dashboard-open")
+            )
+            await pilot.press("enter")
+            await wait_until(
+                lambda: clipboard.last is not None and str(status.render()) == expected,
+                what="clipboard outcome in the review",
+            )
+            assert app.screen is modal
+            assert "amazonaws" not in str(status.render())
+            assert len(ctx.browser.urls) == (route == "fallback")
     finally:
         ctx.root_vm.dispose()
         fake.dispose()

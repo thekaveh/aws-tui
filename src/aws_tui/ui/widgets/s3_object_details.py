@@ -17,6 +17,7 @@ from textual.widgets import DataTable, Static, TextArea
 
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.modal_button import ModalButton
+from aws_tui.vm.clipboard_vm import ClipboardChannel, status_line
 from aws_tui.vm.file_manager.s3_object_details_vm import (
     ObjectDetailField,
     S3ObjectDetailsState,
@@ -65,7 +66,10 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
     ]
 
     def __init__(
-        self, vm: S3ObjectDetailsVM, *, copy_value: Callable[[str], Awaitable[None]]
+        self,
+        vm: S3ObjectDetailsVM,
+        *,
+        copy_value: Callable[[str], Awaitable[ClipboardChannel | None]],
     ) -> None:
         super().__init__()
         self._vm = vm
@@ -183,7 +187,15 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
             and self._current_field() is field
             and field.copy_value is not None
         ):
-            await self._copy_value(field.copy_value)
+            channel = await self._copy_value(field.copy_value)
+            # The outcome toast is under this dialog. A new read resets the line.
+            if (
+                channel is not None
+                and not self._dismiss_requested
+                and self.is_mounted
+                and generation == self.vm.request_generation
+            ):
+                self.query_one("#s3-details-status", Static).update(status_line(channel, "Value"))
 
     def action_move_up(self) -> None:
         self.query_one(DataTable).action_cursor_up()

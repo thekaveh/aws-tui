@@ -18,6 +18,7 @@ from aws_tui.domain.filesystem import (
     ThrottledError,
     ValidationError,
 )
+from aws_tui.vm.clipboard_vm import ClipboardChannel
 from aws_tui.vm.emr_serverless.dashboard_vm import DashboardTarget, DashboardVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 
@@ -84,10 +85,44 @@ async def test_copy_and_browser_fallback_report_request_only(mode, browser_resul
         browser.open.return_value = browser_result
     result = await perform(vm, current, browser, copy, mode=mode)
     assert result.status == "copy_requested"
-    assert "check" in result.message.lower()
+    assert "no outcome" in result.message.lower()
     assert "copied" not in result.message.lower()
     copy.assert_awaited_once_with(URL)
     assert browser.open.call_count == (mode == "open")
+    await vm.aclose()
+
+
+@pytest.mark.parametrize(
+    ("channel", "status", "message"),
+    [
+        (ClipboardChannel.NATIVE, "copied", "Link copied to the system clipboard."),
+        (
+            ClipboardChannel.HELPER_FAILED,
+            "copy_failed",
+            "Link not copied to the system clipboard: the helper failed.",
+        ),
+        (
+            ClipboardChannel.TERMINAL_ONLY,
+            "copy_terminal_only",
+            "Link sent via OSC 52 only; your terminal may ignore it.",
+        ),
+        (
+            ClipboardChannel.NONE,
+            "copy_unavailable",
+            "Link not copied: no clipboard helper, and OSC 52 failed.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("mode", ["copy", "open"])
+async def test_copy_outcome_is_the_clipboard_writer_outcome(mode, channel, status, message):
+    """The review said "check the clipboard outcome", and that toast is under the review."""
+    vm, current, _client, browser, copy = setup_vm()
+    browser.open.return_value = False
+    copy.return_value = channel
+    result = await perform(vm, current, browser, copy, mode=mode)
+    assert (result.status, result.message) == (status, message)
+    assert vm.outcome == result
+    copy.assert_awaited_once_with(URL)
     await vm.aclose()
 
 

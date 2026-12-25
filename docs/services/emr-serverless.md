@@ -195,8 +195,9 @@ describes live Spark/Tez interfaces and persistent interfaces for completed jobs
 **Open** sends a browser request. Its acknowledgement does not confirm that the
 page loaded or that AWS accepted the link. If browser dispatch is unavailable
 or fails, aws-tui requests clipboard delivery of that fresh link.
-**Copy** requests clipboard delivery directly. Check the clipboard feedback:
-a delivery request alone does not confirm a native copy or terminal acceptance.
+**Copy** requests clipboard delivery directly. After a clipboard delivery, the
+status line of the review shows the outcome: a confirmed native copy, a failed
+clipboard helper, or an OSC 52 write that the terminal can ignore.
 
 Close or Escape cancels pending retrieval. Changing source, region, application
 or run prevents pending delivery to the old target. Returning to the same run

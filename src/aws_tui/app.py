@@ -6051,11 +6051,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             pane.commit_provider_recovery(candidate)
         return PaneState.IDLE
 
-    async def _put_dashboard_on_clipboard(self, value: str) -> None:
-        await self._put_on_clipboard(value, "EMR dashboard link", retain=False)
+    async def _put_dashboard_on_clipboard(self, value: str) -> ClipboardChannel:
+        return await self._put_on_clipboard(value, "EMR dashboard link", retain=False)
 
-    async def _put_on_clipboard(self, value: str, label: str, *, retain: bool = True) -> None:
+    async def _put_on_clipboard(
+        self, value: str, label: str, *, retain: bool = True
+    ) -> ClipboardChannel:
         """Copy ``value`` on both channels and report what actually happened.
+
+        Returns the channel the copy reached, so a dialog that covers the
+        toast can show the same outcome in its own status line.
 
         Two channels, only one of which can be checked. ``copy_to_clipboard``
         emits OSC 52, and OSC 52 has no acknowledgement: macOS Terminal.app
@@ -6116,7 +6121,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 message=f"copied {label}",
                 toast_id=f"clipboard-{slug}",
             )
-            return
+            return write.channel
         if write.channel is ClipboardChannel.HELPER_FAILED:
             # A helper was there and refused the payload. That is a fault
             # worth a durable record; the toast carries which helper failed
@@ -6137,7 +6142,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ),
                 toast_id=f"clipboard-failed-{slug}",
             )
-            return
+            return write.channel
         if write.channel is ClipboardChannel.TERMINAL_ONLY:
             # No helper is not a fault -- ssh, tmux, a headless CI shell --
             # so no log line. The toast names the one channel that was used
@@ -6149,7 +6154,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 action="no native clipboard helper; your terminal may ignore it",
                 toast_id=f"clipboard-osc52-{slug}",
             )
-            return
+            return write.channel
         notifications.advise(
             stack,
             subject="Source",
@@ -6157,8 +6162,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             action="no native clipboard helper, and the terminal refused OSC 52",
             toast_id=f"clipboard-unavailable-{slug}",
         )
+        return write.channel
 
-    def copy_value(self, value: str, label: str) -> None:
+    def copy_value(
+        self,
+        value: str,
+        label: str,
+        *,
+        on_outcome: Callable[[ClipboardChannel], None] | None = None,
+    ) -> None:
         """Put ``value`` on the clipboard without blocking the caller.
 
         The one seam every copy goes through: widgets that hold a value but
@@ -6168,11 +6180,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         ``exclusive`` in the ``clipboard`` group means a second copy
         supersedes a first that is still waiting, which is what the user
         meant.
+
+        ``on_outcome`` receives the channel the copy reached. A dialog that
+        covers the toast passes it to show the outcome itself. The worker stays
+        the App's, so closing that dialog never cancels the copy or its toast.
         """
-        self._run_lifecycle_worker(
-            partial(self._put_on_clipboard, value, label),
-            group="clipboard",
-        )
+
+        async def copy() -> None:
+            channel = await self._put_on_clipboard(value, label)
+            if on_outcome is not None:
+                on_outcome(channel)
+
+        self._run_lifecycle_worker(copy, group="clipboard")
 
     async def action_copy_entry_path(self) -> None:
         """Copy the focused pane's cursor entry path.

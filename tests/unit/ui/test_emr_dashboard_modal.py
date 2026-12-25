@@ -33,9 +33,7 @@ class _Coordinator:
         self.fail = False
         self.drain_on_cancel = False
         self.finished = asyncio.Event()
-        self.outcome = DashboardOutcome(
-            "copy_requested", "Link delivery requested; check clipboard outcome."
-        )
+        self.outcome = DashboardOutcome("copied", "Link copied to the system clipboard.")
 
     def available(self, target: DashboardTarget) -> bool:
         return self.page.target == target
@@ -153,7 +151,9 @@ async def test_each_review_action_delegates_options_and_keeps_review_for_fresh_r
             assert options["access_system_profile_logs"] == bool(index)
             assert options["browser"] is app.browser
             assert options["copy_link"] == app.copy
-        assert "clipboard outcome" in str(modal.query_one("#emr-dashboard-status", Static).content)
+        assert str(modal.query_one("#emr-dashboard-status", Static).content) == (
+            "Link copied to the system clipboard."
+        )
         assert not app.copied
 
 

@@ -21,6 +21,7 @@ from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets.confirm_modal import ask_confirmation
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
+from aws_tui.vm.clipboard_vm import ClipboardChannel, status_line
 from aws_tui.vm.file_manager.transfer_history_vm import (
     RecoveryRefused,
     RetryPlan,
@@ -317,7 +318,11 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             self.action_recovery()
         elif action == "copy-details":
             app = cast("AwsTuiApp", self.app)
-            app.copy_value(self.query_one(TextArea).text, "transfer details")
+            app.copy_value(
+                self.query_one(TextArea).text,
+                "transfer details",
+                on_outcome=self._show_copy_outcome,
+            )
         elif not self._busy:
             record = self.selected_record
             if action in {"recheck", "retry"} and record is None:
@@ -329,6 +334,12 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
                 group="transfer-copy" if action == "retry" else "transfer-history-operation",
                 exclusive=False,
             )
+
+    def _show_copy_outcome(self, channel: ClipboardChannel) -> None:
+        # The outcome toast is under this dialog, so the status line repeats it.
+        if not self._history_closed and self.is_mounted:
+            self._feedback = status_line(channel, "Details")
+            self._refresh_records()
 
     async def _decide_conflict(self, plan: RetryPlan) -> ConflictResolution | None:
         if self._history_closed:

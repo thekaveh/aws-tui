@@ -18,6 +18,7 @@ from aws_tui.ui.widgets.modal_button import ModalButton
 
 if TYPE_CHECKING:
     from aws_tui.infra.browser import BrowserPort
+    from aws_tui.vm.clipboard_vm import ClipboardChannel
     from aws_tui.vm.emr_serverless.dashboard_vm import DashboardTarget
     from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
 
@@ -65,7 +66,7 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
         page: EmrServerlessPageVM,
         *,
         browser: BrowserPort,
-        copy_link: Callable[[str], Awaitable[None]],
+        copy_link: Callable[[str], Awaitable[ClipboardChannel | None]],
         mode: Literal["open", "copy"] = "open",
         on_closed_open: Callable[[DashboardTarget], None] | None = None,
     ) -> None:

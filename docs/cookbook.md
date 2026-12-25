@@ -529,7 +529,8 @@ published bytes. A journal, a destination file, or a matching size never proves
 that an interrupted transfer succeeded.
 
 Select a record with arrows or the mouse. The scrollable details show full
-literal paths and fingerprints; **Copy details** copies the complete text.
+literal paths and fingerprints; **Copy details** copies the complete text, and
+the status line shows the clipboard outcome.
 `Tab` and `Shift+Tab` move between the list, details and controls. `Escape`
 closes the screen and restores file-pane focus.
 

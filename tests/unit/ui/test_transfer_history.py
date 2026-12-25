@@ -335,6 +335,38 @@ async def test_load_and_clear_errors_are_safe_and_details_copy_losslessly(tmp_pa
         assert "seeded-secret-NEVER-SHOW" not in app.export_screenshot()
 
 
+@pytest.mark.parametrize(
+    ("mechanism", "expected"),
+    [
+        ("fixture-helper", "Details not copied to the system clipboard: the helper failed."),
+        ("none", "Details sent via OSC 52 only; your terminal may ignore it."),
+    ],
+    ids=["helper-failed", "terminal-only"],
+)
+async def test_copy_details_outcome_shows_in_the_history_status_line(tmp_path, mechanism, expected):
+    """The outcome toast is on the base screen, under this dialog, so the dialog says it itself."""
+    from aws_tui.infra.clipboard import InMemoryClipboard
+
+    app, _, _, _, _ = history_app(tmp_path)
+    clipboard = InMemoryClipboard(ok=False, mechanism=mechanism, error_type="OSError")
+    app.app_ctx.clipboard_vm._clipboard = clipboard
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = await open_history(app, pilot)
+        text = modal.query_one("#transfer-history-details").text
+        status = modal.query_one("#history-status")
+        await pilot.click("#history-copy-details")
+        await wait_until(
+            lambda: str(status.content).split("\n")[0] == expected, what="dialog copy outcome"
+        )
+        assert clipboard.last == text
+        assert NAME not in str(status.content)
+        assert app.screen is modal
+        await pilot.press("h")
+        await wait_until(
+            lambda: str(status.content).startswith("History: "), what="feedback cleared"
+        )
+
+
 async def ordinary_copy(app, pilot, source, destination):
     from aws_tui.domain.local_fs import LocalFS
     from aws_tui.vm.credential_recovery import connection_history_identity

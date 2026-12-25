@@ -23,6 +23,7 @@ from aws_tui.domain.filesystem import (
 )
 from aws_tui.infra.browser import BrowserPort
 from aws_tui.vm._component import IsolatedComponentVM
+from aws_tui.vm.clipboard_vm import ClipboardChannel, status_line
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 
 
@@ -43,9 +44,24 @@ class DashboardOutcome:
     target: DashboardTarget | None = None
 
 
+# The clipboard writer reports the outcome. A callback that returns no
+# channel confirms nothing, so its report stays a request.
+_COPY_STATUS: dict[ClipboardChannel | None, str] = {
+    ClipboardChannel.NATIVE: "copied",
+    ClipboardChannel.HELPER_FAILED: "copy_failed",
+    ClipboardChannel.TERMINAL_ONLY: "copy_terminal_only",
+    ClipboardChannel.NONE: "copy_unavailable",
+    None: "copy_requested",
+}
+
 _MESSAGES = {
     "opened": "Browser open request sent for the reviewed run.",
-    "copy_requested": "Link delivery requested; check the clipboard outcome.",
+    "copy_requested": "Link delivery requested; the clipboard reported no outcome.",
+    **{
+        status: status_line(channel, "Link")
+        for channel, status in _COPY_STATUS.items()
+        if channel is not None
+    },
     "cancelled": "Dashboard request cancelled.",
     "stale": "The reviewed run is no longer current. Review the selected run again.",
     "busy": "A dashboard request is already in progress.",
@@ -153,7 +169,7 @@ class DashboardVM(IsolatedComponentVM):
         attempt: int | None = None,
         access_system_profile_logs: bool = False,
         browser: BrowserPort,
-        copy_link: Callable[[str], Awaitable[None]],
+        copy_link: Callable[[str], Awaitable[ClipboardChannel | None]],
     ) -> DashboardOutcome:
         if self.busy:
             return _outcome("busy", target)
@@ -237,7 +253,7 @@ class DashboardVM(IsolatedComponentVM):
         attempt: int | None,
         access_system_profile_logs: bool,
         browser: BrowserPort,
-        copy_link: Callable[[str], Awaitable[None]],
+        copy_link: Callable[[str], Awaitable[ClipboardChannel | None]],
         permit: _DispatchPermit,
     ) -> DashboardOutcome:
         url = ""
@@ -282,8 +298,8 @@ class DashboardVM(IsolatedComponentVM):
                 return result
             # No suspension between this ownership check and invoking the
             # callback. Once admitted, drain its delivery even on cancellation.
-            await copy_link(url)
-            result = _outcome("copy_requested", target)
+            channel = await copy_link(url)
+            result = _outcome(_COPY_STATUS.get(channel, "copy_requested"), target)
             return result
         except asyncio.CancelledError:
             return result
