@@ -495,6 +495,8 @@ raw provider errors, client objects, multipart IDs, and raw endpoint settings
 are excluded. Begin and attempted-publication metadata are saved before
 provider mutation; terminal summaries are saved before the worker settles.
 A history-save warning after a successful copy does not undo that copy.
+The warning stays below the History status until **Clear history** removes
+every record, because a summary that could not be saved may be missing.
 
 Historical-version transfers, folder uploads and syncs keep only the
 diagnostic journal. They save no summary, so they do not appear in History,

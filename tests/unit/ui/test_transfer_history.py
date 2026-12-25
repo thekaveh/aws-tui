@@ -513,6 +513,43 @@ async def test_terminal_save_error_preserves_completed_copy_and_safe_separate_wa
         assert "seeded-secret-NEVER-SHOW" not in app.export_screenshot()
 
 
+async def test_the_history_save_warning_does_not_hide_the_history_status(tmp_path, monkeypatch):
+    """The save warning replaced the status line, so the record count and load errors never showed again."""
+    app, _, source, destination, _ = history_app(tmp_path, seeded=False)
+    ctx = app.app_ctx
+    store = ctx.transfer_journal.history_store
+    real_save = store.save
+
+    def fail_save(record):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "save", fail_save)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await ordinary_copy(app, pilot, source, destination)
+        await drain_workers(app)
+        monkeypatch.setattr(store, "save", real_save)
+        modal = await open_history(app, pilot)
+        status = modal.query_one("#history-status")
+        await wait_until(
+            lambda: (
+                str(status.content).splitlines()
+                == ["History: 1 record(s)", "Transfer history could not be saved."]
+            ),
+            what="record count and save warning on separate lines",
+        )
+        await pilot.click("#history-clear")
+        await wait_until(
+            lambda: type(app.screen).__name__ == "ConfirmModal", what="clear confirmation"
+        )
+        await pilot.press("right", "enter")
+        await drain_workers(app)
+        await wait_until(
+            lambda: str(status.content) == "History: no records",
+            what="warning ended by a full Clear",
+        )
+        assert ctx.transfer_history_vm.runtime.error_text is None
+
+
 @pytest.mark.parametrize("status", ["cancelled", "failed"])
 async def test_recheck_preserves_known_outcome_and_publication(tmp_path, status):
     app, tid, source, destination, _ = history_app(tmp_path, attempted=True)

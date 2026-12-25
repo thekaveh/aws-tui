@@ -256,9 +256,11 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             if self._rows
             else f"{self.mode.title()}: no records"
         )
+        # The save warning gets its own line, so it never hides the status.
         self.query_one("#history-status", Static).update(
-            "\n".join(text for text in (self._feedback, self.vm.runtime.error_text) if text)
-            or status
+            "\n".join(
+                text for text in (self._feedback or status, self.vm.runtime.error_text) if text
+            )
         )
 
     @property

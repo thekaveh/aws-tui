@@ -145,6 +145,19 @@ class TransferRuntime:
             self.hub, PropertyChangedMessage.create(self, "transfer_history", "error_text")
         )
 
+    def clear_save_warning(self) -> None:
+        """End the save warning after a Clear removed every record it may concern.
+
+        A later successful write saves another record, and a reload skips damaged
+        metadata, so neither proves that the record the warning was about exists.
+        """
+        if self.error_text is None:
+            return
+        self.error_text = None
+        send_value_free(
+            self.hub, PropertyChangedMessage.create(self, "transfer_history", "error_text")
+        )
+
     async def begin(
         self,
         *,

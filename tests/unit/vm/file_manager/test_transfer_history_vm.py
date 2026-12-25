@@ -786,6 +786,27 @@ async def test_clear_preserves_active_journal_and_corrupt_metadata(tmp_path):
         dual.dispose()
 
 
+async def test_only_a_full_clear_ends_the_history_save_warning(tmp_path):
+    """The save warning stayed for the whole session, even after a Clear removed the history it was about."""
+    vm, dual, tid, _source, _destination, _, _ = await history_case(tmp_path)
+    runtime = dual.transfer_runtime
+    warning = "Transfer history could not be saved."
+    try:
+        runtime._feedback()
+        await vm.load()
+        assert runtime.error_text == warning
+        runtime.owned_ids.add(tid)
+        await vm.clear()
+        assert runtime.error_text == warning
+        runtime.owned_ids.remove(tid)
+        await vm.clear()
+        assert dual._journal.load_history() == ()
+        assert runtime.error_text is None
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
 async def test_clear_preserves_terminal_summary_while_publication_purge_drains(
     tmp_path, monkeypatch
 ):

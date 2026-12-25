@@ -284,17 +284,21 @@ class TransferHistoryVM:
         if self._closed:
             return
         async with self._metadata_lock, self.runtime.mutation_lock:
+            excluded = frozenset(self.runtime.owned_ids)
+            interrupted_kept = self.runtime.begins_pending
             try:
                 await self.runtime.disk.call(
                     self._journal.clear_history,
-                    exclude_ids=frozenset(self.runtime.owned_ids),
-                    exclude_interrupted=self.runtime.begins_pending,
+                    exclude_ids=excluded,
+                    exclude_interrupted=interrupted_kept,
                 )
             except Exception:
                 self.error_text = "Transfer history could not be cleared."
                 self._notify("error_text")
                 raise RecoveryRefused("persistence_error", self.error_text) from None
             self._eligibility.clear()
+            if not excluded and not interrupted_kept:
+                self.runtime.clear_save_warning()
         await self.load()
 
     def _record(self, tid: str) -> TransferHistoryRecord:
