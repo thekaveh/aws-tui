@@ -10,7 +10,7 @@ capabilities also differ by platform.
 
 | OS | Recommended terminal | Recommended font | Config dir | Cache dir |
 |---|---|---|---|---|
-| **macOS** | Terminal.app, iTerm2, Warp, kitty | SF Mono (default), Fira Code, JetBrains Mono | `~/Library/Application Support/aws-tui` (new installs), `$XDG_CONFIG_HOME/aws-tui` when that is set, or `~/.config/aws-tui` (existing) | `~/Library/Caches/aws-tui`, `$XDG_CACHE_HOME/aws-tui` when that is set, or `~/.cache/aws-tui` (existing) |
+| **macOS** | Terminal.app, iTerm2, Warp, kitty | SF Mono (default), Fira Code, JetBrains Mono | `~/Library/Application Support/aws-tui` (new installs), `$XDG_CONFIG_HOME/aws-tui` when that is set and platformdirs supports it ([macOS](#3-macos)), or `~/.config/aws-tui` (existing) | `~/Library/Caches/aws-tui`, `$XDG_CACHE_HOME/aws-tui` when that is set and platformdirs supports it, or `~/.cache/aws-tui` (existing) |
 | **Linux** | GNOME Terminal, Konsole, Alacritty, kitty, WezTerm | Any Nerd Font / Powerline-aware font | `$XDG_CONFIG_HOME/aws-tui` (defaults to `~/.config/aws-tui`) | `$XDG_CACHE_HOME/aws-tui` (defaults to `~/.cache/aws-tui`) |
 | **Windows** | **Windows Terminal 1.18+** hosting **PowerShell** (5.1 or 7+) | Cascadia Code (Windows Terminal default) | `%APPDATA%\aws-tui` | `%LOCALAPPDATA%\aws-tui\Cache` |
 
@@ -102,7 +102,9 @@ keyboard protocol. See
 [Keyboard shortcuts and terminal input](#11-keyboard-shortcuts-and-terminal-input).
 
 If you set `$XDG_CONFIG_HOME` or `$XDG_CACHE_HOME`, aws-tui follows them on
-macOS too, in place of the `~/Library` folders. An existing legacy
+macOS too, in place of the `~/Library` folders. This works when the installed
+platformdirs supports it: the locked 4.16.0 does, but 4.4.0 and earlier always
+use `~/Library`. An existing legacy
 `~/.config/aws-tui` or `~/.cache/aws-tui` directory still wins, as on
 [Linux](#4-linux).
 

@@ -36,6 +36,10 @@ The `descriptor` is a `ClassVar` so the registry can introspect it
 without instantiating. `build_vm` is structurally typed as `-> Any` on the protocol. Thus, the `vm/` layer never has to import `vmx.ComponentVM` just to spell the bound. Concrete services return whatever VMx VM they actually host (`S3Service.build_vm` returns `DualPaneVM`, see the §2 template below). `ContentHostVM` only
 needs a `construct → destruct → dispose` surface.
 
+The protocol declares only `supports` and `build_vm`. Credential recovery,
+workspaces and bookmarks also call service methods that the protocol does not
+declare. Step 5 in §2 lists them.
+
 ## 2. Steps
 1. **Create the folder.**
 
@@ -137,8 +141,23 @@ needs a `construct → destruct → dispose` surface.
       `WorkspaceError("invalid")`.
     - The page-VM map in `capture_workspace` and the service map in
       `_navigation_service` (`workspace_restore.py`), and the page-VM map in
-      `resolve_service_target` (`vm/workspace_navigation.py`). Without them,
+      `resolve_service_target` (`vm/workspace_navigation.py`). Also add the
+      page or service class to the `isinstance` tuple next to each map, and
+      the service class to the `NavigationService` union. Without them,
       capture and restore also raise `WorkspaceError("invalid")`.
+    - The `("athena", "glue", "emr-serverless")` scope loop in
+      `capture_workspace`. Without the ID, a saved workspace does not keep the
+      service's sources.
+    - The service methods `navigation_targets`, `install_navigation_targets`
+      and `build_navigation_vm`, which workspaces and bookmarks call.
+      `build_navigation_vm` returns a `RecoveryServiceVM`: build the VM on a
+      `navigation_seed` store and commit with `adopt_navigation_into`.
+    - An entry in `_NAVIGATION_KEYS` (`vm/service_source_vm.py`) that maps
+      each navigation field to its selection key. Without it,
+      `navigation_targets` returns no targets and `navigation_seed` raises
+      `WorkspaceError("invalid")`.
+    - Optional: a `remember_navigation_scope` call in the page VM. Then a
+      saved workspace keeps a visited source that has no selected resource.
     - `_SOURCE_SERVICE_IDS` in `app.py`. Without the ID, **Retry active
       source credentials** shows "No active remote source is available to
       retry."
@@ -146,6 +165,11 @@ needs a `construct → destruct → dispose` surface.
       `AwsTuiApp._stage_service_credential_recovery` in `app.py`. Without a
       branch, **Retry active source credentials** shows "No open pane uses
       this source; reopen it to retry."
+    - A branch in `AwsTuiApp._service_recovery_retained_state` (`app.py`),
+      and a `build_recovery_vm(connection)` method on the service. That method
+      returns a `RecoveryServiceVM` (`vm/services_protocol.py`): build the VM
+      on `selections.clone()` and commit with `adopt_recovery_scope_into`.
+      Without them, credential recovery fails for the service.
     - The `service.open.<id>` action. Add the ID to the `service.open` loops
       in `AwsTuiApp.__init__` and `_discovery_unavailability` (`app.py`), an
       `ActionSpec` in `vm/chrome/action_catalog.py`, and a default key (empty

@@ -98,12 +98,13 @@ exclude = [
 
 [dependency-groups]
 dev = [
-  # Deliberately uncapped on the upper side. Unlike the runtime
+  # Upper bounds left open except where noted. Unlike the runtime
   # dependencies above, dev tooling does NOT ship to downstream
   # `pip install aws-tui` — uv.lock is the reproducibility floor
   # here, and capping next-major would actively roll back working
-  # versions when uv has already moved to them (e.g. mypy 2.x,
-  # pytest 9.x, pre-commit 9.x in the resolved lock).
+  # versions when uv has already moved to them (e.g. mypy 2.x and
+  # pytest 9.x in the resolved lock). Exceptions: hatchling keeps the
+  # build-system.requires cap (<2) and textual-dev stays on 1.x.
   # Older pytest releases have vulnerable tmpdir handling (PYSEC-2026-1845).
   "pytest>=9.0.3",
   "pytest-asyncio>=0.24",

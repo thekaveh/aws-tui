@@ -136,7 +136,7 @@ first.
 | Scroll run details | `↑` / `↓`, `k` / `j`, `PageUp` / `PageDown`, `Home` / `End` | Focus detail with `Tab` from runs. Scroll lines, pages, or to the content boundaries without changing the selected run. |
 | Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. Disabled at the list end or 1,000-run cap; at the cap, the last row shows **safety limit**. |
 | Select run (explicit) | `Enter` | Re-emits `RunSelected` for the cursor row. |
-| Refresh | `r` | Forces an immediate poll on the active pane (runs if LEFT focused on the runs list, detail if RIGHT focused). |
+| Refresh | `r` | Forces an immediate poll of the focused surface. On the application picker or source selector, it re-reads the application list. On the detail pane, it reloads the selected run's detail. Anywhere else (runs list, navigation rail), it re-reads the runs. With logs focused, `r` is **Reload logs**. |
 | Open EMR dashboard | `U` (`Shift+U`) | `emr.dashboard.open`: review the selected Spark/Hive run and options, then choose Open or Copy. |
 | Copy EMR dashboard link | `Alt+U` | `emr.dashboard.copy`: open the same review with Copy focused; fetch a fresh link after acceptance. |
 | New Spark job | `Shift+N` (`N`) | `emr.new_job`: open a blank edit/review form for the selected Spark application, including applications with no runs |
@@ -245,7 +245,7 @@ focused soft fill, and single keyboard focus stop as Glue.
 | Export result rows to a local file | `Alt+X` | `athena.export_results`; review loaded-view or complete-execution CSV/JSON, or the original AWS CSV artifact. |
 | Switch AWS source | `Shift+S` | Runs `app.swap_source` and rebuilds Athena under the next resolver-ordered supported AWS profile and region. The bordered **Source** selector can instead choose an exact source. |
 | Insert copied table reference | `i` | Runs `athena.insert_table_ref`, selecting Query when needed and inserting at the editor cursor or replacing its active selection. It refuses a copied connection/region that differs from Athena's active source and leaves both editor and typed clipboard unchanged. It never switches profiles because that could discard unrelated editor state. |
-| Open result artifact in S3 | `:` / `Ctrl+K`, then **Open Athena result in S3** | `athena.open_result_location` is palette-only and absent from `KeymapStore.DEFAULT_BINDINGS`; it validates the successful execution's exact connection, region, and S3 URI before navigating. |
+| Open result artifact in S3 | `:` / `Ctrl+K`, then **Open Athena result in S3** | `athena.open_result_location` is palette-only and absent from `KeymapStore.DEFAULT_BINDINGS`. It is available only on Results with a loaded execution, or on History with a succeeded selection. It validates the successful execution's exact connection, region, and S3 URI before navigating. |
 | Open query table in Glue | `:` / `Ctrl+K`, then **Open query table in Glue** | `athena.open_in_glue` is palette-only and works only when the current read-only SQL resolves to one visible table. |
 
 Athena's forward focus order starts with Source, Workgroup, its enabled load-more button, Catalog, and its enabled load-more button.
@@ -255,12 +255,12 @@ The active view's controls and navigation rail follow the tabs. The
 Query view lays out Query controls above the Query editor, then Execution
 detail. The active-view controls are:
 
-- **Query:** editor, enabled Run, enabled Stop, enabled Drafts, enabled SQL, enabled Reuse, query status, execution detail.
-- **History:** history list, enabled load-more button (`↓`), enabled Results, history detail.
+- **Query:** editor, enabled Run button (`▶`), enabled stop button (`■`), enabled Drafts, enabled SQL, enabled Reuse, query status, execution detail.
+- **History:** history list, enabled load-more button (`↓`), enabled open-results button (`↗`), history detail.
 - **Results:** results table, enabled load-more button (`↓`), enabled Export.
 - **Saved:** named queries, enabled named-query load-more button (`↓`), prepared statements,
-  enabled prepared-statement load-more button (`↓`), saved-query detail, enabled Open in
-  editor.
+  enabled prepared-statement load-more button (`↓`), saved-query detail, enabled open-in-editor
+  button (`↗`).
 
 Unavailable buttons are omitted, and `Shift+Tab` is the exact reverse order.
 Result actions appear with configured keys in Help and the Athena

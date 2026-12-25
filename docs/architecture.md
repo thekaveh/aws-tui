@@ -7,7 +7,7 @@ a layer to a layer that it may import:
 
 ```
 View (Textual)   →  ViewModel (VMx)  →  Domain ops  →  Infrastructure
-Service plugins  →  ViewModel (VMx)
+Service plugins  →  ViewModel (VMx), Domain ops
 ```
 
 Service plugins build the view models for their pages, so `services/` imports
@@ -294,7 +294,7 @@ those hooks are not a VMx lifecycle phase. The `RootVM` constructs the chrome an
 depth-first; `ContentHostVM.set_content(new)` disposes the previous
 content via the same cascade.
 
-When outgoing content exposes `shutdown`, `ContentHostVM.set_content(...)` awaits it before calling `dispose`. Hosted VM shutdown is awaited before disposal. The host owns disposal of a candidate that is never adopted. Every hosted service's owned operations drain before
+When outgoing content exposes `shutdown`, `ContentHostVM.set_content(...)` awaits it before calling `dispose`. Hosted VM shutdown is awaited before disposal. If adoption raises, the host disposes the unadopted candidate. If `set_content` returns `False`, the caller still owns the candidate and must await its `shutdown` and dispose it. Every hosted service's owned operations drain before
 teardown. App shutdown is task-owned and idempotent.
 
 Explicit quit and Textual unmount (including fatal teardown) await the same sequence. First, stop navigation intake and drain transfers, setup, queries, and preview workers. Then close every aioboto3 client and dispose subscriptions and the VM tree. Finally, flush and close logs so teardown diagnostics remain available (§6.4 of the original design spec, `docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository).

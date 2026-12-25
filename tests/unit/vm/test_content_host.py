@@ -890,12 +890,11 @@ def test_initial_state() -> None:
 
 
 async def test_destruct_tolerates_a_hosted_vm_without_destruct() -> None:
-    """Only ``DualPaneVM`` implements ``destruct``.
+    """A hosted object without ``destruct`` does not abort the cascade.
 
-    The EMR, Glue and Athena page VMs expose construct/setup/shutdown/dispose
-    and no ``destruct``, so calling it unconditionally raised ``AttributeError``
-    for three of the four hosted services — aborting the ``RootVM.destruct``
-    cascade mid-way and leaving later children un-destructed.
+    All shipped page VMs inherit ``destruct`` from ComponentVM, but ``set_content``
+    accepts any object; one lacking ``destruct`` must not raise ``AttributeError``
+    and leave later ``RootVM.destruct`` children un-destructed.
     """
 
     class _NoDestructVM:

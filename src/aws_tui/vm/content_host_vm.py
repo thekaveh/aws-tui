@@ -72,12 +72,11 @@ class ContentHostVM(IsolatedComponentVM):
     def _on_destruct(self) -> None:
         super()._on_destruct()
         self._cancel_pending_setup()
-        # DualPaneVM and EmrServerlessPageVM implement destruct; the Glue and Athena
-        # page VMs expose construct/setup/shutdown/dispose and no destruct. Calling it
-        # unconditionally raised AttributeError for three of the four hosted
-        # services, aborting RootVM.destruct mid-cascade and leaving the nav
-        # menu, chrome and inner host un-destructed. Tolerate it the same way
-        # this class already tolerates a missing `shutdown`.
+        # Every hosted page VM (DualPaneVM, EMR, Glue, Athena) derives from
+        # IsolatedComponentVM and inherits destruct from VMx ComponentVM. The guard
+        # stays for a hosted object that is not a ComponentVM (set_content takes Any):
+        # an AttributeError here would abort RootVM.destruct mid-cascade and leave the
+        # nav menu, chrome and inner host un-destructed. Same tolerance as `shutdown`.
         destruct = getattr(self._current, "destruct", None)
         if callable(destruct):
             destruct()

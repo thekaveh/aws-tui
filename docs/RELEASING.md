@@ -85,7 +85,9 @@ promotion source locally and record its commit and results in the PR. If
 
 - **PyPI project status.** Confirm the public project page is reachable and note the latest published version. Before creating a tag, verify that the intended new version is still available on both PyPI and TestPyPI.
 
-- **Clean install smoke.** Build the release artifacts and validate them with `uv run python -m scripts.check_dist dist/` and `uv run twine check dist/*`. Confirm that both the wheel and sdist contain the complete source module, `py.typed`, and packaged theme payload. Confirm that the sdist retains its build metadata and PyPI readme. Install each artifact into its own fresh temporary
+- **Clean install smoke.** Remove any old `dist/` first: `uv build` adds to it, and both checks read every artifact there. Build with `uv build --no-build-isolation`, then validate with `uv run python -m scripts.check_dist dist/` and `uv run twine check dist/*`.
+
+    Confirm that both the wheel and sdist contain the complete source module, `py.typed`, and packaged theme payload. Confirm that the sdist retains its build metadata and PyPI readme. Install each artifact into its own fresh temporary
     environment and run `aws-tui --version`, `aws-tui --help`, and
     `python -m aws_tui --version` in both.
 

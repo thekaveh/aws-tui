@@ -142,9 +142,9 @@ boundary after local validation.
 ## 4. Query lifecycle and results
 
 The app records the identity of each query it starts and polls until a terminal
-state. **Stop** or `Esc` interrupts submission or requests that Athena stop the
-app-owned query. A polling failure does not prove that the remote query stopped:
-Stop remains available after the error.
+state. The stop button (`■`) or `Esc` interrupts submission or requests that
+Athena stop the app-owned query. A polling failure does not prove that the
+remote query stopped: the stop button remains available after the error.
 
 Run first requests a stop for that query
 before submitting another. If the stop fails, the app keeps the original query
@@ -163,7 +163,7 @@ results. Only a successful customer-S3 execution has an artifact that can be
 opened in the S3 service.
 
 The Query view orders Query controls, Query editor, then Execution detail. SQL,
-Run, Stop, Reuse, and query status participate in keyboard focus traversal when available. At the minimum supported terminal size of 80×24, the app uses a one-line banner
+the Run button (`▶`), the stop button (`■`), Reuse, and query status participate in keyboard focus traversal when available. At the minimum supported terminal size of 80×24, the app uses a one-line banner
 that names the service, source, region, and demo status. Compact controls and a
 scrollable Execution detail pane leave at least three rows for the SQL editor.
 
@@ -356,8 +356,9 @@ Iceberg snapshot requests also prefill the editor under the same source.
 
 `i` inserts a copied table reference only when its
 source identity matches the active Athena context. The command palette can
-open one unambiguous query table in Glue or a validated successful result
-artifact in S3. None of these handoffs substitutes another profile.
+open one unambiguous query table in Glue. It can also open a validated result
+artifact in S3, but only from Results with a loaded execution or History with
+a succeeded selection. None of these handoffs substitutes another profile.
 
 Glue table and Iceberg snapshot handoffs fill the editor with a quoted `SELECT *` starter ending in `LIMIT 5`.
 They never execute it.

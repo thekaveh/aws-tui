@@ -1008,11 +1008,15 @@ History lists execution IDs for the selected workgroup and hydrates the
 selected execution's detail. Choose a successful execution and open Results to
 fetch its rows. The Saved view separately pages named queries and prepared
 statements; selecting a prepared statement calls `GetPreparedStatement` for
-its SQL. **Open in query editor** copies SQL without executing or bypassing the
-read-only policy.
+its SQL. The open-in-editor button (`↗`) copies SQL without executing or
+bypassing the read-only policy.
 
-For customer S3 output, choose **Open Athena result in S3** from the command
-palette. The Results VM does not trust History hydrated detail for navigation: it performs an authoritative reload with `GetQueryExecution`. It requires a succeeded execution, exact execution ID, active connection, region and query context, and a valid `s3://` output location.
+For customer S3 output, open Results (`3`) for the loaded execution, or
+select a succeeded execution in History (`2`). Then choose **Open Athena result
+in S3** from the command palette. Query and Saved do not offer it, even right
+after `Ctrl+Enter` succeeds.
+
+The Results VM does not trust History hydrated detail for navigation: it performs an authoritative reload with `GetQueryExecution`. It requires a succeeded execution, exact execution ID, active connection, region and query context, and a valid `s3://` output location.
 
 It then rebuilds S3 under the
 exact connection and region, reveals that result artifact, and selects it. Missing, managed, malformed, non-S3, foreign-context, or unsucceeded output
@@ -1097,7 +1101,8 @@ fresh context validation and same-name credential-account limitations.
 ### 6.7. Inspect, copy, filter, and sort loaded result cells
 
 1. After a successful query, press `Tab`, then `3` (or click the Results tab).
-   After a History selection, press `3`.
+   After a History selection, Tab to the open-results button (`↗`) and press
+   Enter, or click it. `3` alone does not load its rows.
    Use arrow keys to select a row and column, including either column when
    labels are duplicated. Press Enter or click the current cell to select it. This includes the first cell or a result containing only one cell.
 2. Press `Alt+Enter` to read the full original value. Scroll the read-only
@@ -1219,10 +1224,11 @@ The snapshot ID must be a non-negative integer present in the visible snapshot
 page. Switching to another metadata tab clears the actionable snapshot
 selection. As with an ordinary table handoff, generated SQL remains unexecuted until `Ctrl+Enter`. Review the catalog, database, table, workgroup, snapshot ID, and expected scan before running it.
 
-After a successful customer-S3 execution, **Open Athena result in S3**
-authoritatively reloads the execution and reveals its exact CSV artifact under
-the same connection name and region. Athena managed results have no customer
-S3 artifact, so the command remains on Athena.
+After a successful customer-S3 execution, open Results (`3`), then choose
+**Open Athena result in S3**. It authoritatively reloads the execution and
+reveals its exact CSV artifact under the same connection name and region.
+Athena managed results have no customer S3 artifact, so the command remains on
+Athena.
 
 ### 7.3. Demo journey and limitations
 
@@ -1232,8 +1238,9 @@ Launch `aws-tui --demo` and follow this no-network path:
 2. Inspect its metadata tabs, choose snapshot `4201`, and press `Shift+V`.
 3. Confirm Athena contains `FOR VERSION AS OF 4201` and has not started an
    execution.
-4. Press `Ctrl+Enter`, inspect the two profile-specific result rows, then open
-   the generated CSV in S3.
+4. Press `Ctrl+Enter`, then `Tab` and `3` to open Results. Inspect the two
+   profile-specific result rows. Then choose **Open Athena result in S3** from
+   the command palette to open the generated CSV in S3.
 5. Use `Shift+S` to compare the disjoint `demo-prod` data. On `demo-shared`,
    Glue Crawlers (`3`) shows a scoped access-denied state, and Athena queries
    run on the `shared-insights` workgroup.

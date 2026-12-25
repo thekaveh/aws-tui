@@ -16,7 +16,7 @@ cd aws-tui
 uv run pytest                    # default non-Docker suite
 uv run pytest tests/unit         # unit-only fast path
 uv run pytest tests/unit tests/integration --cov=aws_tui --cov-report=term-missing
-./scripts/dev.sh                 # launch with Textual dev tools (live-reload .tcss)
+./scripts/dev.sh                 # launch with Textual dev tools (devtools console; restart to pick up .tcss edits)
 ```
 
 ## 2. Layout
@@ -26,7 +26,7 @@ layer that it may import; see [docs/architecture.md](docs/architecture.md):
 
 ```
 View (Textual)   →  ViewModel (VMx)  →  Domain ops  →  Infrastructure
-Service plugins  →  ViewModel (VMx)
+Service plugins  →  ViewModel (VMx), Domain ops
 ```
 
 `scripts/check-layers.sh` parses imports with `ast`, resolves relative imports, and rejects any forbidden edge.
