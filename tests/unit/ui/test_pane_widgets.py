@@ -27,7 +27,7 @@ from aws_tui.ui.widgets.pane import _BODY_REFRESH_PROPS, EntryRow, Pane
 from aws_tui.vm._observable import ObserverSafeSubject
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM, FocusedPane
 from aws_tui.vm.file_manager.entry_vm import EntryVM
-from aws_tui.vm.file_manager.pane_vm import PaneVM
+from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
 from tests.helpers import (
     DATA_CONTROL_SEQUENCES,
     DATA_CONTROL_SEQUENCES_SHOWN,
@@ -222,7 +222,9 @@ async def test_pane_reconciles_viewmodel_change_between_compose_and_mount() -> N
 
 @pytest.mark.asyncio
 async def test_pane_renders_loading_placeholder_for_state() -> None:
-    """Asserts the empty-state placeholder lands when the pane has no entries."""
+    """The pane swaps its placeholder for 'loading...' when its view model
+    enters LOADING. The pane starts EMPTY, so the test first waits for the
+    empty placeholder and then proves the swap."""
     hub: MessageHub[Message] = MessageHub()
     dispatcher = NULL_DISPATCHER
     fs = InMemoryFS()  # empty
@@ -244,6 +246,12 @@ async def test_pane_renders_loading_placeholder_for_state() -> None:
             # No rows; instead, a placeholder.
             rows = app.query(EntryRow)
             assert len(rows) == 0
+
+            vm._set_state(PaneState.LOADING)
+            await wait_until(
+                lambda: [str(p.render()) for p in app.query(".pane-placeholder")] == ["loading..."],
+                what="loading placeholder replaced the empty one",
+            )
     finally:
         vm.dispose()
         hub.dispose()

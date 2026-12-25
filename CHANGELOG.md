@@ -45,6 +45,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Maintenance: the guides now say that Query and History detail both show reused-result state, how to load History rows and reach `demo-shared`, how the Glue comparison pages its listings and how `Tab` replaces `Ctrl+1` / `Ctrl+2`, what S3 version listing counts, that an S3 rename keeps storage class and encryption, which repository holds the Homebrew switch, and that the docs checks need Cairo. The CI and pyproject comments now describe every pre-commit hook and the services layer rule correctly.
 - Maintenance: the guides now draw the layer arrows the layer check enforces, keep the wiki deploy key outside the checkout, name the ledger section with the current pins, show what a Settings save writes, say what fails for folder copies on native Windows, describe the Settings form and config-file checks separately, give the DuckDB extra for a bootstrapped checkout, and say that closing History or Recovery cancels its retry.
 - Maintenance: the EMR master-detail and source-switch tests assert the exact run and application, the file-pane error test checks what the pane shows, and the hero renderer tests run from any folder.
+- Maintenance: the EMPTY pane guard checks the placeholder itself, not the footer summary, and the LOADING placeholder test puts the pane in the loading state.
 
 ### Removed
 

@@ -86,7 +86,16 @@ def _assert_snapshot_has(stem: str, needles: list[str]) -> None:
 
 @pytest.mark.parametrize("theme", THEMES)
 def test_pane_empty_renders_empty_label(theme: str) -> None:
+    """The EMPTY placeholder itself says 'empty', not only the footer.
+
+    The footer summary also reads 'empty', so one match passes when the
+    placeholder is blank. The golden must carry the word twice.
+    """
     _assert_snapshot_has(f"test_pane_empty[{theme}]", ["empty"])
+    svg = (_SNAPSHOT_DIR / f"test_pane_empty[{theme}].raw").read_text()
+    assert svg.count(">empty<") >= 2, (
+        "only the footer summary says 'empty'; the EMPTY placeholder is blank"
+    )
 
 
 @pytest.mark.parametrize("theme", THEMES)
