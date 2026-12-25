@@ -26,6 +26,7 @@ from vmx import (
     PropertyChangedMessage,
 )
 
+from aws_tui.domain.byte_units import format_binary_bytes
 from aws_tui.domain.filesystem import EntryKind, FileEntry
 from aws_tui.vm._observable import ObserverSafeSubject, send_value_free
 
@@ -36,15 +37,7 @@ def format_byte_count(size: int) -> str:
     A value that rounds to the next unit rolls over, so 1023.96 K prints as "1.0 M". The last unit
     is E, so no size in a 64-bit count runs past the label.
     """
-    if size < 1024:
-        return f"{size} B"
-    value = float(size)
-    for unit in ("K", "M", "G", "T", "P", "E"):
-        value /= 1024.0
-        # Compare the displayed value: 1023.96 would print as "1024.0 K" otherwise.
-        if round(value, 1) < 1024.0:
-            return f"{value:.1f} {unit}"
-    return f"{value:.1f} E"
+    return format_binary_bytes(size, ("K", "M", "G", "T", "P", "E"))
 
 
 def _format_size(size: int | None, kind: EntryKind) -> str:

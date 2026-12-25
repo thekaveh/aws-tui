@@ -224,7 +224,7 @@ class TransferHistoryVM:
         pending = self.runtime.begins_pending
         async with self._metadata_lock:
             await self._restore_interrupted_overwrites()
-            records = await self.runtime.disk.call(self._journal.load_history)
+            records = await self.runtime.disk.call_unreported(self._journal.load_history)
         return tuple(
             record
             for record in self._visible(records)
@@ -234,7 +234,9 @@ class TransferHistoryVM:
     async def _restore_interrupted_overwrites(self) -> None:
         """Put back originals that a killed overwrite left aside; never fails the load."""
         try:
-            outcomes = await self.runtime.disk.call(restore_interrupted_overwrites, self._journal)
+            outcomes = await self.runtime.disk.call_unreported(
+                restore_interrupted_overwrites, self._journal
+            )
         except Exception:
             _LOGGER.warning("Interrupted overwrites could not be checked.", exc_info=True)
             return
@@ -287,7 +289,7 @@ class TransferHistoryVM:
             excluded = frozenset(self.runtime.owned_ids)
             interrupted_kept = self.runtime.begins_pending
             try:
-                await self.runtime.disk.call(
+                await self.runtime.disk.call_unreported(
                     self._journal.clear_history,
                     exclude_ids=excluded,
                     exclude_interrupted=interrupted_kept,

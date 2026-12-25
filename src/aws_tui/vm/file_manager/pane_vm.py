@@ -396,6 +396,9 @@ class PaneVM(IsolatedComponentVM):
         self._error_text: str | None = None
         self._listing_notice: str | None = None
         self._reload_generation: int = 0
+        # Refreshes after operations run one at a time. A second refresh that
+        # replaced a loading one would save the marks that reload had cleared.
+        self._mutation_refresh_lock = asyncio.Lock()
         self._listing_request: _ListingRequest | None = None
         # A newer load or reload cancels the older listing call. The resource
         # sends nothing to the shared hub.
@@ -1223,29 +1226,34 @@ class PaneVM(IsolatedComponentVM):
             return not self._disposed and self._provider is provider and self._path == base
 
         async def refresh() -> None:
+            async with self._mutation_refresh_lock:
+                await reload_and_restore()
+
+        async def reload_and_restore() -> None:
             if not current():
                 return
             cursor = self.selected_entry
             cursor_name = cursor.entry.name if cursor is not None else None
             renamed_cursor = renamed is not None and cursor is renamed[0]
+            renamed_from = renamed[0].entry.name if renamed is not None else None
             marks = {entry.entry.name for entry in self._entries if entry.is_marked}
-            if renamed is not None and renamed[0].is_marked:
-                # A marked entry that was renamed keeps its mark under its new name.
-                marks.discard(renamed[0].entry.name)
-                marks.add(renamed[1])
             generation = self._reload_generation + 1
             await self._reload()
             if not current() or self._reload_generation != generation:
                 return
+            if renamed is not None and not any(
+                entry.entry.name == renamed_from for entry in self._entries
+            ):
+                # The rename happened, at least in part: the mark and cursor
+                # follow the entry to its new name.
+                if renamed_from in marks:
+                    marks.discard(renamed_from)
+                    marks.add(renamed[1])
+                if renamed_cursor:
+                    cursor_name = renamed[1]
             self.set_marked_entries(
                 (entry for entry in self._entries if entry.entry.name in marks), marked=True
             )
-            if (
-                renamed_cursor
-                and renamed is not None
-                and not any(entry.entry.name == cursor_name for entry in self._entries)
-            ):
-                cursor_name = renamed[1]
             index = next(
                 (
                     i

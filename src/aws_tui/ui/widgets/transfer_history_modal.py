@@ -247,6 +247,9 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             else None
         )
         self._refresh_details()
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
         state = self.vm.load_state
         status = (
             "Loading transfer history…"
@@ -339,7 +342,9 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
         # The outcome toast is under this dialog, so the status line repeats it.
         if not self._history_closed and self.is_mounted:
             self._feedback = status_line(channel, "Details")
-            self._refresh_records()
+            # Only the status changes: a full refresh reloads the details text,
+            # which moves it back to the top and drops its selection.
+            self._refresh_status()
 
     async def _decide_conflict(self, plan: RetryPlan) -> ConflictResolution | None:
         if self._history_closed:

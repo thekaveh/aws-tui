@@ -1566,6 +1566,50 @@ async def test_a_lost_record_under_cancellation_is_reported_by_the_runtime(tmp_p
         dual.dispose()
 
 
+@pytest.mark.parametrize("call", ["read", "restore", "clear"])
+async def test_a_failed_history_call_under_cancellation_does_not_report_a_lost_record(
+    tmp_path, monkeypatch, call
+) -> None:
+    """A cancelled read, restore or clear that then failed set the history save warning.
+
+    Nothing was written, but "Transfer history could not be saved." stayed until a full Clear
+    history.
+    """
+    import contextlib
+
+    from aws_tui.vm.file_manager import transfer_history_vm
+
+    vm, dual, *_rest = await history_case(tmp_path)
+    runtime = dual.transfer_runtime
+    started, release = threading.Event(), threading.Event()
+
+    def failing(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    if call == "read":
+        monkeypatch.setattr(dual._journal, "load_history", failing)
+    elif call == "restore":
+        monkeypatch.setattr(transfer_history_vm, "restore_interrupted_overwrites", failing)
+    else:
+        monkeypatch.setattr(dual._journal, "clear_history", failing)
+    operation = asyncio.create_task(vm.clear() if call == "clear" else vm.load())
+    try:
+        await asyncio.to_thread(started.wait, 5)
+        operation.cancel()
+        release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await operation
+        await wait_until(lambda: not runtime.disk.tasks, what="failed disk call ended")
+
+        assert runtime.error_text is None
+    finally:
+        release.set()
+        await vm.shutdown()
+        dual.dispose()
+
+
 async def test_no_live_label_is_dropped_when_every_remembered_label_is_live(tmp_path) -> None:
     """Eviction stops when no remembered label belongs to a released transfer. Past the cap, the
     labels of running transfers all stay: dropping one would lose its direction.

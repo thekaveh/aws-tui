@@ -367,6 +367,35 @@ async def test_copy_details_outcome_shows_in_the_history_status_line(tmp_path, m
         )
 
 
+async def test_copy_details_keeps_the_details_scroll_position_and_selection(tmp_path):
+    """Showing the copy outcome reloaded the whole list and the details text.
+
+    The details went back to the top and lost their selection, so the user lost the place
+    they had just copied from.
+    """
+    from textual.widgets.text_area import Selection
+
+    from tests.helpers import wait_for_queued_callbacks
+
+    app, _, _, _, _ = history_app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = await open_history(app, pilot)
+        details = modal.query_one("#transfer-history-details")
+        status = modal.query_one("#history-status")
+        end = details.document.end
+        details.selection = Selection((end[0] - 1, 0), end)
+        await wait_until(lambda: details.scroll_y > 0, what="details scrolled to the end")
+        scroll_y, selection = details.scroll_y, details.selection
+        await pilot.click("#history-copy-details")
+        await wait_until(
+            lambda: str(status.content).startswith("Details copied"), what="dialog copy outcome"
+        )
+        await wait_for_queued_callbacks(details)
+
+        assert details.selection == selection
+        assert details.scroll_y == scroll_y
+
+
 async def ordinary_copy(app, pilot, source, destination):
     from aws_tui.domain.local_fs import LocalFS
     from aws_tui.vm.credential_recovery import connection_history_identity
@@ -811,6 +840,48 @@ async def test_clear_disk_started_before_modal_close_is_drained_by_shutdown(tmp_
         assert (source / NAME).read_bytes() == b"payload"
         assert not list(destination.iterdir())
         assert app._shutdown_errors == ()
+
+
+async def test_a_failed_endpoint_lookup_under_cancellation_does_not_report_a_lost_record(
+    tmp_path, monkeypatch
+):
+    """A cancelled recovery endpoint lookup that then failed set the history save warning.
+
+    The lookup writes no record, but "Transfer history could not be saved." stayed until a full
+    Clear history.
+    """
+    import asyncio
+
+    from aws_tui.composition import build_app_context
+    from aws_tui.domain.local_fs import LocalFS
+    from aws_tui.vm.credential_recovery import connection_history_identity
+
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    vm = ctx.transfer_history_vm
+    started, release = threading.Event(), threading.Event()
+
+    def failing_provider():
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    monkeypatch.setattr(ctx.registry.get("s3"), "build_local_provider", failing_provider)
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    lookup = asyncio.create_task(vm._resolve_endpoint(identity))
+    try:
+        await asyncio.to_thread(started.wait, 5)
+        lookup.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await lookup
+
+        assert vm.runtime.error_text is None
+    finally:
+        release.set()
+        await vm.shutdown()
+        ctx.table_clipboard_vm.dispose()
+        ctx.focus_coordinator.dispose()
+        ctx.root_vm.dispose()
 
 
 async def test_active_overlay_history_preserves_copy_then_cancel_chip_stops_it(

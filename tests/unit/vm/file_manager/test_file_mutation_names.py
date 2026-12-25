@@ -236,6 +236,119 @@ async def test_refused_rename_preserves_original_cursor(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_rename_to_an_existing_name_keeps_the_mark_on_the_original_entry():
+    """The refresh moved the mark to the new name before it knew the rename happened.
+
+    A rename refused because the name exists left the files unchanged but marked the
+    other file, so the next operation acted on an entry the user had not marked.
+    """
+    from aws_tui.domain.filesystem import ConflictError
+
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    target = next(row for row in pane.entries if row.name == "a.txt")
+    pane.set_marked_entries((target,), marked=True)
+    try:
+        with pytest.raises(ConflictError):
+            await pane.rename_entry(target, "c.json")
+        assert [row.name for row in pane.marked_entries] == ["a.txt"]
+    finally:
+        pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_rename_keeps_the_mark_on_the_original_entry(monkeypatch):
+    """A refused rename to a new name dropped the mark of the entry it did not rename."""
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    target = next(row for row in pane.entries if row.name == "a.txt")
+    pane.set_marked_entries((target,), marked=True)
+
+    async def refused(source, destination):
+        raise ProviderError("controlled refusal")
+
+    monkeypatch.setattr(fs, "rename", refused)
+    try:
+        with pytest.raises(ProviderError, match="controlled refusal"):
+            await pane.rename_entry(target, "renamed.txt")
+        assert [row.name for row in pane.marked_entries] == ["a.txt"]
+    finally:
+        pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_overlapping_refreshes_after_operations_keep_the_pane_marks(monkeypatch):
+    """A second refresh that started while the first one loaded lost the marks.
+
+    The first refresh cleared the marks when its reload began. The second one
+    then saved an empty set and replaced the first, which returned without
+    restoring them.
+    """
+    import asyncio
+
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    marked = next(row for row in pane.entries if row.name == "c.json")
+    pane.set_marked_entries((marked,), marked=True)
+    pane.move_cursor_to(
+        next(i for i, row in enumerate(pane.filtered_entries) if row.name == "c.json")
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_list = fs.list
+
+    async def held(path):
+        entered.set()
+        await release.wait()
+        return await original_list(path)
+
+    monkeypatch.setattr(fs, "list", held)
+    first = asyncio.create_task(pane.refresh_after_mutation(fs, pane.path))
+    await entered.wait()
+    second = asyncio.create_task(pane.refresh_after_mutation(fs, pane.path))
+    try:
+        assert not first.done()
+        release.set()
+        await asyncio.gather(first, second)
+        assert [row.name for row in pane.marked_entries] == ["c.json"]
+        assert pane.selected_entry.name == "c.json"
+    finally:
+        release.set()
+        await asyncio.gather(first, second, return_exceptions=True)
+        pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_plain_refresh_during_an_operation_refresh_still_drops_the_marks(monkeypatch):
+    """Only a later refresh after an operation takes over the marks; a plain refresh drops them."""
+    import asyncio
+
+    fs = await _seed_fs()
+    pane = await _make_pane(fs)
+    marked = next(row for row in pane.entries if row.name == "c.json")
+    pane.set_marked_entries((marked,), marked=True)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_list = fs.list
+
+    async def held(path):
+        entered.set()
+        await release.wait()
+        return await original_list(path)
+
+    monkeypatch.setattr(fs, "list", held)
+    operation = asyncio.create_task(pane.refresh_after_mutation(fs, pane.path))
+    await entered.wait()
+    plain = asyncio.create_task(pane.refresh())
+    try:
+        release.set()
+        await asyncio.gather(operation, plain)
+        assert pane.marked_entries == ()
+    finally:
+        release.set()
+        await asyncio.gather(operation, plain, return_exceptions=True)
+        pane.dispose()
+
+
+@pytest.mark.asyncio
 async def test_disposed_pane_cannot_create_folder():
     fs = await _seed_fs()
     pane = await _make_pane(fs)

@@ -57,7 +57,18 @@ class OwnedDiskOperations:
         self._on_failure = on_failure
 
     async def call(self, function: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-        task = asyncio.create_task(asyncio.to_thread(partial(function, *args, **kwargs)))
+        return await self._run(partial(function, *args, **kwargs), report=True)
+
+    async def call_unreported(self, function: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Run like :meth:`call`, but a failure after a cancellation is not reported.
+
+        For calls that save no transfer record: history reads, overwrite restores, endpoint
+        lookups and a history clear, which reports its own failure.
+        """
+        return await self._run(partial(function, *args, **kwargs), report=False)
+
+    async def _run(self, work: Callable[[], T], *, report: bool) -> T:
+        task = asyncio.create_task(asyncio.to_thread(work))
         self.tasks.add(task)
         cancelled = False
         try:
@@ -72,7 +83,7 @@ class OwnedDiskOperations:
                 if task.cancelled() or task.exception() is not None:
                     # The owner was cancelled and the disk call then failed. The cancellation is
                     # what the caller sees, but a lost record is still reported to the user first.
-                    if not task.cancelled() and self._on_failure is not None:
+                    if report and not task.cancelled() and self._on_failure is not None:
                         self._on_failure()
                     raise asyncio.CancelledError
                 raise _DiskCancelled(task.result())
