@@ -76,7 +76,7 @@ def _startup_app(tmp_path: Path, keychain: _Keychain, *, default: str, sources: 
     return app
 
 
-def test_startup_opens_the_default_when_another_sources_keychain_is_locked(
+async def test_startup_opens_the_default_when_another_sources_keychain_is_locked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("AWS_PROFILE", raising=False)
@@ -84,14 +84,14 @@ def test_startup_opens_the_default_when_another_sources_keychain_is_locked(
     keychain = _Keychain(locked={"minio-service"})
     app = _startup_app(tmp_path, keychain, default="work", sources=["minio"])
 
-    chosen = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    chosen = await app._resolve_initial_connection()  # type: ignore[attr-defined]
 
     assert chosen is not None
     assert chosen.name == "work"
     assert keychain.reads == []
 
 
-def test_startup_reads_the_secrets_of_the_chosen_source_only(
+async def test_startup_reads_the_secrets_of_the_chosen_source_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("AWS_PROFILE", raising=False)
@@ -99,14 +99,14 @@ def test_startup_reads_the_secrets_of_the_chosen_source_only(
     keychain = _Keychain(locked={"ceph-service"})
     app = _startup_app(tmp_path, keychain, default="minio", sources=["minio", "ceph"])
 
-    chosen = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    chosen = await app._resolve_initial_connection()  # type: ignore[attr-defined]
 
     assert chosen is not None
     assert (chosen.name, chosen.access_key_id) == ("minio", "minio-id")
     assert set(keychain.reads) == {"minio-service"}
 
 
-def test_startup_falls_back_to_setup_when_the_chosen_sources_secrets_fail(
+async def test_startup_falls_back_to_setup_when_the_chosen_sources_secrets_fail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("AWS_PROFILE", raising=False)
@@ -114,7 +114,33 @@ def test_startup_falls_back_to_setup_when_the_chosen_sources_secrets_fail(
     keychain = _Keychain(locked={"minio-service"})
     app = _startup_app(tmp_path, keychain, default="minio", sources=["minio"])
 
-    assert app._resolve_initial_connection() is None  # type: ignore[attr-defined]
+    assert await app._resolve_initial_connection() is None  # type: ignore[attr-defined]
+
+
+async def test_startup_reads_the_default_sources_keys_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """on_mount read the default source's keys on the event loop, so a slow keychain froze the app."""
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
+    keychain = _Keychain()
+    app = _startup_app(tmp_path, keychain, default="minio", sources=["minio"])
+    booted: list[object] = []
+
+    async def record_boot(self: AwsTuiApp, *, initial_conn: object) -> None:
+        booted.append(initial_conn)
+
+    monkeypatch.setattr(AwsTuiApp, "_initial_mount_worker", record_boot)
+    try:
+        async with app.run_test(size=(120, 40)):
+            await wait_until(lambda: booted, what="the boot chain to start")
+    finally:
+        app._app_ctx.root_vm.dispose()
+        app._app_ctx.log_sink.close()
+
+    assert [(c.name, c.access_key_id) for c in booted] == [("minio", "minio-id")]  # type: ignore[attr-defined]
+    assert keychain.on_main_thread
+    assert not any(keychain.on_main_thread)
 
 
 @pytest.mark.asyncio
@@ -125,7 +151,7 @@ async def test_boot_chain_lists_without_secrets_and_reads_each_candidate_off_the
     monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
     keychain = _Keychain(locked={"ceph-service"})
     app = _startup_app(tmp_path, keychain, default="work", sources=["minio", "ceph"])
-    initial = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    initial = await app._resolve_initial_connection()  # type: ignore[attr-defined]
     assert initial is not None
 
     chain = app._build_attempt_chain(initial)  # type: ignore[attr-defined]

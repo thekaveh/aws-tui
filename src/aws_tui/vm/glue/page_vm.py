@@ -6,6 +6,7 @@ from typing import Any, Literal, TypeAlias
 from vmx import ConstructionStatus, Dispatcher, Message, MessageHub, PropertyChangedMessage
 
 from aws_tui.domain.data_catalog import TableRef
+from aws_tui.domain.s3_uri import parse_s3_uri
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.infra.duckdb import DuckDbPort
 from aws_tui.vm._component import IsolatedComponentVM
@@ -345,9 +346,21 @@ class GluePageVM(IsolatedComponentVM):
         *,
         preferred_pane: Literal["left", "right"] = "left",
     ) -> bool:
-        if not self._is_alive():
+        # Jobs and Crawlers hide the catalog table, so its location is not the user's choice.
+        if not self._is_alive() or self._active_view != "catalog":
             return False
         return self.catalog.open_s3_location(preferred_pane=preferred_pane)
+
+    @property
+    def can_open_s3_location(self) -> bool:
+        detail = self.catalog.table_detail
+        location = detail.storage.location if detail is not None else None
+        return (
+            self._is_alive()
+            and self._active_view == "catalog"
+            and location is not None
+            and parse_s3_uri(location) is not None
+        )
 
     def query_in_athena(self, *, table_name: str | None = None) -> bool:
         if not self.can_query_in_athena:

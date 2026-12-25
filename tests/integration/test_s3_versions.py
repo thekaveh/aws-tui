@@ -146,6 +146,39 @@ async def test_new_key_recovery_confirmation_and_expiry(app_context_factory, inv
             assert (await fs.stat(PathRef(("bucket", "prefix", "a.txt")))).size == 7
 
 
+@pytest.mark.parametrize(
+    ("action", "value", "reason"),
+    [
+        ("download", "a/b", "Enter one local filename in the destination pane directory"),
+        ("recover", "x//y", "Recovery key must not contain empty, '.' or '..' segments"),
+    ],
+)
+async def test_a_refused_version_transfer_says_why_in_the_browser(
+    app_context_factory, action, value, reason
+):
+    """The reason went only to a toast, which the opaque version browser covers."""
+    from aws_tui.ui.widgets.s3_versions import VersionDestinationModal
+
+    app, _fs, ctx = await make_app(app_context_factory)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await select_file(app, pilot)
+        modal = await open_browser(app, pilot)
+        await pilot.press("down")
+        await choose_button(app, pilot, action)
+        await wait_until(
+            lambda: isinstance(app.screen, VersionDestinationModal), what="destination entry"
+        )
+        app.screen.query_one("#s3-version-destination", Input).value = value
+        await pilot.press("enter")
+        await wait_until(lambda: app.screen is modal, what="back in the version browser")
+        status = modal.query_one(".versions-status")
+        await wait_until(lambda: str(status.render()) == reason, what="the reason in the browser")
+        assert reason in [
+            toast.model.text.split("Transfer:[/] ")[-1]
+            for toast in ctx.root_vm.chrome.toast_stack.toasts
+        ]
+
+
 @pytest.mark.parametrize("stage", ["destination", "confirmation"])
 async def test_source_change_while_covered_retires_browser_without_dismissing_confirmation(
     app_context_factory, stage

@@ -1023,6 +1023,61 @@ async def test_first_click_on_the_other_panes_cursor_row_only_switches_focus(
 
 
 @pytest.mark.asyncio
+async def test_clicking_the_other_panes_header_moves_textual_focus_with_the_pane(
+    tmp_path: Path,
+) -> None:
+    """The VM switched panes but Textual focus stayed in the other pane's body.
+
+    Space, c and the other pane keys follow Textual focus first, so they acted
+    on the pane the user had just left.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    left = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="left")
+    right = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="right")
+    dual = DualPaneVM(
+        left=left,
+        right=right,
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        transfer_journal=TransferJournal(base_dir=tmp_path / "journal"),
+    )
+    dual.construct()
+    await dual.setup()
+    try:
+
+        class _App(App[None]):
+            def compose(self) -> ComposeResult:
+                yield DualPane(dual, hub=hub)
+
+        app = _App()
+        async with app.run_test(size=(120, 40)) as pilot:
+            left_pane = app.query_one("#pane-left", Pane)
+            right_pane = app.query_one("#pane-right", Pane)
+            await wait_until(
+                lambda: (
+                    len(left_pane.query(EntryRow)) == len(left.filtered_entries)
+                    and all(r.is_mounted and r.size.width > 0 for r in left_pane.query(EntryRow))
+                ),
+                what="left pane entry rows mounted and laid out",
+            )
+            assert await pilot.click(left_pane.query(EntryRow)[1])
+            await wait_until(
+                lambda: app.focused is not None and left_pane in app.focused.ancestors,
+                what="Textual focus in the left pane body",
+            )
+
+            assert await pilot.click(right_pane.query_one(".column-header"))
+            await wait_until(lambda: dual.focused is FocusedPane.RIGHT, what="right pane focus")
+            await wait_until(
+                lambda: app.focused is not None and right_pane in app.focused.ancestors,
+                what="Textual focus in the right pane",
+            )
+    finally:
+        dual.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
 async def test_the_view_layer_binds_per_view_model_and_never_to_the_hub() -> None:
     """The pane's hub fan-out must not scale with the number of rows — and,
     now that the pane binds too, must not exist at all.

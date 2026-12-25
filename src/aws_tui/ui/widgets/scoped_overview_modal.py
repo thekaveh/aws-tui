@@ -182,6 +182,10 @@ class ScopedOverviewModal(DeferredWorkerMixin, ModalScreen[OverviewEntry | None]
         ):
             disabled = disabled or (self.vm.closed and key != "close")
             button = self.query_one(f"#overview-{key}", ModalButton)
+            if disabled and self.focused is button:
+                # Otherwise Textual moves focus to the next action, and the next
+                # Enter presses a button the user did not choose.
+                self.query_one(OptionList).focus()
             button.disabled, button.can_focus = disabled, not disabled
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:

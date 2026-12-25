@@ -1408,42 +1408,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._run_lifecycle_worker(self._explicit_mount_worker, group="content-mount")
             return
 
-        initial_conn = self._resolve_initial_connection()
-        if initial_conn is not None:
-            try:
-                auth_state = ctx.aws_session.probe_token(initial_conn).state
-            except Exception as exc:
-                ctx.log_sink.error(
-                    "app.initial_probe.failed",
-                    name=initial_conn.name,
-                    error=str(exc),
-                    error_type=type(exc).__name__,
-                )
-                auth_state = TokenState.MISSING
-            await self.service_navigation.switch_connection(ctx.root_vm, initial_conn, auth_state)
-            # Run the initial DualPane build in a background worker
-            # so on_mount returns immediately and Textual paints the
-            # chrome (banner, nav rail, hint legend, etc.) without
-            # waiting for boto3 — see the worker docstring for the
-            # blank-screen-on-launch history.
-            #
-            # AWS+EXPIRED is NOT routed to a special "auth required"
-            # placeholder anymore (PR #55 originally did that). User
-            # feedback after PR #59: an error-message-instead-of-panes
-            # is a worse UX than panes-with-graceful-fallback. The
-            # worker checks the auth state itself and, when EXPIRED,
-            # skips the S3 build entirely (which would otherwise
-            # block 15s on boto3 trying to refresh the SSO token) and
-            # builds a LocalFS-only DualPane directly with a toast
-            # telling the user how to recover.
-            self._boot_in_flight = True
-            self._run_lifecycle_worker(
-                partial(self._initial_mount_worker, initial_conn=initial_conn),
-                group="content-mount",
-            )
-        else:
-            await self._mount_no_connection_placeholder()
-            self._request_first_run_discovery()
+        # Choose the first source in the content-mount worker: its keys can come from the
+        # keychain, and a locked keychain or an unlock prompt blocks that read. on_mount
+        # returns at once and Textual paints the chrome (banner, nav rail, hint legend).
+        self._boot_in_flight = True
+        self._run_lifecycle_worker(
+            partial(self._default_mount_worker, boot_screen=self.screen),
+            group="content-mount",
+        )
 
         if ctx.demo:
             self.call_after_refresh(self._focus_demo_launch_nav)
@@ -1456,7 +1428,28 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 subject="Source",
                 message="Demo mode active — AWS data resets; local pane is real",
             )
-        else:
+
+    async def _default_mount_worker(self, *, boot_screen: object) -> None:
+        """Choose the first source off the event loop, then boot it or mount setup."""
+        ctx = self._app_ctx
+        initial_conn = await self._resolve_initial_connection()
+        if initial_conn is None:
+            self._boot_in_flight = False
+            await self._mount_no_connection_placeholder()
+            self._request_first_run_discovery()
+            return
+        try:
+            auth_state = ctx.aws_session.probe_token(initial_conn).state
+        except Exception as exc:
+            ctx.log_sink.error(
+                "app.initial_probe.failed",
+                name=initial_conn.name,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            auth_state = TokenState.MISSING
+        await self.service_navigation.switch_connection(ctx.root_vm, initial_conn, auth_state)
+        if not ctx.demo:
             # Drop Textual's automatic first-focus pass. By default Textual
             # focuses the first focusable widget on mount, which on the S3
             # screen is the NavMenu's services OptionList — the user then
@@ -1466,8 +1459,21 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             # (``_UnfocusedMixin``); deferred via ``call_after_refresh`` so
             # it runs AFTER Textual's first focus pass instead of being
             # silently undone by it.
-            if initial_conn is not None:
-                self.call_after_refresh(partial(self._drop_initial_focus, self.screen))
+            self.call_after_refresh(partial(self._drop_initial_focus, boot_screen))
+        # The DualPane build runs in this worker so Textual paints the
+        # chrome without waiting for boto3 — see the worker docstring for
+        # the blank-screen-on-launch history.
+        #
+        # AWS+EXPIRED is NOT routed to a special "auth required"
+        # placeholder anymore (PR #55 originally did that). User
+        # feedback after PR #59: an error-message-instead-of-panes
+        # is a worse UX than panes-with-graceful-fallback. The
+        # worker checks the auth state itself and, when EXPIRED,
+        # skips the S3 build entirely (which would otherwise
+        # block 15s on boto3 trying to refresh the SSO token) and
+        # builds a LocalFS-only DualPane directly with a toast
+        # telling the user how to recover.
+        await self._initial_mount_worker(initial_conn=initial_conn)
 
     def _drop_initial_focus(self, boot_screen: object) -> None:
         """Clear Textual's automatic first-focus pass — but only if the
@@ -2188,7 +2194,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             fallback_name=fallback_name,
         )
 
-    def _resolve_initial_connection(self) -> Connection | None:
+    async def _resolve_initial_connection(self) -> Connection | None:
         """Pick the initial connection in this order:
 
         1. ``[defaults].connection`` from config.toml, if it resolves.
@@ -2256,7 +2262,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if initial_conn is None or initial_conn.kind != "s3-compatible":
             return initial_conn
         try:
-            return ctx.connection_resolver.resolve_selected(initial_conn.name)
+            # Off the event loop: a locked keychain or an unlock prompt blocks this read.
+            return await asyncio.to_thread(
+                ctx.connection_resolver.resolve_selected, initial_conn.name
+            )
         except Exception as exc:
             ctx.log_sink.error(
                 "app.initial_connection.secrets_failed",
@@ -4010,11 +4019,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 exit_on_error=False,
             )
         except Exception as error:
-            notifications.error(
-                ctx.root_vm.chrome.toast_stack,
-                subject="Transfer",
-                message=redact_text(str(error)) or "Historical transfer unavailable",
-            )
+            message = redact_text(str(error)) or "Historical transfer unavailable"
+            # The opaque browser covers the toast, so its status line says it too.
+            screen.vm.report_transfer_error(message)
+            notifications.error(ctx.root_vm.chrome.toast_stack, subject="Transfer", message=message)
         finally:
             self._confirmation_pending = False
 
@@ -4310,7 +4318,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ("glue.time_travel_in_athena", glue.vm.can_time_travel_in_athena),
                 (
                     "glue.iceberg_info",
-                    any(view.info_available for view in glue.query(GlueIcebergView)),
+                    glue.vm.active_view == "catalog"
+                    and any(view.info_available for view in glue.query(GlueIcebergView)),
                 ),
                 ("glue.load_more", glue.can_load_more(focused_ids=focused_ids)),
             ):
@@ -4517,14 +4526,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not (result_location or history_location):
                 reasons["athena.open_result_location"] = "selection_required"
         glue = self._glue_page()
-        if glue is not None:
-            glue_detail = glue.vm.catalog.table_detail
-            if (
-                not glue.vm.actions_available
-                or glue_detail is None
-                or parse_s3_uri(glue_detail.storage.location) is None
-            ):
-                reasons["glue.open_s3_location"] = "selection_required"
+        if glue is not None and not glue.vm.can_open_s3_location:
+            reasons["glue.open_s3_location"] = "selection_required"
         emr = self._emr_page()
         if emr is not None:
             if emr.vm.dashboard_target() is None or emr.vm.dashboards.busy:
@@ -7422,7 +7425,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         page = self._glue_page()
         if page is None:
             return
-        if not page.vm.actions_available:
+        # Off Catalog the selected table is hidden: there is nothing to open or report.
+        if not page.vm.actions_available or page.vm.active_view != "catalog":
             return
         if page.vm.open_s3_location():
             return
@@ -7540,7 +7544,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def action_glue_iceberg_info(self) -> None:
         self.record_action("glue.iceberg_info")
         page = self._glue_page()
-        if page is not None and page.vm.actions_available:
+        if page is not None and page.vm.actions_available and page.vm.active_view == "catalog":
             page.query_one(GlueIcebergView).show_info()
 
     async def action_time_travel_glue_table_in_athena(self) -> None:

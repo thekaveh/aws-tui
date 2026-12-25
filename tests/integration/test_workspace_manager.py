@@ -192,6 +192,51 @@ async def test_a_save_whose_reread_fails_says_so_in_the_dialog(tmp_path, monkeyp
         ctx.log_sink.close()
 
 
+@pytest.mark.asyncio
+async def test_save_moves_focus_to_the_name_field_while_it_writes(tmp_path, monkeypatch):
+    """Save disabled itself and Textual moved focus to Close.
+
+    The next Enter then closed the dialog and cancelled the pending write.
+    """
+    import threading
+
+    app, ctx = make_workspace_app(tmp_path, monkeypatch)
+    store = WorkspaceStore(path=ctx.config_store.path.parent / "workspaces.json")
+    entered, release = threading.Event(), threading.Event()
+    original_save = WorkspaceStore.save
+
+    def held_save(self, *args, **kwargs):
+        entered.set()
+        release.wait(10)
+        return original_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkspaceStore, "save", held_save)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await drain_workers(app)
+            await open_manager(app, pilot)
+            await focus_with_tabs(app, pilot, "workspace-name")
+            await pilot.press(*"Daily")
+            await focus_with_tabs(app, pilot, "workspace-save")
+            await pilot.press("enter")
+            await wait_until(entered.is_set, what="the save to start its write")
+            name = app.screen.query_one("#workspace-name")
+            await wait_until(lambda: app.focused is name, what="focus on the name field")
+            await pilot.press("enter")
+            release.set()
+            await drain_workers(app)
+            assert [row.name for row in store.list()] == ["Daily"]
+            await wait_until(
+                lambda: str(app.screen.query_one("#workspace-status").render()) == "Saved.",
+                what="save status in the open dialog",
+            )
+            assert len(app.screen_stack) == 2
+    finally:
+        release.set()
+        ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 @pytest.mark.asyncio
 async def test_keyboard_add_rename_delete_bookmark_preserves_parent_and_other_workspace(

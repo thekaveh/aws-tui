@@ -171,6 +171,10 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
             )
             if self.vm.read_only and identity in {"save", "rename", "delete", "bookmark"}:
                 disabled = True
+            if disabled and identity != "close" and self.focused is button:
+                # Otherwise Textual moves focus to Close, and the next Enter
+                # closes the dialog and cancels the pending write.
+                self.query_one(Input).focus()
             button.disabled = disabled if identity != "close" else False
             button.can_focus = not button.disabled
         status = self._feedback or self.vm.error_text

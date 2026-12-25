@@ -690,6 +690,13 @@ class Pane(Widget):
         want = FocusedPane.LEFT if self._vm is dual_vm.left else FocusedPane.RIGHT
         if dual_vm.focused is not want:
             dual_vm.switch_focus_command.execute()
+            # A click on the header or border does not move Textual focus, so it
+            # stayed in the other pane's body, and the pane keys acted there.
+            body = self._body()
+            if body is not None and body.focusable:
+                body.focus(scroll_visible=False)
+            else:
+                self.app.set_focus(None)
 
     def _dual_pane_vm(self) -> DualPaneVM | None:
         """The view model of the enclosing ``DualPane``, or ``None`` outside one."""

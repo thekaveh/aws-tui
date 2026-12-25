@@ -331,6 +331,16 @@ class S3VersionsVM(IsolatedComponentVM):
         )
         return PreparedVersionTransfer(request, generation)
 
+    def report_transfer_error(self, message: str) -> None:
+        """Show why a download or recovery did not start.
+
+        The app also raises a toast, but the browser covers the toast area.
+        """
+        if self._closed:
+            return
+        self.error_text = message
+        self._notify()
+
     def accepts(self, prepared: PreparedVersionTransfer) -> bool:
         return (
             self._current(prepared.generation)

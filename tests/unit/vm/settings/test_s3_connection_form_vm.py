@@ -42,7 +42,7 @@ async def _ok_persister(_m: S3CompatForm) -> None:
 def test_blank_form_flags_every_required_field() -> None:
     f = S3ConnectionFormVM(initial=_blank(), persister=_ok_persister)
     assert "name" in f.errors
-    assert "endpoint_url" in f.errors  # also flagged by the cross-field rule
+    assert "endpoint_url" in f.errors
     assert "region" in f.errors
     assert "access_key_id" in f.errors
     assert "secret_access_key" in f.errors

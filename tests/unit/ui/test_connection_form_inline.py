@@ -318,3 +318,69 @@ async def test_add_form_shows_its_required_field_errors_when_opened() -> None:
         assert form.query_one("#form-name", Input).has_class("-invalid")
         assert form.query_one("#form-error-name", Static).display
         assert str(form.query_one("#form-error-name", Static).render()) != ""
+
+
+async def _submit_from_save(form: ConnectionFormInline, pilot: object) -> object:
+    """Fill a valid Add form, press Enter on Save and wait for the disabled-save state."""
+    from textual.widgets import Input
+
+    from aws_tui.ui.widgets.modal_button import ModalButton
+    from tests.helpers import wait_until
+
+    form.open_for_add()
+    await wait_until(lambda: form.app.focused is not None, what="the form's first field focus")
+    for key, value in {
+        "name": "local",
+        "endpoint_url": "http://localhost:9000",
+        "region": "us-east-1",
+        "access_key_id": "K",
+        "secret_access_key": "S",
+    }.items():
+        form.query_one(f"#form-{key}", Input).value = value
+    save = next(b for b in form.query(ModalButton) if b.button_id == "form-save-btn")
+    await wait_until(lambda: not save.disabled, what="Save enabled for a valid form")
+    save.focus()
+    await wait_until(lambda: form.app.focused is save, what="focus on Save")
+    await pilot.press("enter")  # type: ignore[attr-defined]
+    await wait_until(lambda: form.app.focused is None, what="focus dropped by the disabled Save")
+    return save
+
+
+@pytest.mark.asyncio
+async def test_a_refused_name_returns_focus_to_the_name_field() -> None:
+    """After a duplicate-name Save, focus stayed nowhere and Tab never re-entered the form."""
+    from textual.app import App, ComposeResult
+    from textual.widgets import Input
+
+    from tests.helpers import wait_until
+
+    form = ConnectionFormInline(submit_label="Save")
+
+    class Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield form
+
+    async with Host().run_test() as pilot:
+        await _submit_from_save(form, pilot)
+        form.mark_name_invalid()
+        name = form.query_one("#form-name", Input)
+        await wait_until(lambda: pilot.app.focused is name, what="focus back on the name field")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_returns_focus_to_the_save_button() -> None:
+    """After a failed Save, focus stayed nowhere and Tab never re-entered the form."""
+    from textual.app import App, ComposeResult
+
+    from tests.helpers import wait_until
+
+    form = ConnectionFormInline(submit_label="Save")
+
+    class Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield form
+
+    async with Host().run_test() as pilot:
+        save = await _submit_from_save(form, pilot)
+        form.clear_submitting()
+        await wait_until(lambda: pilot.app.focused is save, what="focus back on Save")

@@ -8,8 +8,8 @@ by :class:`S3ConnectionFormVM` (composes
 helper. The widget consumes the VM's
 ``has_errors`` / ``errors`` / ``model`` surface and routes
 ``Input.Changed`` through ``form_vm.set_field`` so the
-validators (field-presence + name-format + URL-format + region-format +
-endpoint-IFF-force-path-style cross-field) live in one place.
+validators (field presence, name format, endpoint URL format and
+region format) live in one place.
 The VM's persister is a no-op and its ``submit_command`` is unused:
 the parent panel persists the submitted model.
 """
@@ -228,6 +228,8 @@ class ConnectionFormInline(Widget):
         self._errors_sub: DisposableBase | None = None
         # Re-entrancy guard for _submit — see _submit docstring.
         self._submitting: bool = False
+        # The form control that had focus when Save was pressed.
+        self._submit_focus: Widget | None = None
         self._intent_revision = 0
 
     @staticmethod
@@ -540,9 +542,11 @@ class ConnectionFormInline(Widget):
         :meth:`close`, so this is the single seam where the form
         learns "your last submit failed; you can try again".
         """
-        self.query_one("#form-name", Input).add_class("-invalid")
+        name = self.query_one("#form-name", Input)
+        name.add_class("-invalid")
         self._submitting = False
         self._refresh_save_button()
+        self._refocus_after_failed_submit(name)
 
     def clear_submitting(self) -> None:
         """Clear the ``_submitting`` re-entrancy flag.
@@ -555,6 +559,51 @@ class ConnectionFormInline(Widget):
         """
         self._submitting = False
         self._refresh_save_button()
+        self._refocus_after_failed_submit(None)
+
+    def _refocus_after_failed_submit(self, preferred: Widget | None) -> None:
+        """Put focus back in the form after a failed save.
+
+        The save disables every control, so the focused one loses focus and
+        Tab does not enter the form again. Deferred: a control enabled again
+        takes focus only after the next refresh. Focus that the user moved
+        meanwhile, or a reopened or closed form, is left alone.
+        """
+        revision = self._intent_revision
+        candidates = (preferred, self._submit_focus)
+        self._submit_focus = None
+
+        def refocus() -> None:
+            if (
+                revision != self._intent_revision
+                or self._submitting
+                or not self.has_class("-open")
+                or not self.is_attached
+                or self.screen is not self.app.screen
+                or self.app.focused is not None
+            ):
+                return
+            target = next(
+                (
+                    widget
+                    for widget in candidates
+                    if widget is not None and widget.is_attached and widget.focusable
+                ),
+                None,
+            )
+            if target is None:
+                target = next(
+                    (
+                        widget
+                        for widget in self.walk_children(Widget)
+                        if isinstance(widget, (Input, ModalButton)) and widget.focusable
+                    ),
+                    None,
+                )
+            if target is not None:
+                target.focus()
+
+        self.call_after_refresh(refocus)
 
     def _submit(self) -> None:
         """Validate fields and post :class:`ConnectionFormSubmitted`.
@@ -593,6 +642,10 @@ class ConnectionFormInline(Widget):
         if self._submitting:
             return
         self._intent_revision += 1
+        focused = self.app.focused
+        self._submit_focus = (
+            focused if focused is not None and self in focused.ancestors_with_self else None
+        )
         self._submitting = True
         self._refresh_save_button()
         # Pull the live model from the form VM. set_field has been
