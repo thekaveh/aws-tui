@@ -882,6 +882,8 @@ async def test_a_failed_endpoint_lookup_under_cancellation_does_not_report_a_los
         ctx.table_clipboard_vm.dispose()
         ctx.focus_coordinator.dispose()
         ctx.root_vm.dispose()
+        # The context's sink captures the aws_tui logger until it is closed.
+        ctx.log_sink.close()
 
 
 async def test_active_overlay_history_preserves_copy_then_cancel_chip_stops_it(
