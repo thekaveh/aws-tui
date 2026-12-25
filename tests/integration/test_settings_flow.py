@@ -486,10 +486,20 @@ async def test_settings_add_and_inline_form_are_keyboard_accessible(tmp_path: Pa
             from aws_tui.ui.widgets.settings.connection_form import ConnectionFormInline
             from aws_tui.ui.widgets.settings_view import SettingsView
 
-            settings = app.query_one(SettingsView)
-            settings_controls = settings._focus_controls()
-            assert {"add-empty", "add-populated"} & {control.id for control in settings_controls}
+            def settings_control_ids() -> set[str | None]:
+                return {
+                    control.id
+                    for view in app.query(SettingsView)
+                    for control in view._focus_controls()
+                }
 
+            # The content host reports Settings before the view mounts its
+            # sections and their add buttons.
+            await wait_until(
+                lambda: bool({"add-empty", "add-populated"} & settings_control_ids()),
+                what="the Settings add buttons joined the focus order",
+            )
+            settings = app.query_one(SettingsView)
             initial_focus = settings._section_focus_target()
             assert initial_focus is not None
             await wait_until(
@@ -504,19 +514,32 @@ async def test_settings_add_and_inline_form_are_keyboard_accessible(tmp_path: Pa
 
             await pilot.press("enter")
             form = app.query_one(ConnectionFormInline)
-            assert form.has_class("-open")
-            assert app.focused is app.query_one("#form-name", Input)
+            # The form opens and focuses its first field through later
+            # refreshes, so wait for each instead of asserting after the press.
+            await wait_until(lambda: form.has_class("-open"), what="the connection form opened")
+            await wait_until(
+                lambda: app.focused is app.query_one("#form-name", Input),
+                what="the connection form focused its first field",
+            )
 
+            # The app forwards each key to the focused field as a new message,
+            # so the field can handle it after the press returns.
+            name_input = app.query_one("#form-name", Input)
             await pilot.press("x")
-            assert app.query_one("#form-name", Input).value == "x"
+            await wait_until(lambda: name_input.value == "x", what="the name field took 'x'")
             await pilot.press("backspace")
-            assert app.query_one("#form-name", Input).value == ""
+            await wait_until(lambda: name_input.value == "", what="backspace cleared the name")
 
             await pilot.press("shift+tab")
-            assert isinstance(app.focused, ModalButton)
-            assert app.focused.button_id == "form-cancel-btn"
+            await wait_until(
+                lambda: (
+                    isinstance(app.focused, ModalButton)
+                    and app.focused.button_id == "form-cancel-btn"
+                ),
+                what="shift+tab focused Cancel",
+            )
             await pilot.press("enter")
-            assert not form.has_class("-open")
+            await wait_until(lambda: not form.has_class("-open"), what="Cancel closed the form")
     finally:
         _dispose(ctx)
 

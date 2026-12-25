@@ -403,11 +403,18 @@ async def test_journey_6_switch_emr_profile_updates_visible_source(tmp_path: Pat
             await pilot.press("S")
             await _await_service_mount(pilot, app)
 
-            source_value = app.query_one(
-                "#emr-source-header-picker .context-picker-value",
-                Static,
+            # The remounted picker must show the other connection, not merely
+            # something else: "Loading..." or an error text also differs.
+            expected = ({"dev·us-east-1", "prod·us-west-2"} - {initial_source}).pop()
+
+            def source_values() -> list[str]:
+                values = app.query("#emr-source-header-picker .context-picker-value")
+                return [str(value.render()) for value in values]
+
+            await wait_until(
+                lambda: source_values() == [expected],
+                what="the EMR source picker shows the other connection",
             )
-            assert str(source_value.render()) != initial_source
             assert ctx.root_vm.services_menu.selected_id == "emr-serverless"
     finally:
         with contextlib.suppress(Exception):

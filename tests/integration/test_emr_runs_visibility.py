@@ -125,7 +125,7 @@ async def test_refresh_and_pagination_restore_selected_run_visibility(mounted_ru
     await drain_workers(app)
     await pilot.pause()
     assert len(page.vm.job_runs.runs) == (30 if operation == "refresh" else 45)
-    _assert_visible_selection(page, "audit-run-028")
+    await _await_visible_selection(page, "audit-run-028")
 
 
 async def test_resize_keeps_selected_run_visible_without_remount(mounted_runs):
