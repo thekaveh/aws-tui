@@ -1978,6 +1978,7 @@ async def test_deleting_the_active_connection_in_settings_stops_s3_from_opening_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A Settings delete of the active source must not leave S3 opening the deleted one."""
+    from aws_tui.ui.widgets.first_run import FirstRunView
     from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
 
     app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
@@ -1998,9 +1999,258 @@ async def test_deleting_the_active_connection_in_settings_stops_s3_from_opening_
             endpoints.clear()
             # With no source left, S3 must not rebuild its panes from the deleted connection.
             ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            # S3 shows its setup screen, so a missing view cannot pass the endpoint check.
+            await wait_until(
+                lambda: len(app.query_one("#content-host").query(FirstRunView)) == 1,
+                what="S3 to show its setup screen",
+            )
             await drain_workers(app)
             assert "http://127.0.0.1:9" not in endpoints
     finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_unreachable_default_source_in_settings_stops_the_s3_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a local fallback, S3 retries the source that failed at startup.
+
+    A Settings delete of that source must also stop the retry. Before, S3
+    opened the deleted source again after the user chose another one.
+    """
+    from dataclasses import replace
+
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.ui.widgets.first_run import ConnectionChoice, FirstRunConnectionList
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch, unreachable="http://127.0.0.1:9")
+
+    def s3_panes_from(endpoint: str) -> bool:
+        return (
+            ctx.root_vm.content_host.current_id == "s3"
+            and len(app.query_one("#content-host").query(DualPane)) == 1
+            and ctx.root_vm.active_connection is not None
+            and ctx.root_vm.active_connection.endpoint_url == endpoint
+        )
+
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert app.service_navigation.fallback_connection.name == "minio"
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            entry = ctx.config_store.load().connections["minio"]
+            await ctx.s3_connections_vm.remove_async("minio")
+            await drain_workers(app)
+            assert app.service_navigation.fallback_connection is None
+
+            # The user adds another source and opens it from the S3 setup screen.
+            await ctx.s3_connections_vm.add_async(
+                replace(entry, name="minio-b", endpoint_url="http://127.0.0.1:8")
+            )
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: any(c.connection_name == "minio-b" for c in app.query(ConnectionChoice)),
+                what="the S3 setup screen to offer the new source",
+            )
+            # The setup screen disables its choices until its discovery worker ends.
+            await drain_workers(app)
+            # Enter on the choice posts this message.
+            app.query_one(FirstRunConnectionList).post_message(
+                FirstRunConnectionList.ConnectionSelected("minio-b")
+            )
+            await wait_until(
+                lambda: s3_panes_from("http://127.0.0.1:8"),
+                what="S3 to open the new source",
+            )
+
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: s3_panes_from("http://127.0.0.1:8"),
+                what="S3 to show the new source again",
+            )
+            await drain_workers(app)
+            assert "http://127.0.0.1:9" not in endpoints
+    finally:
+        _dispose(ctx)
+
+
+def _gate_settings_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    ctx: object,
+    *,
+    error: Exception | None = None,
+    release: threading.Event | None = None,
+) -> threading.Event:
+    """Control the read that carries a Settings edit of ``minio`` into the active source.
+
+    That read runs off the event loop. It raises ``error``, or it waits for
+    ``release``. Reads on the event loop are not changed. The returned event
+    is set when the read starts.
+    """
+    resolver = ctx.connection_resolver  # type: ignore[attr-defined]
+    original = resolver.resolve
+    reading = threading.Event()
+
+    def resolve(name: str) -> object:
+        if name == "minio" and threading.current_thread() is not threading.main_thread():
+            reading.set()
+            if error is not None:
+                raise error
+            if release is not None:
+                release.wait(EVENT_TIMEOUT_SECONDS)
+        return original(name)
+
+    monkeypatch.setattr(resolver, "resolve", resolve)
+    return reading
+
+
+async def _edit_minio_endpoint(ctx: object, endpoint: str) -> None:
+    from dataclasses import replace
+
+    vm = ctx.s3_connections_vm  # type: ignore[attr-defined]
+    entry = ctx.config_store.load().connections["minio"]  # type: ignore[attr-defined]
+    await vm.update_async("minio", replace(entry, endpoint_url=endpoint))
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_whose_connection_cannot_be_read_says_so_and_keeps_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked keychain or a corrupt config.toml must not end the app after a Settings edit."""
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, _endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            before = ctx.root_vm.active_connection
+            reading = _gate_settings_reads(
+                monkeypatch, ctx, error=RuntimeError("keychain is locked")
+            )
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await drain_workers(app)
+
+            assert reading.is_set()
+            texts = {
+                toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+            }
+            assert "could not read connection 'minio'" in texts.get("pane-rebind-minio", "")
+            assert ctx.root_vm.active_connection is before
+            assert app.is_running
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_of_a_connection_deleted_before_its_read_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delete that follows the edit owns the change, so the edit read stays silent."""
+    from aws_tui.infra.connection_resolver import ConnectionNotFound
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, _endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            before = ctx.root_vm.active_connection
+            reading = _gate_settings_reads(monkeypatch, ctx, error=ConnectionNotFound("minio"))
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await drain_workers(app)
+
+            assert reading.is_set()
+            ids = {toast.model.id for toast in ctx.root_vm.chrome.toast_stack.toasts}
+            assert "pane-rebind-minio" not in ids
+            assert ctx.root_vm.active_connection is before
+            assert app.is_running
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_read_does_not_replace_a_source_chosen_during_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The edit read can wait for a keychain unlock. A newer source must win over its result."""
+    from dataclasses import replace
+
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, _endpoints = _active_minio_app(tmp_path, monkeypatch)
+    release = threading.Event()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            reading = _gate_settings_reads(monkeypatch, ctx, release=release)
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await wait_until(reading.is_set, what="the edit read to start")
+            newer = replace(
+                ctx.root_vm.active_connection, name="minio-b", endpoint_url="http://127.0.0.1:8"
+            )
+            ctx.root_vm.refresh_connection_state(newer, TokenState.CONNECTED)
+            release.set()
+            await drain_workers(app)
+
+            assert ctx.root_vm.active_connection is newer
+    finally:
+        release.set()
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_read_does_not_change_the_source_of_panes_opened_during_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S3 can open its panes while the edit read waits for a keychain unlock.
+
+    The active source must then stay the one those panes use.
+    """
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
+    release = threading.Event()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            reading = _gate_settings_reads(monkeypatch, ctx, release=release)
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await wait_until(reading.is_set, what="the edit read to start")
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                    and bool(endpoints)
+                ),
+                what="S3 to open its panes during the edit read",
+            )
+            release.set()
+            await drain_workers(app)
+
+            assert ctx.root_vm.active_connection.endpoint_url == endpoints[-1]
+    finally:
+        release.set()
         _dispose(ctx)
 
 

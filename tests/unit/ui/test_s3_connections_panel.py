@@ -813,7 +813,7 @@ def _panel_with(tmp_path: Path, *names: str) -> tuple[S3ConnectionsPanel, S3Conn
 
 
 @pytest.mark.parametrize("closer", ["escape", "cancel"])
-@pytest.mark.parametrize("opener", ["edit-0", "add-populated"])
+@pytest.mark.parametrize("opener", ["edit-0", "add-populated", "add-empty"])
 @pytest.mark.asyncio
 async def test_closing_the_form_returns_focus_to_the_control_that_opened_it(
     tmp_path: Path, opener: str, closer: str
@@ -821,13 +821,14 @@ async def test_closing_the_form_returns_focus_to_the_control_that_opened_it(
     """Esc left focus on a hidden form field, and Cancel left focus nowhere.
 
     The next key then typed into the hidden form, or Tab started from no control.
+    An empty list shows its own Add button, ``add-empty``.
     """
     from textual.widgets import Button
 
     from aws_tui.ui.widgets.modal_button import ModalButton
     from tests.helpers import wait_until
 
-    panel, s3_vm = _panel_with(tmp_path, "alpha")
+    panel, s3_vm = _panel_with(tmp_path, *(() if opener == "add-empty" else ("alpha",)))
     try:
         async with _PanelHost(panel).run_test() as pilot:
             form = panel.query_one(ConnectionFormInline)
