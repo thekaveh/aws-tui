@@ -100,7 +100,9 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
     def on_mount(self) -> None:
         self._sub = self._page.on_property_changed.subscribe(self._on_page_changed)
         self._export_sub = self._vm.on_property_changed.subscribe(self._on_page_changed)
-        self._refresh()
+        # Not _refresh: Textual reports the dialog as mounted only after on_mount
+        # returns, so _refresh would skip the initial state. The children exist here.
+        self._refresh_controls()
         self.query_one("#athena-export-path", Input).focus()
 
     def _on_page_changed(self, _name: str) -> None:

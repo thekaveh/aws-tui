@@ -236,6 +236,19 @@ async def test_enter_in_the_path_field_reviews_and_enter_on_replace_toggles_it(t
         await pilot.press("escape")
 
 
+async def test_the_dialog_opens_with_export_disabled_and_no_replacement_switch(tmp_path):
+    """The first refresh ran in on_mount, where Textual still reports not mounted."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        assert page.exports.review is None
+        assert modal.query_one("#athena-export-write").disabled
+        assert not modal.query_one("#athena-export-replace", Switch).display
+        assert not modal.query_one("#athena-export-replace-label").display
+        assert str(modal.query_one("#athena-export-review").render()) == "Review"
+        assert app.focused is modal.query_one("#athena-export-path", Input)
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("route", ["enter-in-the-field", "click-review"])
 @pytest.mark.parametrize("destination", ["empty", "missing-parent"])
 async def test_a_refused_review_gives_the_focus_back_to_the_path_field(
