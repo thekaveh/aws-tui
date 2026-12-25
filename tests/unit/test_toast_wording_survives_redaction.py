@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 from botocore.exceptions import CredentialRetrievalError, NoCredentialsError
+from vmx import NULL_DISPATCHER
 
 import aws_tui
 from aws_tui import app as app_module
@@ -32,7 +33,9 @@ from aws_tui.domain import athena, emr_serverless, glue, overview_client, s3_fs
 from aws_tui.domain.aws_auth import AWS_AUTH_ERROR_CODES
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
+    FileEntry,
     NotFoundError,
+    PathRef,
     PermissionDeniedError,
     ProviderError,
     ProviderUnreachableError,
@@ -54,6 +57,7 @@ from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
 from aws_tui.vm.file_manager import pane_vm
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.settings.s3_connections_vm import S3ConnectionsVM
+from tests.helpers import new_hub
 
 
 class _StubStack:
@@ -380,12 +384,39 @@ def _assert_error_shown_as_written(error: BaseException | None) -> None:
     assert visible_error_text(error) == str(error)
 
 
-def test_the_file_pane_shows_errors_through_the_checked_helper() -> None:
+class _FailedListing:
+    """A file system whose every listing fails with one error."""
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def list(self, _path: PathRef) -> list[FileEntry]:
+        raise self._error
+
+
+@pytest.mark.asyncio
+async def test_the_file_pane_shows_errors_through_the_checked_helper() -> None:
     """The S3 checks below hold for the file pane only if it uses this helper.
 
     Before, the pane kept a private copy, so a change to that copy escaped them.
+    The name check alone misses a pane that calls another function, so the pane
+    also shows a real S3 error here.
     """
     assert pane_vm.visible_error_text is visible_error_text
+
+    error = s3_fs._auth_error(NoCredentialsError())
+    pane = pane_vm.PaneVM(
+        provider=_FailedListing(error),  # type: ignore[arg-type]
+        hub=new_hub(),
+        dispatcher=NULL_DISPATCHER,
+    )
+    pane.construct()
+    await pane.setup()
+    try:
+        assert pane.state is PaneState.AUTH_REQUIRED
+        assert pane.viewmodel.error_text == str(error)
+    finally:
+        pane.dispose()
 
 
 @pytest.mark.parametrize(

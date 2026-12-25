@@ -458,19 +458,24 @@ async def test_emr_left_cursor_move_repoints_right_detail(tmp_path: Path) -> Non
 
             # First run is auto-selected by the page VM's setup().
             detail_vm = ctx.root_vm.content_host.current.job_run_detail
-            initial_run_id = detail_vm.detail.job_run_id if detail_vm.detail else None
+            await wait_until(
+                lambda: detail_vm.detail is not None,
+                what="EMR detail to load the auto-selected first run",
+            )
+            assert detail_vm.detail is not None
+            assert detail_vm.detail.job_run_id == "r-001"
             # Drive a cursor move.
             await pilot.press("down")
-            await drain_workers(app)
-            await pilot.pause()
-            # The detail should now point at the OTHER run, even
-            # without Enter being pressed.
-            new_run_id = detail_vm.detail.job_run_id if detail_vm.detail else None
-            assert new_run_id != initial_run_id, (
-                f"Detail pane did not follow the cursor: still showing "
-                f"{new_run_id!r} after pressing Down (was {initial_run_id!r}). "
-                f"Master-detail wiring broken — cursor-fires-RunSelected "
-                f"missing from JobRunsPane.action_cursor_down."
+            # The detail should now load the OTHER run, even without
+            # Enter being pressed. A cleared detail that never loads
+            # again is the bug, not a pass.
+            await wait_until(
+                lambda: detail_vm.detail is not None and detail_vm.detail.job_run_id == "r-002",
+                what=(
+                    "EMR detail to load r-002 after Down (cursor-fires-RunSelected "
+                    "missing from JobRunsPane.action_cursor_down, or the detail "
+                    "never refreshed for the new run)"
+                ),
             )
     finally:
         with contextlib.suppress(Exception):
@@ -879,18 +884,20 @@ async def test_emr_shift_s_switches_profile_and_shift_a_cycles_application(
             await _await_emr_mount(pilot, app)
 
             page = ctx.root_vm.content_host.current
+            prod_applications = {"prod-app-a", "prod-app-b"}
             assert page.source.connection_key != initial_source
-            assert page.applications.selected_id != initial_application
-            selected_after_source_switch = page.applications.selected_id
+            await wait_until(
+                lambda: page.applications.selected_id in prod_applications,
+                what="EMR page to select a prod application after the source switch",
+            )
+            other_prod_application = (prod_applications - {page.applications.selected_id}).pop()
 
             await pilot.press("A")
             await drain_workers(app)
             await wait_until(
-                lambda: page.applications.selected_id != selected_after_source_switch,
-                what="application-cycle shortcut to change the selected EMR application",
+                lambda: page.applications.selected_id == other_prod_application,
+                what="application-cycle shortcut to select the other prod EMR application",
             )
-
-            assert page.applications.selected_id != selected_after_source_switch
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()
