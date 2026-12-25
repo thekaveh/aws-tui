@@ -31,6 +31,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.formatters import humanize_bytes
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.file_manager.transfer_history_vm import TransferHistoryVM
@@ -252,7 +253,7 @@ class TransferRowWidget(Widget):
         self.add_class(_state_class(self._vm.state))
 
     def _name_text(self) -> str:
-        return _last_segment(self._vm.model.source_label)
+        return escape_controls(_last_segment(self._vm.model.source_label))
 
     def _dest_text(self) -> str:
         # Show the FULL destination URL (with scheme) rather than just
@@ -262,7 +263,7 @@ class TransferRowWidget(Widget):
         # where the file is going. Long URLs are truncated with
         # ellipsis by the per-theme CSS (`text-wrap: nowrap;
         # text-overflow: ellipsis` on `.transfer-dest-row`).
-        return f"→ {self._vm.model.destination_label}"
+        return f"→ {escape_controls(self._vm.model.destination_label)}"
 
     def _state_word(self) -> str:
         state = self._vm.state

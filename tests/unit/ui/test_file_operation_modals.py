@@ -8,6 +8,14 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import Input, Static
 
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    terminal_frame,
+    wait_until,
+)
+
 
 class Host(App):
     result = "pending"
@@ -196,3 +204,39 @@ async def test_move_review_long_paths_scroll_with_visible_footer_at_80_by_24():
             assert 0 <= button.region.x < button.region.right <= 80
         assert await pilot.click("#file-operation-cancel")
         assert app.result is None
+
+
+@pytest.mark.asyncio
+async def test_operation_reviews_show_control_sequences_in_paths_as_escapes():
+    """ESC and 8-bit CSI in a path reached the terminal in the name and move prompts.
+
+    The location keeps its line break: it shows the connection above the path.
+    """
+    from aws_tui.ui.widgets.file_operation_modals import FileNameModal, MoveReviewModal
+
+    app = Host()
+    async with app.run_test(size=(120, 30)) as pilot:
+        modal = FileNameModal(title="New folder", location=f"Local\n/{DATA_CONTROL_SEQUENCES}")
+        await app.push_screen(modal, app.done)
+        await wait_until(lambda: modal.query_one(Input).region.width > 0, what="prompt laid out")
+        frame = terminal_frame(app)
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 1
+        assert "Local\\n" not in frame
+        await pilot.press("escape")
+        await wait_until(lambda: app.screen is not modal, what="prompt closed")
+
+        review = MoveReviewModal(
+            source_identity=DATA_CONTROL_SEQUENCES,
+            destination_identity="Local",
+            source_paths=(f"/{DATA_CONTROL_SEQUENCES}",),
+            destination_path=f"/{DATA_CONTROL_SEQUENCES}/",
+        )
+        await app.push_screen(review, app.done)
+        await wait_until(
+            lambda: review.query_one("#file-move-review", Static).region.width > 0,
+            what="move review laid out",
+        )
+        frame = terminal_frame(app)
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 3

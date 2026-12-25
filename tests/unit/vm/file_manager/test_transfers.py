@@ -371,6 +371,59 @@ def test_trim_drops_the_earliest_finished_not_the_earliest_registered_transfer()
         vm.dispose()
 
 
+@pytest.mark.parametrize("cancel", ["row", "transfers"])
+def test_a_transfer_cancelled_first_is_trimmed_before_one_that_finished_later(
+    cancel: str,
+) -> None:
+    """A cancelled transfer kept no finish place until the next trim.
+
+    No cancel path ran the trim, so a transfer that finished after the cancel
+    could be trimmed first: the next trim saw both finished and kept their
+    registration order.
+    """
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        finished_later = vm.register(_model(id="a", state=TransferState.RUNNING))
+        cancelled = vm.register(_model(id="b", state=TransferState.PENDING))
+        for index in range(98):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+        if cancel == "row":
+            cancelled.cancel_command.execute()
+        else:
+            vm.cancel("b")
+        vm.update("a", bytes_done=1000, bytes_total=1000, state=TransferState.COMPLETED)
+
+        # 99 more finished transfers evict the 98 earlier ones and then one more.
+        for index in range(98, 197):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+
+        assert cancelled.status is ConstructionStatus.DISPOSED
+        assert finished_later.status is not ConstructionStatus.DISPOSED
+        assert len(vm.finished) == 100
+    finally:
+        vm.dispose()
+
+
+def test_a_row_cancel_that_trims_a_transfer_publishes_the_transfers() -> None:
+    """The overlay hears of the transfer that a cancel from a row trims."""
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        running = vm.register(_model(id="running", state=TransferState.RUNNING))
+        for index in range(100):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+
+        with record_properties(vm) as heard:
+            running.cancel_command.execute()
+
+        assert heard == ["transfers"]
+        assert len(vm.finished) == 100
+        assert "t0" not in [transfer.id for transfer in vm.transfers]
+    finally:
+        vm.dispose()
+
+
 def test_transfer_vm_is_a_component_vm_of() -> None:
     vm = TransferVM(_model(), hub=new_hub(), dispatcher=NULL_DISPATCHER)
     try:

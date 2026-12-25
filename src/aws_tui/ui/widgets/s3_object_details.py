@@ -15,6 +15,7 @@ from textual.events import Click, Idle
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static, TextArea
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.clipboard_vm import ClipboardChannel, status_line
@@ -86,7 +87,10 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Static(
-                self.vm.title, id="s3-details-title", classes="details-title", markup=False
+                escape_controls(self.vm.title),
+                id="s3-details-title",
+                classes="details-title",
+                markup=False,
             )
             yield Static("Loading…", id="s3-details-status", classes="details-status", markup=False)
             yield _DetailsTable(id="s3-details-fields", cursor_type="row", zebra_stripes=True)
@@ -133,7 +137,7 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
         table = self.query_one(DataTable)
         cursor = table.cursor_row
         table.clear()
-        self.query_one("#s3-details-title", Static).update(self.vm.title)
+        self.query_one("#s3-details-title", Static).update(escape_controls(self.vm.title))
         state = self.vm.state
         self.query_one("#s3-details-status", Static).update(
             {

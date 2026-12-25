@@ -21,9 +21,19 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from textual.app import App, ComposeResult
+from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.ui import notifications
-from aws_tui.vm.chrome.toast_vm import ToastLevel, ToastModel
+from aws_tui.ui.widgets.toast import Toast
+from aws_tui.vm.chrome.toast_vm import ToastLevel, ToastModel, ToastVM
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    terminal_frame,
+    wait_until,
+)
 
 
 class _StubStack:
@@ -136,6 +146,43 @@ def test_notification_text_redacts_secret_carriers() -> None:
         assert leaked not in m.text
     assert "token=[REDACTED]" in m.text
     assert "Authorization: Bearer [REDACTED]" in m.text
+
+
+@pytest.mark.asyncio
+async def test_notification_text_shows_control_sequences_as_escapes() -> None:
+    """ESC and 8-bit CSI in a message or action reached the terminal in a toast.
+
+    Every toast is built here, and a message often carries ``str(exc)``, which
+    can name an S3 key or a local file.
+    """
+    stack = _StubStack()
+    notifications.error(
+        stack,  # type: ignore[arg-type]
+        subject="Delete",
+        message=f"delete failed: {DATA_CONTROL_SEQUENCES}",
+        action=f"inspect {DATA_CONTROL_SEQUENCES}",
+    )
+    [model] = stack.raised
+    hub: MessageHub[Message] = MessageHub()
+    vm = ToastVM(model, hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            yield Toast(vm)
+
+    try:
+        app = _App()
+        async with app.run_test(size=(160, 6)):
+            toast = app.query_one(Toast)
+            await wait_until(lambda: toast.region.width > 0, what="the toast laid out")
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 2
+    finally:
+        vm.dispose()
+        hub.dispose()
 
 
 def test_progress_does_not_carry_action_in_grammar() -> None:

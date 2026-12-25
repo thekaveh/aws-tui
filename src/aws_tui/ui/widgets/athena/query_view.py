@@ -22,6 +22,7 @@ from vmx import Message as HubMessage
 from vmx import MessageHub
 
 from aws_tui.domain.query import QueryContext
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.formatters import humanize_bytes
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import (
@@ -709,13 +710,14 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             # Authoring feedback must never replace execution ownership,
             # progress, validation or error feedback for Run/Stop.
             message = self._status_text()
-        status.update(f"{document}{' *' if authoring.dirty else ''} · {message}")
+        status.update(escape_controls(f"{document}{' *' if authoring.dirty else ''} · {message}"))
         status.tooltip = Text(
             str(authoring.path) if authoring.path else "Unsaved local SQL document"
         )
         authoring_button.disabled = not self.authoring_available()
         options_button.disabled = not self.authoring_available()
-        detail.update(self._detail_text())
+        # State reasons and error messages are unconstrained strings.
+        detail.update(escape_controls(self._detail_text(), keep_newlines=True))
         drafts = self._page_vm.drafts
         button.display = drafts is not None and drafts.enabled
         editor.border_title = (

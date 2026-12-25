@@ -38,6 +38,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from aws_tui.domain.emr_serverless import JobRunState, JobRunSummary
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.vm.emr_serverless.job_runs_vm import JobRunsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 
@@ -153,10 +154,11 @@ class _JobRunRow(Horizontal):
         # glyph in ``_STATE_MARKER`` — e.g. ``[green]✓[/green]``)
         # so it stays markup-on. NAME is AWS-controlled — job
         # submitters can give a job any name including ``[brackets]``
-        # and Rich's parser would crash on it. Datetime is safe but
-        # rendered with ``markup=False`` defensively.
+        # and Rich's parser would crash on it. The name pattern also
+        # allows control characters, so they are shown as escapes.
+        # Datetime is safe but rendered with ``markup=False`` defensively.
         yield Static(marker, classes="runs-cell-indicator")
-        yield Static(name, classes="runs-cell-name", markup=False)
+        yield Static(escape_controls(name), classes="runs-cell-name", markup=False)
         yield Static(ts, classes="runs-cell-datetime", markup=False)
 
 

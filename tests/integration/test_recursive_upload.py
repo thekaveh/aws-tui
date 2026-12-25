@@ -15,7 +15,14 @@ from aws_tui.ui.widgets.dual_pane import DualPane
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.pane import EntryRow, Pane
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    wait_until,
+)
 from tests.unit.vm.file_manager.test_recursive_upload_vm import UploadFS
 
 
@@ -250,6 +257,52 @@ async def test_reviewed_rows_use_exact_provider_bucket_and_configured_prefix(app
                 modal.query_one(DataTable).get_row(row.source.as_posix())[1].plain
                 == row.location[1]
             )
+
+
+def _painted(table: DataTable) -> str:
+    """The text the table paints, line by line."""
+    return "".join(
+        segment.text for y in range(table.size.height) for segment in table.render_line(y)
+    )
+
+
+async def test_reviewed_keys_with_control_sequences_show_them_as_escapes(app_context_factory):
+    """ESC and 8-bit CSI in a destination key reached the terminal in the review table.
+
+    The table writes the key again when a row's state changes after the upload.
+    """
+    app, fs, _ = await setup(app_context_factory)
+    fs.upload_location = lambda path: (
+        "fixed",
+        f"{DATA_CONTROL_SEQUENCES}/" + "/".join(path.segments),
+    )
+
+    def painted_in_state(table: DataTable, state: str) -> bool:
+        return "a.txt" in _painted(table) and all(
+            table.get_row(key)[2].plain == state for key in table.rows
+        )
+
+    def assert_keys_escaped(table: DataTable) -> None:
+        painted = _painted(table)
+        assert_no_data_control_sequences(painted)
+        # The key column is narrower than the escaped key.
+        assert DATA_CONTROL_SEQUENCES_SHOWN[:20] in painted
+        for key in table.rows:
+            assert table.get_row(key)[1].plain.startswith(DATA_CONTROL_SEQUENCES_SHOWN)
+
+    async with app.run_test(size=(160, 40)) as pilot:
+        await select_folder(app, pilot)
+        modal = await open_review(app, pilot)
+        table = modal.query_one(DataTable)
+        await wait_until(lambda: painted_in_state(table, "pending"), what="review rows painted")
+        assert_keys_escaped(table)
+
+        await button(app, pilot, "upload")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="explicit confirmation")
+        await pilot.press("enter")
+        await wait_until(lambda: modal.vm.snapshot.finished, what="object uploads drain")
+        await wait_until(lambda: painted_in_state(table, "succeeded"), what="rows repainted")
+        assert_keys_escaped(table)
 
 
 async def test_direct_action_refuses_unmounted_panes_with_retained_view_model(app_context_factory):

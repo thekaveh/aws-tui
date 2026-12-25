@@ -39,6 +39,7 @@ from vmx import (
     NotificationSeverity,
 )
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.chrome.confirm_vm import ConfirmationVM, ConfirmRequest
 
@@ -114,7 +115,9 @@ class ConfirmModal(ModalScreen[bool]):
             # keys (``[connections."minio[v2]"]``). R24 caught
             # body_lines and path; the title was the asymmetric
             # holdout.
-            yield Static(self._request.title, classes="modal-title", markup=False)
+            # ``escape_controls`` on every value too: a crafted first target
+            # of a delete could move the cursor and rewrite the title.
+            yield Static(escape_controls(self._request.title), classes="modal-title", markup=False)
             # ``markup=False`` on every user-/path-controlled Static.
             # Real filenames and S3 keys legally contain ``[`` and
             # ``]`` (``releases[2025].tar.gz``, ``report[draft].pdf``,
@@ -127,10 +130,15 @@ class ConfirmModal(ModalScreen[bool]):
             # service messages with bracketed content (S3 error
             # quotations, ARNs, etc.) that we don't fully control.
             for path_entry in self._request.paths:
-                yield Static(path_entry.label, classes="modal-path-label", markup=False)
-                yield Static(path_entry.path, classes="modal-path-value", markup=False)
+                label = escape_controls(path_entry.label)
+                yield Static(label, classes="modal-path-label", markup=False)
+                path = escape_controls(path_entry.path)
+                yield Static(path, classes="modal-path-value", markup=False)
             for line in self._request.body_lines:
-                yield Static(line, classes="modal-body", markup=False)
+                # A body line may hold a line break on purpose: the rename
+                # confirmation shows the connection above the path.
+                body = escape_controls(line, keep_newlines=True)
+                yield Static(body, classes="modal-body", markup=False)
             footer_classes = "modal-footer -danger" if self._request.danger else "modal-footer"
             with Horizontal(classes=footer_classes):
                 yield _ModalButton(

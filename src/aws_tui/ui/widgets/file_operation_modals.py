@@ -12,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from aws_tui.domain.filesystem import ProviderError
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.file_names import require_entry_name
 
@@ -91,7 +92,7 @@ class FileNameModal(_FileOperationModal):
         with Vertical():
             yield Static(self._title, classes="modal-title", markup=False)
             with VerticalScroll(classes="file-name-location"):
-                yield Static(self._location, markup=False)
+                yield Static(escape_controls(self._location, keep_newlines=True), markup=False)
             yield Input(self._initial, id="file-name-input")
             yield Static("", id="file-name-error", markup=False)
             with Horizontal(classes="modal-footer"):
@@ -163,7 +164,8 @@ class MoveReviewModal(_FileOperationModal):
         with Vertical():
             yield Static("Review move", classes="modal-title", markup=False)
             with VerticalScroll(id="file-move-paths"):
-                yield Static("\n".join(lines), id="file-move-review", markup=False)
+                review = "\n".join(escape_controls(line) for line in lines)
+                yield Static(review, id="file-move-review", markup=False)
             with Horizontal(classes="modal-footer"):
                 yield _button("Move", "move")
                 yield _button("Rename", "rename", disabled=count != 1)

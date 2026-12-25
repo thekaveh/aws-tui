@@ -8,7 +8,14 @@ from aws_tui.domain.s3_object_details import S3ObjectDetails
 from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.actions import ActionRegistry
 from aws_tui.ui.bindings import BindingResolver
-from tests.helpers import wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    terminal_frame,
+    wait_until,
+)
 from tests.integration.conftest import app_context_factory as app_context_factory
 from tests.integration.test_s3_object_details import (
     make_app,
@@ -91,3 +98,42 @@ async def test_literal_table_keeps_full_text_and_viewer_is_read_only(app_context
         await wait_until(lambda: clipboard.last is not None, what="viewer copies full property")
         assert viewer.text == value
         assert clipboard.last == value
+
+
+async def test_object_title_shows_control_sequences_in_the_key_as_escapes(app_context_factory):
+    """ESC and 8-bit CSI in an S3 key reached the terminal in the details title.
+
+    The key is the one value of the title that S3 does not constrain.
+    """
+    from aws_tui.domain.filesystem import PathRef
+    from aws_tui.ui.widgets.pane import EntryRow, Pane
+    from tests.integration.test_s3_object_details import stream
+
+    app, fs, _ = await make_app(app_context_factory)
+    await fs.write_stream(PathRef(("bucket", DATA_CONTROL_SEQUENCES)), stream())
+    fs.queue_details(S3ObjectDetails(bucket="bucket", key=DATA_CONTROL_SEQUENCES))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await drain_workers(app)
+        pane = app.query_one("#pane-left", Pane)
+        await pane.vm.navigate_to(PathRef(("bucket",)))
+        await wait_until(
+            lambda: any(
+                row.entry_vm.name == DATA_CONTROL_SEQUENCES for row in pane.query(EntryRow)
+            ),
+            what="object rows",
+        )
+        pane.vm.move_cursor_to(
+            next(
+                index
+                for index, row in enumerate(pane.vm.filtered_entries)
+                if row.name == DATA_CONTROL_SEQUENCES
+            )
+        )
+        app.set_focus(None)
+        modal = await opened(app, pilot)
+        title = modal.query_one("#s3-details-title")
+        await wait_until(lambda: title.region.width > 0, what="details title laid out")
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert f"s3://bucket/{DATA_CONTROL_SEQUENCES_SHOWN}" in str(title.render())
+        assert modal.vm.title.endswith(f"s3://bucket/{DATA_CONTROL_SEQUENCES}")

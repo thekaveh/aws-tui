@@ -17,6 +17,7 @@ from vmx import Message, MessageHub
 
 from aws_tui.domain.cross_fs import ConflictResolution
 from aws_tui.domain.transfer_history import TransferConnectionIdentity, TransferHistoryRecord
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets.confirm_modal import ask_confirmation
 from aws_tui.ui.widgets.modal_button import ModalButton
@@ -230,7 +231,7 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             # remains selectable/copyable in details. OptionList wraps Text even
             # with no_wrap, so constrain the preview to its measured viewport.
             label = Text(
-                f"{record.operation} · {record.status.replace('_', ' ')} · {record.publication.replace('_', ' ')} · {record.source_uri}"
+                f"{record.operation} · {record.status.replace('_', ' ')} · {record.publication.replace('_', ' ')} · {escape_controls(record.source_uri)}"
             )
             label.truncate(max(1, choices.scrollable_content_region.width - 2), overflow="ellipsis")
             choices.add_option(Option(label, id=record.id))

@@ -23,7 +23,14 @@ from aws_tui.domain.emr_serverless import JobRunState
 from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane
 from aws_tui.vm.emr_serverless.job_runs_vm import JobRunsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 
 _dispose_later: list[Callable[[], None]] = []
 
@@ -310,3 +317,28 @@ async def test_a_background_poll_keeps_the_rows_on_screen() -> None:
         body = pilot.app.query_one("#runs-body", VerticalScroll)
         assert len(body.query(".runs-row")) == len(vm.runs)
         assert not any("loading" in str(p.render()) for p in body.query(".runs-placeholder"))
+
+
+async def test_a_job_run_name_with_control_sequences_shows_them_as_escapes() -> None:
+    """ESC and 8-bit CSI in a job run name reached the terminal as written.
+
+    EMR Serverless accepts any name that matches ``.*\\S.*``, so a submitter can
+    put an escape sequence in it.
+    """
+    vm, hub, fake = _make_vm()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r0", name=DATA_CONTROL_SEQUENCES)
+    vm.set_application("a1")
+    await vm.refresh()
+
+    app = _PaneApp(vm, hub)
+    async with app.run_test(size=(120, 12)):
+        await wait_until(
+            lambda: any(cell.region.width > 0 for cell in app.query(".runs-cell-name")),
+            what="the run row laid out",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+        assert [run.name for run in vm.runs] == [DATA_CONTROL_SEQUENCES]

@@ -29,7 +29,7 @@ from aws_tui.vm.file_manager.transfer_vm import (
     TransferState,
     TransferVM,
 )
-from aws_tui.vm.messages import TransferProgressMessage
+from aws_tui.vm.messages import TransferCancelRequestedMessage, TransferProgressMessage
 
 if TYPE_CHECKING:
     from reactivex.abc import DisposableBase
@@ -199,6 +199,12 @@ class TransfersVM:
     def _on_message(self, msg: Message) -> None:
         if self._disposed:
             return
+        if isinstance(msg, TransferCancelRequestedMessage):
+            # TransferVM sets CANCELLED before it sends this. Record the finish
+            # now, or a transfer that finishes later can be trimmed first.
+            if self._trim_finished():
+                self._notify_transfers()
+            return
         if not isinstance(msg, TransferProgressMessage):
             return
         target = self._find(msg.transfer_id)
@@ -256,7 +262,11 @@ class TransfersVM:
                 return t
         return None
 
-    def _trim_finished(self) -> None:
+    def _trim_finished(self) -> bool:
+        """Record newly finished transfers; drop the earliest past the cap.
+
+        Return whether a transfer was dropped.
+        """
         finished = {item.id: item for item in self._rows() if item.is_finished}
         # Known ids keep their place; newly finished ids go to the end.
         order = dict.fromkeys(item for item in self._finish_order if item in finished)
@@ -264,13 +274,14 @@ class TransfersVM:
         self._finish_order = order
         excess = len(finished) - _MAX_FINISHED_TRANSFERS
         if excess <= 0:
-            return
+            return False
         for transfer_id in list(order)[:excess]:
             order.pop(transfer_id, None)
             transfer = finished[transfer_id]
             if transfer in self._inner:
                 self._inner.remove(transfer)
             transfer.dispose()
+        return True
 
 
 def _infer_direction(source_label: str, destination_label: str) -> TransferDirection:

@@ -28,9 +28,15 @@ from aws_tui.vm.chrome.command_palette_vm import (
     CommandPaletteVM,
     PaletteEntry,
 )
-from aws_tui.vm.chrome.confirm_vm import ConfirmationVM, ConfirmRequest
+from aws_tui.vm.chrome.confirm_vm import ConfirmationVM, ConfirmPath, ConfirmRequest
 from aws_tui.vm.chrome.quick_look_vm import QuickLookContent, QuickLookVM
-from tests.helpers import wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    terminal_frame,
+    wait_until,
+)
 
 # ── CommandPalette ──────────────────────────────────────────────────────────
 
@@ -257,6 +263,54 @@ async def test_confirm_modal_renders_request() -> None:
             modal = app.screen
             assert isinstance(modal, ConfirmModal)
             assert "-danger" in modal.classes
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+async def test_confirm_modal_shows_control_sequences_in_its_text_as_escapes() -> None:
+    """ESC and 8-bit CSI in a target name reached the terminal as written.
+
+    A crafted first target of a delete could move the cursor and rewrite the
+    title, so "Delete 3 items?" read "Delete 1 item?". A body line keeps a line
+    break: the rename confirmation shows the connection above the path.
+    """
+    hub: MessageHub = MessageHub()
+    vm = ConfirmationVM(hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+
+        class _App(App[None]):
+            CSS = ThemeStore().load_builtin("carbon")
+
+            def compose(self) -> ComposeResult:
+                yield from ()
+
+            async def on_mount(self) -> None:
+                request = ConfirmRequest(
+                    title=f"Delete {DATA_CONTROL_SEQUENCES}?",
+                    paths=(ConfirmPath(label=DATA_CONTROL_SEQUENCES, path=DATA_CONTROL_SEQUENCES),),
+                    body_lines=(DATA_CONTROL_SEQUENCES, "Local\n/data"),
+                    confirm_label="Delete",
+                    danger=True,
+                )
+                await self.push_screen(ConfirmModal(vm, request, hub=hub))
+
+        app = _App()
+        async with app.run_test(size=(120, 30)):
+            await wait_until(
+                lambda: (
+                    isinstance(app.screen, ConfirmModal)
+                    and all(s.region.width > 0 for s in app.screen.query(".modal-body"))
+                ),
+                what="the confirm modal laid out",
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 4
+            assert "Local\\n" not in frame
+            assert "/data" in frame
     finally:
         vm.dispose()
         hub.dispose()

@@ -638,7 +638,8 @@ class Pane(Widget):
         offset = getattr(event, "offset", None)
         on_border = offset is not None and offset.y == 0
         vm = self._vm.viewmodel
-        text = f"{vm.copy_path}\n\n{self._vm.path_tooltip_hint}" if on_border else None
+        path = escape_controls(vm.copy_path)
+        text = f"{path}\n\n{self._vm.path_tooltip_hint}" if on_border else None
         if text != self._path_tooltip_text:
             self._path_tooltip_text = text
             self.tooltip = Text(text) if text is not None else None
@@ -721,9 +722,9 @@ class Pane(Widget):
         # measure 1, and this project already paid for that lesson through
         # PR #76 -> #77 -> #79, where BMP symbols with VS-16 came out as
         # 1-cell text outlines and broke the surrounding width maths.
-        self.border_title = _markup_escape(vm.border_title)
+        self.border_title = _markup_escape(escape_controls(vm.border_title))
         if vm.border_subtitle is not None:
-            self.border_subtitle = _markup_escape(vm.border_subtitle)
+            self.border_subtitle = _markup_escape(escape_controls(vm.border_subtitle))
 
     def _on_vm_property_changed(self, property_name: str) -> None:
         if property_name in _BODY_REFRESH_PROPS:
@@ -855,7 +856,8 @@ class Pane(Widget):
             # Same guard JobRunDetailPane / JobRunLogsPane already
             # apply for the same PaneState machine; the
             # file-manager pane was missed in the R24 sweep.
-            statics.append(Static(vm.placeholder_text, classes=placeholder_class, markup=False))
+            placeholder = escape_controls(vm.placeholder_text, keep_newlines=True)
+            statics.append(Static(placeholder, classes=placeholder_class, markup=False))
         if statics:
             body.mount(*statics, before=self._top_spacer)
         self._body_statics = statics

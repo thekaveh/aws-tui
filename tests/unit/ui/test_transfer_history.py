@@ -7,9 +7,19 @@ import threading
 import pytest
 from textual.worker import get_current_worker
 
+from aws_tui.domain.local_fs import LocalFS
+from aws_tui.domain.transfer_history import TransferHistoryDescriptor
 from aws_tui.ui.widgets.transfers_overlay import TransfersOverlay
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import drain_workers, local_transfer_filename, wait_until
+from aws_tui.vm.credential_recovery import connection_history_identity
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    local_transfer_filename,
+    wait_until,
+)
 from tests.transfer_history_helpers import NAME, history_app
 
 
@@ -109,6 +119,33 @@ async def test_history_details_are_literal_and_clear_requires_confirmation(tmp_p
         assert all(worker.group == "transfer-history-operation" for _, worker in calls)
         assert (source / NAME).exists()
         assert not list(destination.iterdir())
+
+
+async def test_history_rows_show_control_sequences_as_escapes(tmp_path):
+    """ESC and 8-bit CSI in a recorded source reached the terminal in the history list.
+
+    The details keep the full literal value: they are the copyable view.
+    """
+    from textual.widgets import OptionList
+
+    app, _, _, _, _ = history_app(tmp_path, seeded=False)
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    source_uri = f"/{DATA_CONTROL_SEQUENCES}"
+    descriptor = TransferHistoryDescriptor("delete", identity, None, source_uri, None, 7)
+    app.app_ctx.transfer_journal.begin(
+        source_uri=source_uri, destination_uri="", bytes_total=7, descriptor=descriptor
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = await open_history(app, pilot)
+        choices = screen.query_one(OptionList)
+        await wait_until(lambda: choices.option_count == 1, what="history row listed")
+        shown = "".join(
+            segment.text for y in range(choices.size.height) for segment in choices.render_line(y)
+        )
+
+        assert_no_data_control_sequences(shown)
+        assert DATA_CONTROL_SEQUENCES_SHOWN in shown
+        assert source_uri in screen.query_one("#transfer-history-details").text
 
 
 async def open_history(app, pilot, *, recovery=False):

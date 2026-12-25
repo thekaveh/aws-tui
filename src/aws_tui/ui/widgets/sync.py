@@ -14,6 +14,7 @@ from aws_tui.domain.filesystem import ConflictError
 from aws_tui.domain.sync_plan import SyncComparison, SyncRow, SyncSettings, parse_sync_patterns
 from aws_tui.domain.upload_batch import UploadOutcome
 from aws_tui.infra.redaction import redact_text
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.recursive_upload import RecursiveUploadModal, _button
 from aws_tui.vm.file_manager.sync_vm import SyncVM
@@ -230,10 +231,10 @@ class SyncModal(RecursiveUploadModal):
             self._rows = {}
         for identity, values in rows.items():
             if identity not in self._rows:
-                table.add_row(*(Text(value) for value in values), key=identity)
+                table.add_row(*(Text(escape_controls(value)) for value in values), key=identity)
             elif values != self._rows[identity]:
                 for column, value in zip(table.columns, values, strict=True):
-                    table.update_cell(identity, column, Text(value))
+                    table.update_cell(identity, column, Text(escape_controls(value)))
         self._rows = rows
         snapshot = vm.snapshot
         self.query_one(".upload-status", Static).update(

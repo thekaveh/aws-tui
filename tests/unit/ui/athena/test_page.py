@@ -1705,6 +1705,37 @@ async def test_context_and_aws_text_are_rendered_without_markup() -> None:
             assert not app.query_one(selector, Static)._render_markup  # type: ignore[attr-defined]
 
 
+@pytest.mark.asyncio
+async def test_query_status_and_detail_show_control_sequences_as_escapes() -> None:
+    """ESC and 8-bit CSI in an Athena state reason reached the terminal in the query detail.
+
+    State reasons, error messages and authoring messages are unconstrained
+    strings. The detail keeps its line breaks.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+
+    async with app.run_test(size=(200, 70)) as pilot:
+        await pilot.pause()
+        detail = app.query_one("#athena-query-detail-text", Static)
+        status = app.query_one("#athena-query-status", Static)
+        vm.query._state_reason = f"{DATA_CONTROL_SEQUENCES}\nsecond line"  # type: ignore[attr-defined]
+        vm.query._publish("state_reason")  # type: ignore[attr-defined]
+        vm.authoring._set_status_message(f"Saved {DATA_CONTROL_SEQUENCES}")  # type: ignore[attr-defined]
+        await wait_until(
+            lambda: "second line" in str(detail.render()) and "Saved" in str(status.render()),
+            what="state reason and authoring message shown",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert f"State detail    {DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line" in str(
+            detail.render()
+        )
+        assert f"Saved {DATA_CONTROL_SEQUENCES_SHOWN}" in str(status.render())
+
+
 async def test_drafts_off_preserves_editor_and_focus_targets() -> None:
     vm, _ = _build_vm()
     await vm.setup()

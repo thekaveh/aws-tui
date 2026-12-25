@@ -274,7 +274,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Glue column statistics keep the batches that succeeded when a later batch is throttled.
 - The EMR log filter accepts the regex syntax its matcher uses, such as \p{Lu}, instead of refusing it.
 - A rejected S3 upload reports that it was rejected even if a cancel was pending, and a failed multipart cleanup no longer hides a cancel.
-- Quitting shows "Still saving" for a shutdown step that runs longer than three seconds; the save itself is not cut short.
+- Quitting shows a notice that names a shutdown step that runs longer than three seconds, for example "Still saving the transfer history…"; the step itself is not cut short.
 - Closing the new-job or clone form during a submission no longer abandons it: the job is reported when AWS answers.
 - After restoring an Athena draft, focus returns to the editor even when the editor is briefly not focusable; it no longer stays on the drafts control.
 - Seeded demo objects list, download, and preview at their declared sizes, not the 4 KiB stored pad.
@@ -319,6 +319,12 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - When the Settings view fails to mount, the toast says "Could not open Settings; try again". Before, it said "restored settings" while the error surface was shown.
 - y, Q and V do nothing outside the Glue page. Before, they raised Glue advisories on the S3, Athena, EMR and Settings pages.
 - S3 and local file names, EMR logs and job-run details, Athena results and the cell inspector, and Glue and Iceberg data show ESC, DEL and the other control characters as escapes such as `\x1b`. Before, these characters went to the terminal unchanged, so data could write hyperlinks, change colours or move the cursor.
+- Control characters in a folder name, a connection name, a pane error, or the path tooltip now show as escapes. Before, they reached the terminal and could write links or move the cursor.
+- The confirmation dialog shows control characters in its title, paths and text as escapes. Before, a crafted name in the first target could rewrite the dialog, so "Delete 3 items?" read "Delete 1 item?".
+- Transfer rows, transfer history rows, the upload and sync review tables, and the name and move prompts show control characters in paths as escapes. Before, they reached the terminal.
+- Toasts show control characters in a message or action as escapes. Before, an S3 key or file name in an error reached the terminal.
+- The S3 object details title, EMR job run names, and the Athena query detail and status line show control characters as escapes. Before, they reached the terminal.
+- A cancelled transfer is now dropped from the transfer list before one that finished later. Before, the transfer that finished later could be dropped first.
 
 
 ## [0.9.0] - 2026-11-12

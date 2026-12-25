@@ -717,6 +717,59 @@ async def test_a_bracketed_path_still_renders_literally_in_the_border(folder: st
 
 
 @pytest.mark.asyncio
+async def test_a_path_and_identity_with_control_sequences_show_them_as_escapes() -> None:
+    """ESC and 8-bit CSI in a folder or connection name reached the terminal as written.
+
+    The border title, the border subtitle, the error placeholder (``str(exc)``
+    names the path) and the path tooltip all wrote them raw. The copy action
+    keeps the real path.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(
+        provider=InMemoryFS(),
+        initial_path=PathRef((DATA_CONTROL_SEQUENCES,)),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        id_prefix="pane.test",
+        identity_label=DATA_CONTROL_SEQUENCES,
+    )
+    vm.construct()
+    await vm.setup()
+    try:
+
+        class _ThemedApp(App[None]):
+            CSS = ThemeStore().load_builtin("carbon")
+            TOOLTIP_DELAY = 0.01
+
+            def compose(self) -> ComposeResult:
+                yield Pane(vm, hub=hub, id="pane")
+
+        app = _ThemedApp()
+        async with app.run_test(size=(100, 20), tooltips=True) as pilot:
+            await wait_until(
+                lambda: any(p.region.width > 0 for p in app.query(".pane-placeholder")),
+                what="error placeholder laid out",
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            # Title, subtitle and the placeholder that names the missing path.
+            assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 3
+
+            await pilot.hover(Pane, offset=(4, 0))
+            tooltip = app.screen.query_one(Tooltip)
+            await wait_until(lambda: tooltip.display, what="path tooltip displayed")
+            assert_no_data_control_sequences(terminal_frame(app))
+            rendered = tooltip.render()
+            assert isinstance(rendered, Content)
+            assert rendered.plain.startswith(f"/{DATA_CONTROL_SEQUENCES_SHOWN}\n\n")
+            assert vm.viewmodel.copy_path == f"/{DATA_CONTROL_SEQUENCES}"
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
 async def test_clicking_a_row_selects_it_rather_than_copying() -> None:
     """EntryRow delegates its click to the pane with a ROW-relative offset,
     where ``y`` is also 0 -- so the border check must not fire for row clicks."""

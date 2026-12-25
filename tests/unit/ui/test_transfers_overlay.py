@@ -15,7 +15,14 @@ from aws_tui.vm.file_manager.transfer_history_vm import TransferHistoryVM
 from aws_tui.vm.file_manager.transfer_vm import TransferModel, TransferState, TransferVM
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
 from aws_tui.vm.messages import TransferProgressMessage
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 
 
 class _TransferRowApp(App[None]):
@@ -76,6 +83,48 @@ async def test_cancel_button_activates_the_vm_command_when_focused(key: str) -> 
 
             assert vm.state is TransferState.CANCELLED
             assert cancel.disabled
+    finally:
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_transfer_names_with_control_sequences_show_them_as_escapes() -> None:
+    """ESC and 8-bit CSI in a transfer's source or destination reached the terminal.
+
+    The row repaints both lines when the state changes, so the escape has to hold
+    there too.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    vm = TransferVM(
+        TransferModel(
+            id="transfer-1",
+            direction="download",
+            source_label=f"s3://bucket/{DATA_CONTROL_SEQUENCES}",
+            destination_label=f"/tmp/{DATA_CONTROL_SEQUENCES}",
+            bytes_done=1,
+            bytes_total=10,
+            state=TransferState.RUNNING,
+        ),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+    try:
+        app = _TransferRowApp(vm, hub=hub)
+        async with app.run_test(size=(120, 12)) as pilot:
+            row = pilot.app.query_one(TransferRowWidget)
+            await wait_until(lambda: row.region.width > 0, what="the transfer row laid out")
+            assert_no_data_control_sequences(terminal_frame(app))
+            assert terminal_frame(app).count(DATA_CONTROL_SEQUENCES_SHOWN) == 2
+
+            vm.cancel_command.execute()
+            state_word = row.query_one(".transfer-state-word", Static)
+            await wait_until(
+                lambda: str(state_word.render()) == "⊘ cancelled", what="row repainted"
+            )
+            assert_no_data_control_sequences(terminal_frame(app))
+            assert terminal_frame(app).count(DATA_CONTROL_SEQUENCES_SHOWN) == 2
+            assert vm.model.source_label == f"s3://bucket/{DATA_CONTROL_SEQUENCES}"
     finally:
         vm.dispose()
 
