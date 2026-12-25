@@ -16,6 +16,7 @@ from textual.widgets.option_list import Option
 from vmx import Dispatcher, MessageHub
 from vmx import Message as HubMessage
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.confirm_modal import ask_with_scratch_confirmation
 from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
 
@@ -66,7 +67,10 @@ class SqlChoiceModal(_SqlPrompt):
             yield Static(self._title, id="athena-sql-title", classes="modal-title", markup=False)
             yield Static(self._detail, markup=False)
             yield OptionList(
-                *(Option(Text(label), id=identity) for identity, label in self._choices),
+                *(
+                    Option(Text(escape_controls(label)), id=identity)
+                    for identity, label in self._choices
+                ),
                 id="athena-sql-choices",
             )
             yield Static("Enter chooses · Esc cancels", markup=False)

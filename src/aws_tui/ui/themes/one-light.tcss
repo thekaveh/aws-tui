@@ -64,13 +64,6 @@ Screen.-rail-active Pane.-focused {
     border: solid $rule-dim;
 }
 
-Pane .breadcrumb {
-    height: 1;
-    background: $bg-elev;
-    color: $accent;
-    padding: 0 1;
-}
-
 Pane .column-header {
     height: 1;
     color: $accent-hot;
@@ -700,9 +693,6 @@ JobRunDetailPane {
 }
 JobRunDetailPane:focus-within {
     border: solid $accent;
-}
-JobRunDetailPane .detail-key {
-    color: $accent;
 }
 JobRunDetailPane .detail-row {
     background: $bg;

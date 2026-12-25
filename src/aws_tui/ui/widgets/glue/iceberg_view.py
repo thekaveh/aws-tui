@@ -643,14 +643,28 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                             key=f"iceberg-preview-row-{index}",
                         )
             else:
-                table_snapshot = (active, self._vm.items)
+                items = self._vm.items
+                table_snapshot = (active, items)
                 if table_snapshot != self._table_snapshot:
+                    shown = self._table_snapshot
                     self._table_snapshot = table_snapshot
-                    table.clear(columns=True)
-                    columns = _columns(active)
-                    for index, column in enumerate(columns):
-                        table.add_column(Text(column), key=f"glue-iceberg-column-{index}")
-                    for index, row in enumerate(self._vm.items):
+                    start = 0
+                    if (
+                        isinstance(shown, tuple)
+                        and len(shown) == 2
+                        and shown[0] == active
+                        and len(items) > len(shown[1])
+                        and items[: len(shown[1])] == shown[1]
+                    ):
+                        # Load more only adds rows: append them, so the cursor
+                        # and the scroll position stay where the user left them.
+                        start = len(shown[1])
+                    else:
+                        table.clear(columns=True)
+                        columns = _columns(active)
+                        for index, column in enumerate(columns):
+                            table.add_column(Text(column), key=f"glue-iceberg-column-{index}")
+                    for index, row in enumerate(items[start:], start):
                         row_key = (
                             f"iceberg-snapshot-{cast(IcebergSnapshot, row).snapshot_id}"
                             if active == "snapshots"

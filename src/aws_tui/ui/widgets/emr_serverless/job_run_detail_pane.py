@@ -52,9 +52,6 @@ class JobRunDetailPane(Widget, can_focus=True):
         height: auto;
         padding: 0 1;
     }
-    JobRunDetailPane .detail-key {
-        text-style: bold;
-    }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [

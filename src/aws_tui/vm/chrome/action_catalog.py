@@ -371,9 +371,11 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
     ActionSpec(
         "pane.delete", "Delete selected entries", "File operations", service_ids=frozenset(("s3",))
     ),
-    ActionSpec("pane.mark_up", "Extend selection up", "Selection", service_ids=frozenset(("s3",))),
     ActionSpec(
-        "pane.mark_down", "Extend selection down", "Selection", service_ids=frozenset(("s3",))
+        "pane.mark_up", "Toggle mark and move up", "Selection", service_ids=frozenset(("s3",))
+    ),
+    ActionSpec(
+        "pane.mark_down", "Toggle mark and move down", "Selection", service_ids=frozenset(("s3",))
     ),
     ActionSpec("pane.quick_look", "Quick Look", "File operations", service_ids=frozenset(("s3",))),
     ActionSpec(

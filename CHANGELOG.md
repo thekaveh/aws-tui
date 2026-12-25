@@ -339,6 +339,16 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - When an EMR Serverless state filter hides every loaded run, the pane shows "(no runs match the filter)" and keeps the Load more row, and the safety-limit row counts all loaded runs. Before, the pane showed "(no runs)" with no Load more row, and the limit row counted only the shown runs.
 - A click on an EMR Serverless run keeps focus on the runs pane, so PgDn loads the next page. Before, the click focused the scroll area and PgDn only scrolled.
 - An EMR Serverless runs poll rebuilds the list only when its content changes. Before, each poll rebuilt the whole list two or three times, which stalled the screen for more than a second with 1,000 runs.
+- In the Glue table comparison, a failed table fetch keeps its failure status and error when another page of databases or tables loads. Before, the side read "Choose a table" with no error while the failed table stayed selected.
+- File pane rows keep the time in the Modified column when the listing scrolls. Before, the scrollbar was one cell wider than the column allows, so every row lost its HH:MM.
+- When a draft check blocks Run, the Athena status line says "Run blocked · see Drafts". Before, it said "Ready · read-only SQL" while Run was disabled.
+- The Athena status line shows REQUEST FAILED after a status check fails, and INVALID QUERY after the read-only check refuses a Run. Before, it kept the last QUEUED or RUNNING state, or the earlier query's SUCCEEDED state and ID.
+- A line feed in an Athena execution detail value (file path, state reason, error message) shows as `\n`. Before, it started a line that looked like another detail row.
+- The Find dialog and the SQL choice list show control characters in file, column and snippet names as escapes. Before, they reached the terminal as written.
+- A Glue job keeps its definition in the detail pane when its runs fail to load; the runs pane shows the error. Before, the error replaced the definition.
+- Load more on a Glue Iceberg metadata tab keeps the cursor and scroll position. Before, the table went back to the first row.
+- After an Athena export review is ready, the focus moves to Replace (existing file) or Edit. Before, no control had the focus, or Close had it, so Enter did nothing or closed the dialog.
+- The palette and Help call Shift+Up and Shift+Down "Toggle mark and move up/down". Before, they said "Extend selection".
 
 
 ## [0.9.0] - 2026-11-12

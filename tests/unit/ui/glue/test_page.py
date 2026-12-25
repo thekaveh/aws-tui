@@ -1610,6 +1610,55 @@ async def test_selected_job_detail_is_retained_when_filter_has_no_matching_runs(
 
 
 @pytest.mark.asyncio
+async def test_selected_job_detail_is_retained_when_its_runs_fail_to_load() -> None:
+    """A failed run listing replaced the loaded job definition with the runs error.
+
+    The runs pane shows the error; the detail pane keeps the job it already has.
+    """
+    from aws_tui.domain.filesystem import PermissionDeniedError
+
+    class _RunsDenied(InMemoryGlue):
+        async def list_job_runs_page(self, job_name, **kwargs):  # type: ignore[no-untyped-def]
+            raise PermissionDeniedError("glue:GetJobRuns denied")
+
+    fake = _RunsDenied()
+    fake.add_job("nightly")
+    vm, _fake = _build_vm(fake)
+    await vm.setup()
+    app = _GlueApp(vm)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        page = app.query_one(GluePage)
+        await page.action_select_view("jobs")
+        await drain_workers(app)
+        runs = app.query_one("#glue-runs-pane", ResourceListPane)
+        await wait_until(
+            lambda: (
+                vm.jobs.runs_error_text is not None
+                and runs.option_list.option_count == 1
+                and "denied" in str(runs.option_list.get_option_at_index(0).prompt)
+            ),
+            what="runs error shown in the runs pane",
+        )
+        detail = app.query_one("#glue-job-detail-pane", DetailRows)
+        # The children that a replace removes leave the DOM after it returns.
+        await wait_until(
+            lambda: (
+                bool(detail.query(".glue-detail-row"))
+                != bool(detail.query(".glue-detail-placeholder"))
+            ),
+            what="detail pane settled",
+        )
+        detail_text = " ".join(str(static.render()) for static in detail.query(".glue-detail-row"))
+
+        assert vm.jobs.selected_job_name == "nightly"
+        assert "Job             nightly" in detail_text
+        assert "Role            GlueRole" in detail_text
+        assert not detail.query(".glue-detail-placeholder")
+
+
+@pytest.mark.asyncio
 async def test_view_refresh_is_safe_when_only_the_inner_option_list_is_gone() -> None:
     """A pane can outlive its own OptionList during teardown.
 

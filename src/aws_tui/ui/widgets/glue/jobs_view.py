@@ -124,11 +124,14 @@ class GlueJobsView(DeferredWorkerMixin, Widget):
                 has_more=self._vm.has_more_runs,
                 limit_reached=self._vm.run_limit_reached,
             )
+            # A loaded job keeps its definition: no runs, or a failed run
+            # listing, is shown in the runs pane.
             detail.replace(
                 self._detail_values(),
                 state=(
                     PaneState.IDLE
-                    if self._vm.selected_job is not None and self._vm.runs_state is PaneState.EMPTY
+                    if self._vm.selected_job is not None
+                    and self._vm.runs_state is not PaneState.LOADING
                     else self._vm.runs_state
                 ),
                 error_text=self._vm.runs_error_text,

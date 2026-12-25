@@ -697,3 +697,45 @@ async def test_another_listing_page_keeps_the_fetched_definition_status(h, outco
         assert left.databases == (db,)
         assert left.error_text is not None
     await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("kind", ["tables", "databases"])
+async def test_a_listing_page_after_a_failed_fetch_keeps_the_fetch_failure(h, kind) -> None:
+    """A More page after a failed first fetch erased the failure.
+
+    The side read IDLE "Choose a table" (or database) with no error, while the
+    table that failed stayed selected and no definition was shown.
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    client.table_pages.append(([detail(ref()).summary], "tnext"))
+    await h.vm.load_revision("left", h.vm.choose_database("left", db.ref))
+    client.details.append(ProviderUnreachableError("offline"))
+    revision = h.vm.choose_table("left", ref())
+    await h.vm.load_revision("left", revision)
+    failed = h.vm.side("left")
+    assert failed.snapshot is None
+    assert failed.status_text == "Fetch failed"
+    assert failed.error_text is not None
+
+    if kind == "tables":
+        client.table_pages.append(([detail(ref("b")).summary], None))
+        await h.vm.load_more_tables("left", revision)
+    else:
+        client.database_pages.append(([other], None))
+        await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert left.selected_table == ref()
+    assert left.snapshot is None
+    assert left.state is failed.state
+    assert left.status_text == "Fetch failed"
+    assert left.error_text == failed.error_text
+    if kind == "tables":
+        assert len(left.tables) == 2
+    else:
+        assert left.databases == (db, other)
+    await h.vm.shutdown()

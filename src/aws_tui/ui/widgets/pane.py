@@ -303,10 +303,12 @@ class EntryRow(Widget):
             return
 
         # Modifier-click → multi-select toggle. We accept Shift, Meta
-        # (Cmd on macOS), or Ctrl as the modifier because most macOS
-        # terminals reserve Shift+Click for native text-selection and
-        # never forward it to the app — Cmd+Click is the reliable path
-        # there. The ".." parent link is not markable.
+        # (Alt, or Option on macOS) or Ctrl, the three modifier bits of an
+        # xterm mouse report, because many terminals keep Shift+Click for
+        # their own text selection. A report has no Command bit, so
+        # Cmd+Click never arrives here; a click counts only when the
+        # terminal forwards its modifier. The ".." parent link is not
+        # markable.
         modifier_pressed = bool(
             getattr(event, "shift", False)
             or getattr(event, "meta", False)
@@ -374,6 +376,12 @@ class _RowSpacer(Widget):
 
 class _PaneBody(VerticalScroll):
     """The scrolling body of a pane; it reports scrolls and resizes to the pane."""
+
+    # One cell, as _PANE_CHROME_PADDING budgets: Textual's two-cell default
+    # cut the time off the MODIFIED column of every row once the listing scrolled.
+    DEFAULT_CSS = """
+    _PaneBody { scrollbar-size-vertical: 1; }
+    """
 
     def __init__(self, on_view_change: Callable[[], None], *, id: str | None = None) -> None:
         super().__init__(id=id)

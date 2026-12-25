@@ -37,6 +37,7 @@ from tests.helpers import (
     focus_and_settle,
     seed_athena_sql,
     terminal_frame,
+    wait_for_queued_callbacks,
     wait_until,
 )
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
@@ -1710,7 +1711,8 @@ async def test_query_status_and_detail_show_control_sequences_as_escapes() -> No
     """ESC and 8-bit CSI in an Athena state reason reached the terminal in the query detail.
 
     State reasons, error messages and authoring messages are unconstrained
-    strings. The detail keeps its line breaks.
+    strings. Each detail row is one line, so a line feed in a value shows as
+    ``\\n``; kept as a line break, it drew a forged detail row.
     """
     vm, _client = _build_vm()
     await vm.setup()
@@ -1730,10 +1732,81 @@ async def test_query_status_and_detail_show_control_sequences_as_escapes() -> No
         frame = terminal_frame(app)
 
         assert_no_data_control_sequences(frame)
-        assert f"State detail    {DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line" in str(
+        assert f"State detail    {DATA_CONTROL_SEQUENCES_SHOWN}\\nsecond line" in str(
             detail.render()
         )
+        assert "\nsecond line" not in str(detail.render())
         assert f"Saved {DATA_CONTROL_SEQUENCES_SHOWN}" in str(status.render())
+
+
+class _PollFailsClient(PageClient):
+    async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+        if execution_id == "q-app-1":
+            raise ProviderUnreachableError("controlled polling failure")
+        return await super().get_query_execution(execution_id)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_poll_shows_request_failed_not_the_last_state() -> None:
+    """A poll that failed left the status on "QUEUED · q-app-1" with nothing running."""
+    vm, _client = _build_vm(_PollFailsClient())
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            status = app.query_one("#athena-query-status", Static)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled")
+
+            await vm.query.execute_command.execute_async()
+            await wait_until(
+                lambda: vm.query.error_text is not None and not vm.query.is_executing,
+                what="poll failure recorded",
+            )
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+
+            assert vm.query.state is not None
+            assert "REQUEST FAILED · q-app-1" in str(status.render())
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_run_after_a_success_shows_invalid_query() -> None:
+    """A Run refused by the read-only check still showed "SUCCEEDED · q-app-1".
+
+    The refusal was only in the execution detail, under the old execution's state.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            status = app.query_one("#athena-query-status", Static)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled")
+            await vm.query.execute_command.execute_async()
+            await wait_until(
+                lambda: "SUCCEEDED · q-app-1" in str(status.render()), what="first query shown"
+            )
+
+            await seed_athena_sql(pilot, vm.query, editor, "DELETE FROM events")
+            app.query_one(AthenaQueryView).dispatch_execute()
+            await wait_until(lambda: vm.query.validation_error is not None, what="Run refused")
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+
+            rendered = str(status.render())
+            assert "INVALID QUERY" in rendered
+            assert "SUCCEEDED" not in rendered
+            assert "q-app-1" not in rendered, "the old execution is not the refused query"
+    finally:
+        await vm.shutdown()
+        vm.dispose()
 
 
 @pytest.mark.asyncio

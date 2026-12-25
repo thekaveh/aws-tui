@@ -21,7 +21,7 @@ from textual.widgets.text_area import Document, Edit, EditResult, Selection
 from vmx import Message as HubMessage
 from vmx import MessageHub
 
-from aws_tui.domain.query import QueryContext
+from aws_tui.domain.query import QueryContext, QueryState
 from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.formatters import humanize_bytes
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
@@ -716,8 +716,7 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         )
         authoring_button.disabled = not self.authoring_available()
         options_button.disabled = not self.authoring_available()
-        # State reasons and error messages are unconstrained strings.
-        detail.update(escape_controls(self._detail_text(), keep_newlines=True))
+        detail.update(self._detail_text())
         drafts = self._page_vm.drafts
         button.display = drafts is not None and drafts.enabled
         editor.border_title = (
@@ -737,10 +736,21 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             state = "RESOLVING TABLE CONTEXT"
         elif self._vm.is_submitting:
             state = "SUBMITTING"
+        elif self._vm.validation_error is not None:
+            # The refused SQL is not the execution that the state describes.
+            return "INVALID QUERY"
+        elif (
+            self._vm.error_text is not None
+            and not self._vm.is_executing
+            and self._vm.state in (None, QueryState.QUEUED, QueryState.RUNNING)
+        ):
+            # A failed request or poll leaves no query in flight, so the last
+            # QUEUED or RUNNING state it reported is not current.
+            state = "REQUEST FAILED"
+        elif self._vm.draft_execution_blocked and not self._vm.is_executing:
+            return "Run blocked · see Drafts"
         elif self._vm.state is not None:
             state = self._vm.state.value
-        elif self._vm.validation_error is not None:
-            state = "INVALID QUERY"
         elif self._vm.error_text is not None:
             state = "REQUEST FAILED"
         elif not self._vm.sql:
@@ -829,7 +839,9 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             and self._vm.draft_error_text
         ):
             rows.append(self._vm.draft_error_text)
-        return "\n".join(rows) if rows else "No execution yet"
+        # Paths, state reasons and error messages are unconstrained strings, and
+        # each row is one line: a line feed in a value must not draw a new row.
+        return "\n".join(escape_controls(row) for row in rows) if rows else "No execution yet"
 
 
 __all__ = ["AthenaQueryView"]

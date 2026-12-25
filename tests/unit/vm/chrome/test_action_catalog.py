@@ -128,6 +128,18 @@ def test_scope_format():
     assert scope_label(frozenset({"s3", "athena"}), "athena") == "Athena"
 
 
+def test_mark_and_move_labels_say_the_mark_toggles():
+    """The palette and Help said "Extend selection up/down".
+
+    Shift+Up and Shift+Down toggle the mark on the row the cursor leaves, so
+    moving back over marked rows unmarks them; nothing extends.
+    """
+    labels = {spec.id: spec.label for spec in ACTION_SPECS}
+
+    assert labels["pane.mark_up"] == "Toggle mark and move up"
+    assert labels["pane.mark_down"] == "Toggle mark and move down"
+
+
 def _rendered_chips() -> list[tuple[str, str]]:
     from aws_tui.vm.chrome.hint_legend_vm import (
         _ACTION_LABELS,

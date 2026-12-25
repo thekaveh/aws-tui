@@ -427,3 +427,49 @@ async def test_manager_main_refresh_requires_complete_projection(tmp_path, remov
         page.dispose()
         await runtime.shutdown()
         runtime.dispose()
+
+
+async def test_a_draft_block_says_why_run_is_disabled(tmp_path):
+    """A failed draft source check disabled Run while the status read "Ready · read-only SQL".
+
+    The status now points to the Drafts manager, which gives the reason.
+    """
+    from textual.widgets import TextArea
+
+    from aws_tui.ui.widgets.athena.page import AthenaPage
+    from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
+    from tests.helpers import seed_athena_sql
+
+    runtime, _store = runtime_at(tmp_path)
+
+    async def source_changed() -> bool:
+        return False
+
+    page = make_page_vm(PageClient(), drafts=runtime, source_is_current=source_changed)
+    await page.setup()
+
+    class _App(App[None]):
+        def compose(self):
+            yield AthenaPage(page, hub=page._hub)
+
+    app = _App()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            await seed_athena_sql(pilot, page.query, editor, "SELECT 1")
+            assert page.query.draft_execution_blocked
+            assert page.draft_recovery_error is not None
+            await wait_until(
+                lambda: app.query_one("#athena-execute", Button).disabled, what="Run disabled"
+            )
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+            status = str(app.query_one("#athena-query-status", Static).render())
+
+            assert "read-only SQL" not in status
+            assert "Run blocked · see Drafts" in status
+            assert page.query.sql == "SELECT 1"
+    finally:
+        await page.shutdown()
+        page.dispose()
+        await runtime.shutdown()
+        runtime.dispose()

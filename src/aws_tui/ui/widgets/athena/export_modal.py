@@ -256,6 +256,17 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                         # A refused review keeps the form open: focus the path again.
                         with suppress(NoMatches):
                             self.query_one("#athena-export-path", Input).focus()
+                    elif action == "review":
+                        # A ready review hides the form: focus the next step,
+                        # Replace for an existing file and Edit otherwise. Never
+                        # Export, so that Enter twice cannot write an unread review.
+                        existing = self._review is not None and (
+                            self._review.destination.version is not None
+                        )
+                        with suppress(NoMatches):
+                            self.query_one(
+                                "#athena-export-replace" if existing else "#athena-export-review"
+                            ).focus()
 
     def invalidate(self) -> None:
         self._invalidated = True

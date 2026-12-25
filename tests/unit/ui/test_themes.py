@@ -98,6 +98,21 @@ def test_builtin_theme_does_not_retain_unmounted_status_bar_styles(name: str) ->
 
 
 @pytest.mark.parametrize("name", ALL_THEMES)
+def test_builtin_theme_does_not_retain_styles_for_classes_no_widget_uses(name: str) -> None:
+    """The pane breadcrumb Static was removed and no EMR detail row has a key class.
+
+    Their rules matched no node, and a reader took them for live theme surfaces.
+    """
+    from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
+
+    content = _raw_builtin_theme(name)
+
+    for selector in ("Pane .breadcrumb", "JobRunDetailPane .detail-key"):
+        assert selector not in content, f"theme {name} retains dead {selector} styles"
+    assert ".detail-key" not in JobRunDetailPane.DEFAULT_CSS
+
+
+@pytest.mark.parametrize("name", ALL_THEMES)
 def test_settings_navrow_has_no_specificity_clobber_on_selected_bg(name: str) -> None:
     """Regression: the Settings NavRow MUST be allowed to inherit the
     ``NavRow.-selected { background: $bg-sel; ... }`` highlight.

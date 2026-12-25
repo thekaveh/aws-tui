@@ -2262,6 +2262,63 @@ async def test_name_column_fits_the_pane_width_without_a_resize_event(
         hub.dispose()
 
 
+@pytest.mark.asyncio
+async def test_a_scrolling_listing_keeps_the_time_in_the_modified_column() -> None:
+    """A listing taller than the pane cut the HH:MM off every row.
+
+    The column budget leaves one cell beside the theme's border for the
+    vertical scrollbar, which was two cells wide, so each row wrapped before
+    the time. A pane 60 cells wide is half of a 120-column terminal, where the
+    NAME column is not capped.
+    """
+    from aws_tui.ui.widgets.pane import _MAX_NAME_WIDTH, _name_width_for
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=await _seed_n(60), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="p")
+    vm.construct()
+    await vm.setup()
+    try:
+
+        class _ThemedApp(App[None]):
+            CSS = ThemeStore().load_builtin("carbon")
+
+            def compose(self) -> ComposeResult:
+                yield Pane(vm, hub=hub, id="pane")
+
+        app = _ThemedApp()
+        async with app.run_test(size=(60, 30)):
+            pane = app.query_one(Pane)
+            body = pane.query_one("#pane-body", VerticalScroll)
+
+            def visible() -> list[EntryRow]:
+                return [row for row in pane.query(EntryRow) if row.region.height]
+
+            def shown_rows() -> list[str]:
+                return [
+                    "".join(segment.text for segment in row.render_line(0)).rstrip()
+                    for row in visible()
+                ]
+
+            await wait_until(
+                lambda: (
+                    body.show_vertical_scrollbar
+                    and pane.outer_size.width == 60
+                    and pane.name_column_width == _name_width_for(60)
+                    and len(visible()) > 2
+                    and all(
+                        row.size.width == body.scrollable_content_region.width for row in visible()
+                    )
+                ),
+                what="scrolling listing laid out beside its scrollbar",
+            )
+            assert pane.name_column_width < _MAX_NAME_WIDTH, "precondition: NAME is not capped"
+            rows = shown_rows()
+            assert all(re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", row) for row in rows), rows
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
 async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> None:
     """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
 
@@ -2284,3 +2341,46 @@ async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> No
         app.pop_screen()
 
         await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")
+
+
+@pytest.mark.asyncio
+async def test_find_results_show_control_sequences_in_names_as_escapes() -> None:
+    """The Find dialog listed each matching name as written.
+
+    ESC and 8-bit CSI reached the terminal, and a line feed split one result over
+    two lines. A search lists the matches again, and they stay escaped.
+    """
+    from textual.widgets import Input, OptionList
+
+    from aws_tui.ui.widgets.pane_listing_controls import FindPaneModal
+
+    name = f"{DATA_CONTROL_SEQUENCES}\nforged.txt"
+    fs = InMemoryFS()
+    await fs.write_stream(PathRef((name,)), _astream(b"x"))
+    await fs.write_stream(PathRef(("other.txt",)), _astream(b"x"))
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="p")
+    vm.construct()
+    await vm.setup()
+    try:
+        app = _single_pane_app(vm, hub)
+        async with app.run_test(size=(100, 30)):
+            modal = FindPaneModal(vm)
+            app.push_screen(modal)
+            await wait_until(lambda: modal.is_mounted, what="find dialog mounted")
+            choices = modal.query_one(OptionList)
+            await wait_until(lambda: choices.option_count == 2, what="find results listed")
+            shown = f"{DATA_CONTROL_SEQUENCES_SHOWN}\\nforged.txt"
+
+            assert_no_data_control_sequences(terminal_frame(app))
+            prompts = [str(choices.get_option_at_index(i).prompt) for i in range(2)]
+            assert shown in prompts
+
+            modal.query_one(Input).value = "forged"
+            await wait_until(lambda: choices.option_count == 1, what="search listed again")
+            assert_no_data_control_sequences(terminal_frame(app))
+            assert str(choices.get_option_at_index(0).prompt) == shown
+            assert modal.results[0].name == name
+    finally:
+        vm.dispose()
+        hub.dispose()

@@ -14,6 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.pane_vm import PaneSortField, PaneState, PaneVM
 
@@ -160,7 +161,10 @@ class FindPaneModal(ListingModal):
                 markup=False,
             )
             yield OptionList(
-                *(Option(Text(entry.name), id=str(i)) for i, entry in enumerate(self.results)),
+                *(
+                    Option(Text(escape_controls(entry.name)), id=str(i))
+                    for i, entry in enumerate(self.results)
+                ),
                 id="find-results",
             )
             yield Static(
@@ -179,7 +183,8 @@ class FindPaneModal(ListingModal):
         choices = self.query_one(OptionList)
         choices.clear_options()
         choices.add_options(
-            Option(Text(entry.name), id=str(i)) for i, entry in enumerate(self.results)
+            Option(Text(escape_controls(entry.name)), id=str(i))
+            for i, entry in enumerate(self.results)
         )
         choices.highlighted = 0 if self.results else None
         self.query_one("#find-empty", Static).update(

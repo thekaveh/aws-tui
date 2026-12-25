@@ -770,6 +770,45 @@ async def test_snapshot_pagination_preserves_selection_and_removed_row_falls_bac
 
 
 @pytest.mark.asyncio
+async def test_load_more_keeps_the_cursor_and_scroll_on_a_metadata_tab() -> None:
+    """Load more cleared the table and added every row again.
+
+    The cursor went back to the first row and the table scrolled to the top, so
+    the user lost their place in a long Manifests list.
+    """
+    from aws_tui.domain.iceberg import IcebergManifest
+
+    vm, inspector = _build_vm()
+    inspector.manifests = tuple(
+        IcebergManifest(f"s3://w/metadata/m-{i}.avro", 100 + i, 0, 43, 1, 0, 0, None)
+        for i in range(80)
+    )
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(120, 40)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-manifests")
+        iceberg = vm.catalog.iceberg
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(
+            lambda: iceberg.active_view == "manifests" and table.row_count == 50,
+            what="first manifests page shown",
+        )
+        assert iceberg.has_more
+        table.focus()
+        table.move_cursor(row=45, animate=False)
+        await wait_until(lambda: table.scroll_y > 0, what="cursor row scrolled into view")
+        scrolled = table.scroll_y
+
+        await pilot.app.query_one(GluePage).action_load_more()
+        await wait_until(lambda: table.row_count == 80, what="second manifests page shown")
+        await wait_for_queued_callbacks(pilot.app.query_one(GlueIcebergView))
+
+        assert table.cursor_row == 45
+        assert table.scroll_y == scrolled
+        assert str(table.get_row_at(79)[0]).endswith("m-79.avro")
+
+
+@pytest.mark.asyncio
 async def test_retry_and_load_more_buttons_run_current_view_actions() -> None:
     vm, inspector = _build_vm()
     vm.catalog.iceberg._page_size = 1  # type: ignore[attr-defined]

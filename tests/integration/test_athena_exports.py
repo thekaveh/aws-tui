@@ -355,6 +355,54 @@ async def test_a_refused_review_gives_the_focus_back_to_the_path_field(
         await pilot.press("escape")
 
 
+@pytest.mark.parametrize("route", ["enter-in-the-field", "click-review"])
+@pytest.mark.parametrize("destination", ["new", "existing"])
+async def test_a_ready_review_focuses_the_next_step_and_never_close(tmp_path, route, destination):
+    """A ready review hid the form and left no control focused, so Enter did nothing.
+
+    Clicking Review left the focus on Close, so Enter closed the dialog and dropped
+    the review. The next step is Replace for an existing file and Edit otherwise;
+    Export never takes the focus, so Enter twice cannot write an unread review.
+    """
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        path = tmp_path / "out.csv"
+        if destination == "existing":
+            path.write_bytes(b"prior")
+        field = modal.query_one("#athena-export-path", Input)
+        field.value = str(path)
+        await focus_and_settle(field)
+
+        if route == "enter-in-the-field":
+            await pilot.press("enter")
+        else:
+            await pilot.click(modal.query_one("#athena-export-review"))
+        await wait_until(
+            lambda: not page.exports.busy and modal._review is not None and not modal._working,
+            what="the export review to be ready",
+        )
+        expected = modal.query_one(
+            "#athena-export-replace" if destination == "existing" else "#athena-export-review"
+        )
+        await wait_until(lambda: app.focused is not None, what="a control to have the focus")
+
+        assert app.focused is expected
+        assert app.focused is not modal.query_one("#athena-export-cancel")
+        assert app.focused is not modal.query_one("#athena-export-write")
+        await pilot.press("enter")
+        await wait_until(
+            lambda: (
+                modal.query_one("#athena-export-replace", Switch).value
+                if destination == "existing"
+                else modal._review is None
+            ),
+            what="Enter to act on the focused next step",
+        )
+        assert app.screen is modal
+        assert path.read_bytes() == b"prior" if destination == "existing" else not path.exists()
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("first_attempt", ["success", "changed", "failure"])
 async def test_new_review_requires_fresh_replacement_acknowledgment(
     tmp_path, monkeypatch, first_attempt

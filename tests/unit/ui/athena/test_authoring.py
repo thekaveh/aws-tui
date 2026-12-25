@@ -512,3 +512,39 @@ def test_the_query_view_imports_textual_editor_types_from_the_public_api():
     ]
 
     assert private == []
+
+
+async def test_sql_choice_labels_show_control_sequences_as_escapes():
+    """A column or snippet name reached the terminal as written in the SQL choice list.
+
+    ESC and an 8-bit CSI could write a hyperlink or colour the screen, and a line
+    feed split one choice over two lines. Choosing still returns the identity.
+    """
+    from textual.app import App
+
+    from aws_tui.ui.widgets.athena.authoring_dialogs import SqlChoiceModal
+    from tests.helpers import (
+        DATA_CONTROL_SEQUENCES,
+        DATA_CONTROL_SEQUENCES_SHOWN,
+        assert_no_data_control_sequences,
+        terminal_frame,
+    )
+
+    app: App[None] = App()
+    async with app.run_test(size=(100, 30)) as pilot:
+        chosen: list[str | None] = []
+        modal = SqlChoiceModal(
+            "Insert column", (("column-1", f"{DATA_CONTROL_SEQUENCES}\nforged choice"),)
+        )
+        app.push_screen(modal, callback=chosen.append)
+        await wait_until(lambda: modal.is_mounted, what="choice dialog mounted")
+        options = modal.query_one(OptionList)
+        await wait_until(lambda: app.focused is options, what="choice list focused")
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert (
+            str(options.get_option_at_index(0).prompt)
+            == f"{DATA_CONTROL_SEQUENCES_SHOWN}\\nforged choice"
+        )
+        await pilot.press("enter")
+        await wait_until(lambda: chosen == ["column-1"], what="choice returned by identity")
