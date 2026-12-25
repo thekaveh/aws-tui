@@ -246,6 +246,7 @@ async def test_rename_copy_and_delete_are_conditioned_on_observed_etag(
     client = _CopyClient()
     await _rename_with_size(monkeypatch, client, 5 * 1024**3)
 
+    client.head_object.assert_any_await(Bucket="bucket", Key="source", IfMatch='"source-etag"')
     client.copy_object.assert_awaited_once_with(
         Bucket="bucket",
         Key="destination",
@@ -255,6 +256,39 @@ async def test_rename_copy_and_delete_are_conditioned_on_observed_etag(
     )
     client.delete_object.assert_awaited_once_with(
         Bucket="bucket", Key="source", IfMatch='"source-etag"'
+    )
+
+
+async def test_rename_copy_passes_source_fields_that_copy_object_does_not_keep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CopyObject keeps content headers, metadata and tags, but not these five fields."""
+    client = _CopyClient()
+    source_fields = {
+        "StorageClass": "STANDARD_IA",
+        "ServerSideEncryption": "aws:kms",
+        "SSEKMSKeyId": "key-1",
+        "BucketKeyEnabled": True,
+        "WebsiteRedirectLocation": "/elsewhere",
+    }
+    plain_head = client.head_object.side_effect
+
+    def head_object(**kwargs: Any) -> dict[str, Any]:
+        response = dict(plain_head(**kwargs))
+        if kwargs["Key"] == "source":
+            response.update(source_fields)
+        return response
+
+    client.head_object.side_effect = head_object
+    await _rename_with_size(monkeypatch, client, 5 * 1024**3)
+
+    client.copy_object.assert_awaited_once_with(
+        Bucket="bucket",
+        Key="destination",
+        CopySource={"Bucket": "bucket", "Key": "source"},
+        CopySourceIfMatch='"source-etag"',
+        IfNoneMatch="*",
+        **source_fields,
     )
 
 

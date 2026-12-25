@@ -236,7 +236,11 @@ def test_a_symlink_in_place_of_the_backup_is_refused(tmp_path: Path) -> None:
     assert (folder / BACKUP).is_symlink()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
+@pytest.mark.skipif(
+    # Windows first: it has no os.geteuid, and pytest evaluates this condition at import.
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="needs POSIX folder permissions; Windows has none and root ignores them",
+)
 def test_a_restore_that_fails_is_tried_again_at_the_next_start(tmp_path: Path) -> None:
     journal, _tid, folder = _killed_overwrite(tmp_path, pid=_exited_pid())
     folder.chmod(0o500)

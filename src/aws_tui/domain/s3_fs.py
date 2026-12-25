@@ -1222,6 +1222,7 @@ class S3FS:
                         )
                     source_etag = _quoted_etag(source_revision.etag)
                     if source_entry.size <= _MAX_COPY_OBJECT_SIZE:
+                        head = await s3.head_object(Bucket=bucket, Key=src_key, IfMatch=source_etag)
                         copy_task = asyncio.create_task(
                             s3.copy_object(
                                 Bucket=bucket,
@@ -1229,6 +1230,7 @@ class S3FS:
                                 CopySource={"Bucket": bucket, "Key": src_key},
                                 CopySourceIfMatch=source_etag,
                                 IfNoneMatch="*",
+                                **_copy_object_metadata(head),
                             )
                         )
                         try:
@@ -2438,6 +2440,22 @@ def _multipart_copy_metadata(head: dict[str, Any]) -> dict[str, Any]:
         "ObjectLockMode",
         "ObjectLockRetainUntilDate",
         "ObjectLockLegalHoldStatus",
+    )
+    return {field: head[field] for field in fields if field in head}
+
+
+def _copy_object_metadata(head: dict[str, Any]) -> dict[str, Any]:
+    """Translate source HEAD fields that CopyObject does not copy by itself.
+
+    CopyObject keeps the content headers, user metadata and tags. It does not keep the
+    storage class, the encryption settings or the website redirect.
+    """
+    fields = (
+        "WebsiteRedirectLocation",
+        "StorageClass",
+        "ServerSideEncryption",
+        "SSEKMSKeyId",
+        "BucketKeyEnabled",
     )
     return {field: head[field] for field in fields if field in head}
 

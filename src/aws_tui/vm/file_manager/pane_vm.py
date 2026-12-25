@@ -123,7 +123,12 @@ async def _list_for_display(
     return await provider.list(path), None
 
 
-def _visible_error_text(exc: BaseException) -> str | None:
+def visible_error_text(exc: BaseException) -> str | None:
+    """Redacted, user-presentable text for ``exc``, or ``None`` when empty.
+
+    Defined here because ``aws_tui.vm._errors`` imports this module; it
+    re-exports this function for the service VMs.
+    """
     text = str(exc)
     return redact_text(text) if text else None
 
@@ -1433,7 +1438,7 @@ class PaneVM(IsolatedComponentVM):
             self._replace_entries([])
             self._set_state(PaneState.ERROR)
             return
-        self._error_text = _visible_error_text(error)
+        self._error_text = visible_error_text(error)
         self._replace_entries([])
         self._set_state(state)
 
@@ -1679,4 +1684,4 @@ class PaneVM(IsolatedComponentVM):
         return tuple(e.inner for e in self._entries)
 
 
-__all__ = ["PaneState", "PaneVM", "PaneViewModel"]
+__all__ = ["PaneState", "PaneVM", "PaneViewModel", "visible_error_text"]

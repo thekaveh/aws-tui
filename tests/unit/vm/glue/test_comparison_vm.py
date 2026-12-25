@@ -739,3 +739,41 @@ async def test_a_listing_page_after_a_failed_fetch_keeps_the_fetch_failure(h, ki
     else:
         assert left.databases == (db, other)
     await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("tables_fail", [False, True])
+async def test_more_databases_after_choosing_a_database_keeps_the_table_listing_state(
+    h, tables_fail
+) -> None:
+    """More databases after a chosen database reset the side to "Choose a database".
+
+    The table listing below it said "Choose a table", or had failed with an error;
+    both were replaced, though the database and its listing stayed as they were.
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    if tables_fail:
+        gate = Gate(error=ProviderUnreachableError("offline"))
+        gate.release.set()
+        client.table_pages.append(gate)
+    else:
+        client.table_pages.append(([detail(ref()).summary], None))
+    revision = h.vm.choose_database("left", db.ref)
+    await h.vm.load_revision("left", revision)
+    listed = h.vm.side("left")
+    assert listed.status_text == ("Fetch failed" if tables_fail else "Choose a table")
+
+    client.database_pages.append(([other], None))
+    await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert left.databases == (db, other)
+    assert left.selected_database == db.ref
+    assert left.tables == listed.tables
+    assert left.state is listed.state
+    assert left.status_text == listed.status_text
+    assert left.error_text == listed.error_text
+    await h.vm.shutdown()

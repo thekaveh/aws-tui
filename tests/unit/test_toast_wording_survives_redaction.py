@@ -51,6 +51,7 @@ from aws_tui.vm._errors import visible_error_text
 from aws_tui.vm.chrome.toast_vm import ToastModel
 from aws_tui.vm.credential_recovery import classify_recovery_failure
 from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
+from aws_tui.vm.file_manager import pane_vm
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.settings.s3_connections_vm import S3ConnectionsVM
 
@@ -377,6 +378,14 @@ def _credential_process_failure() -> CredentialRetrievalError:
 def _assert_error_shown_as_written(error: BaseException | None) -> None:
     assert error is not None
     assert visible_error_text(error) == str(error)
+
+
+def test_the_file_pane_shows_errors_through_the_checked_helper() -> None:
+    """The S3 checks below hold for the file pane only if it uses this helper.
+
+    Before, the pane kept a private copy, so a change to that copy escaped them.
+    """
+    assert pane_vm.visible_error_text is visible_error_text
 
 
 @pytest.mark.parametrize(

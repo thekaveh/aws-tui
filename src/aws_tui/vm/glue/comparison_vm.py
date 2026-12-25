@@ -411,10 +411,14 @@ class GlueComparisonVM:
         if pager.requests >= _MAX_PAGES:
             return
         pager.requests += 1
-        # A listing page does not change the selected table's fetch, so the side
-        # keeps its state and freshness (the summary reads them) after the page,
-        # and a failed fetch keeps its failure.
-        kept = record.state.state if record.state.selected_table is not None else None
+        # A listing page does not change what was chosen below it: a database
+        # page keeps the chosen database's table listing, and a table page keeps
+        # the chosen table's fetch. So the side keeps its state and freshness (the
+        # summary reads them) after the page, and a failure keeps its error.
+        downstream = (
+            record.state.selected_table if kind == "tables" else record.state.selected_database
+        )
+        kept = record.state.state if downstream is not None else None
         record.state = replace(
             record.state,
             state=PaneState.LOADING,

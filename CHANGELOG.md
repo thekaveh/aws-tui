@@ -359,6 +359,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - S3 version history opens for a key that has many prefix neighbours, such as `a` beside `a0` to `a9999`. Before, the listing paged through the neighbours and failed with the bounded-entry error.
 - AWS profiles with quoted or tab-separated names, such as `[profile "dev team"]`, are listed, checked by `doctor` and probed for SSO tokens as the AWS SDK reads them. Before, aws-tui listed names that would not open, missed valid ones and reported SSO sessions as missing.
 - `aws-tui doctor` reads two config sections that name the same profile, such as `[profile dev]` and `[profile "dev"]`, as the AWS SDK does: the later one replaces the earlier one. Before, doctor merged their fields and could report credentials that the SDK does not find.
+- An S3 rename keeps the object's storage class, encryption settings (KMS key and bucket key) and website redirect. Before, a rename of an object up to 5 GiB made a STANDARD object with only the bucket's default encryption.
+- The Settings connection form refuses an endpoint host or a region that the AWS SDK refuses, such as `minio_local` or `us east 1`, and says why. Before, Save kept the connection, and every S3 call then failed with "Invalid endpoint" or an invalid-region error.
+- In the Glue comparison, **More DBs** keeps the status of the chosen database's table listing, including a failed listing and its error. Before, the side went back to "Choose a database".
 
 
 ## [0.9.0] - 2026-11-12

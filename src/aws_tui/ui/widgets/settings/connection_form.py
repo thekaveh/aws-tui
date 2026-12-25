@@ -8,7 +8,7 @@ by :class:`S3ConnectionFormVM` (composes
 helper. The widget consumes the VM's
 ``has_errors`` / ``errors`` / ``model`` surface and routes
 ``Input.Changed`` through ``form_vm.set_field`` so the
-validators (field-presence + name-format + URL-format +
+validators (field-presence + name-format + URL-format + region-format +
 endpoint-IFF-force-path-style cross-field) live in one place.
 The VM's persister is a no-op and its ``submit_command`` is unused:
 the parent panel persists the submitted model.
@@ -16,9 +16,11 @@ the parent panel persists the submitted model.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlsplit
 
 from textual import on
 from textual.app import ComposeResult
@@ -38,6 +40,19 @@ if TYPE_CHECKING:
     from reactivex.abc import DisposableBase
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+# The host and region rules of botocore.utils (is_valid_endpoint_url,
+# is_valid_ipv6_endpoint_url and validate_region_name). botocore refuses a client
+# for an endpoint or region that breaks them, so every S3 call of a saved
+# connection fails. The View layer may not import botocore, so the rules are
+# restated here; tests/unit/ui/test_connection_form_inline.py checks them against
+# botocore.
+_UNSAFE_URL_CHARS = frozenset("\t\r\n")
+_HOST_NAME_RE = re.compile(
+    r"^((?!-)[A-Z\d-]{1,63}(?<!-)\.)*((?!-)[A-Z\d-]{1,63}(?<!-))$", re.IGNORECASE
+)
+_IPV6_ZONE_RE = re.compile(r"^(?:[A-Za-z0-9._!~-]|%[0-9A-Fa-f]{2})+$")
+_REGION_RE = re.compile(r"^(?![0-9]+$)(?!-)[a-zA-Z0-9-]{,63}(?<!-)$")
 
 _FIELDS: tuple[tuple[str, str, str, bool], ...] = (
     ("name", "Name", "minio-local", False),
@@ -67,7 +82,39 @@ def _validate_endpoint_url(form: S3CompatForm) -> str | None:
     if not form.endpoint_url.strip():
         return None  # field-presence validator already flagged it
     error = validate_endpoint_url(form.endpoint_url)
-    return None if error is None else error.removeprefix("is ")
+    if error is not None:
+        return error.removeprefix("is ")
+    if not _sdk_accepts_endpoint_host(form.endpoint_url.strip()):
+        return "contains an invalid host name: use letters, digits, hyphens and dots"
+    return None
+
+
+def _sdk_accepts_endpoint_host(url: str) -> bool:
+    """Whether botocore accepts the host of ``url``, a URL that already passed
+    :func:`validate_endpoint_url`."""
+    if _UNSAFE_URL_CHARS.intersection(url):
+        return False
+    host = urlsplit(url).hostname or ""
+    address, _, zone = host.partition("%")
+    try:
+        ipaddress.IPv6Address(address)
+    except ValueError:
+        pass
+    else:
+        return not zone or _IPV6_ZONE_RE.match(zone) is not None
+    return 0 < len(host) <= 255 and _HOST_NAME_RE.match(host.removesuffix(".")) is not None
+
+
+def _validate_region(form: S3CompatForm) -> str | None:
+    """``region`` must be a name botocore accepts: letters, digits and
+    hyphens, at most 63 characters, not only digits, and no hyphen at
+    either end."""
+    region = form.region.strip()
+    if not region:
+        return None  # field-presence validator already flagged it
+    if _REGION_RE.fullmatch(region) is None:
+        return "must be a region name such as us-east-1"
+    return None
 
 
 async def _noop_persister(_m: S3CompatForm) -> None:
@@ -200,6 +247,7 @@ class ConnectionFormInline(Widget):
             validators={
                 "name": _validate_name,
                 "endpoint_url": _validate_endpoint_url,
+                "region": _validate_region,
             },
         )
 
@@ -375,6 +423,7 @@ class ConnectionFormInline(Widget):
             validators={
                 "name": _validate_name,
                 "endpoint_url": _validate_endpoint_url,
+                "region": _validate_region,
             },
         )
         self._errors_sub = self._form_vm.on_errors_changed.subscribe(

@@ -279,6 +279,39 @@ async def test_rename_preserves_content(s3_endpoint: str) -> None:
     assert out == b"hello"
 
 
+async def test_rename_keeps_storage_class_and_encryption(s3_endpoint: str) -> None:
+    """CopyObject does not copy these from the source; an S3 rename must pass them.
+
+    Before, a rename of an object up to 5 GiB made a STANDARD object without its KMS key.
+    """
+    key_id = "arn:aws:kms:us-east-1:123456789012:key/rename-test"
+    await _make_bucket(s3_endpoint, "mybkt")
+    async with _session().client("s3", endpoint_url=s3_endpoint) as s3:
+        await s3.put_object(
+            Bucket="mybkt",
+            Key="a",
+            Body=b"hello",
+            StorageClass="STANDARD_IA",
+            ServerSideEncryption="aws:kms",
+            SSEKMSKeyId=key_id,
+            BucketKeyEnabled=True,
+            ContentType="text/x-custom",
+            Metadata={"origin": "test"},
+        )
+    fs = _fs(s3_endpoint, bucket="mybkt")
+
+    await fs.rename(PathRef.from_posix("/a"), PathRef.from_posix("/b"))
+
+    async with _session().client("s3", endpoint_url=s3_endpoint) as s3:
+        head = await s3.head_object(Bucket="mybkt", Key="b")
+    assert head.get("StorageClass") == "STANDARD_IA"
+    assert head.get("ServerSideEncryption") == "aws:kms"
+    assert head.get("SSEKMSKeyId") == key_id
+    assert head.get("BucketKeyEnabled") is True
+    assert head["ContentType"] == "text/x-custom"
+    assert head["Metadata"] == {"origin": "test"}
+
+
 async def test_rename_directory_is_rejected_explicitly(s3_endpoint: str) -> None:
     await _make_bucket(s3_endpoint, "mybkt")
     await _put(s3_endpoint, "mybkt", "folder/a.txt", b"hello")

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import botocore.utils
 import pytest
+from botocore.exceptions import InvalidRegionError
 
 from aws_tui.ui.widgets.settings.connection_form import ConnectionFormInline
 
@@ -52,6 +54,64 @@ def test_endpoint_url_invalid() -> None:
     assert _error("endpoint_url", "https://user:pass@example.com") is not None
     assert _error("endpoint_url", "https://example.com?X-Amz-Signature=sig") is not None
     assert _error("endpoint_url", "https://example.com#SECRETFRAG") is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://minio_local:9000",
+        "http://-bad.example.com",
+        "http://bad-.example.com",
+        "http://a..b",
+        "http://" + "a" * 64 + ".com",
+        "http://" + ".".join(["a" * 63] * 4) + ".com",
+        "http://host%20name",
+        "http://exa$mple.com",
+        "http://exämple.com",
+        "http://local\thost:9000",
+        "http://[fe80::1%25e$h0]:9000",
+    ],
+)
+def test_endpoint_url_refuses_a_host_botocore_refuses(url: str) -> None:
+    """Before, Save kept such an endpoint; every S3 call then failed with "Invalid endpoint"."""
+    assert not botocore.utils.is_valid_uri(url)
+    assert _error("endpoint_url", url) == (
+        "contains an invalid host name: use letters, digits, hyphens and dots"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:9000",
+        "http://127.0.0.1:9000",
+        "http://[::1]:9000",
+        "http://[fe80::1%25eth0]:9000",
+        "https://MinIO.Internal.:443/path",
+        "https://xn--exmple-cua.com",
+        "http://" + "a" * 63 + ".com",
+        "https://abc123.r2.cloudflarestorage.com",
+    ],
+)
+def test_endpoint_url_keeps_a_host_botocore_accepts(url: str) -> None:
+    assert botocore.utils.is_valid_uri(url)
+    assert _error("endpoint_url", url) is None
+
+
+@pytest.mark.parametrize(
+    "region", ["us east 1", "us_east_1", "eu-west-1/", "-x", "x-", "12345", "a" * 64]
+)
+def test_region_refuses_a_name_botocore_refuses(region: str) -> None:
+    """Before, Save kept such a region; every S3 call then failed with InvalidRegionError."""
+    with pytest.raises(InvalidRegionError):
+        botocore.utils.validate_region_name(region)
+    assert _error("region", region) == "must be a region name such as us-east-1"
+
+
+@pytest.mark.parametrize("region", ["us-east-1", "auto", "garage", "US-EAST-1", "a" * 63])
+def test_region_keeps_a_name_botocore_accepts(region: str) -> None:
+    botocore.utils.validate_region_name(region)
+    assert _error("region", region) is None
 
 
 @pytest.mark.parametrize("field", ["region", "access_key_id", "secret_access_key"])
