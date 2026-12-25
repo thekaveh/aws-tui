@@ -313,6 +313,11 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - The EMR Serverless logs pane now says when a run's log locations are not known yet, and that r in the detail pane retries. Before, it showed "(press Enter to load logs)", and Enter and r did nothing.
 - When the finished-transfer history passes 100 entries, the transfers list now removes the transfer that finished first. Before, it removed the earliest started, so a long transfer that finished last disappeared as soon as it finished.
 - The EMR Serverless dashboard open and copy actions now work again after a request that ends at once, for example on a sign-in error. Before, the page stayed "busy" and refused every later dashboard request.
+- Retrying credentials or editing an S3-compatible connection keeps the screen responsive while the keychain waits to be unlocked. Before, the read ran on the event loop and the app stopped repainting and taking keys until the prompt was answered.
+- When the S3 retry after a local fallback fails, the notice names the source it tried. Before, it said "all sources unavailable" and replaced the startup notice that counted the sources not tried.
+- When quit waits for a slow step, the notice says which step it waits for, for example "Still stopping the sign-in retry…". Before, it said "Still saving credential [REDACTED]…" for the credential retry.
+- When the Settings view fails to mount, the toast says "Could not open Settings; try again". Before, it said "restored settings" while the error surface was shown.
+- y, Q and V do nothing outside the Glue page. Before, they raised Glue advisories on the S3, Athena, EMR and Settings pages.
 
 
 ## [0.9.0] - 2026-11-12

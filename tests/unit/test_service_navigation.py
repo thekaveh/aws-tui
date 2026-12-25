@@ -85,7 +85,7 @@ class MountHarness:
             mount_local_fallback=self.local_fallback,
             begin_retry=lambda target: self.checkpoint("begin-retry"),
             report_retry_failure=lambda target, outcome: self.checkpoint(f"retry-failed-{outcome}"),
-            report_local_fallback=lambda: self.checkpoint("fallback-notice"),
+            report_local_fallback=lambda target: self.checkpoint(f"fallback-notice-{target.name}"),
             restore_navigation=lambda service: self.checkpoint(f"restore-{service}"),
             refresh_hints=lambda: self.checkpoint("refresh-hints"),
         )
@@ -172,7 +172,11 @@ async def test_remembered_local_fallback_retry_keeps_existing_policy(outcome):
         assert not nav.local_fallback
         assert nav.fallback_connection is None
     else:
-        assert harness.events[3:] == ["retry-failed-timeout", "fallback-notice", "local-fallback"]
+        assert harness.events[3:] == [
+            "retry-failed-timeout",
+            "fallback-notice-remembered",
+            "local-fallback",
+        ]
         assert nav.local_fallback
         assert nav.fallback_connection is remembered
 

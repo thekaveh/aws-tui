@@ -69,6 +69,17 @@ HOST_AWS_ENVIRONMENT_PREFIXES = ("AWS_ENDPOINT_URL_",)
 such as the service endpoint ``AWS_ENDPOINT_URL_S3``.
 """
 
+HOST_APP_ENVIRONMENT_VARIABLES = (
+    "AWS_TUI_DEMO",
+    "AWS_TUI_TRANSFER_LINGER",
+)
+"""Host aws-tui variables that ``tests/conftest.py`` removes.
+
+``AWS_TUI_DEMO`` starts every launch in demo mode. The transfers overlay reads
+``AWS_TUI_TRANSFER_LINGER`` once, when it is imported, so the conftest removes
+both names when it loads and again before every test.
+"""
+
 
 def host_aws_environment(environ: Mapping[str, str]) -> set[str]:
     """Return the names in *environ* that ``tests/conftest.py`` removes before every test."""

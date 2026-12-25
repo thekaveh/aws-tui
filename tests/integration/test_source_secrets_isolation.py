@@ -8,18 +8,21 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from aws_tui import app as app_module
 from aws_tui.app import AwsTuiApp
 from aws_tui.composition import build_app_context
-from aws_tui.infra.config_store import ConnectionEntry
+from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
 from aws_tui.infra.connection_resolver import ConnectionResolver
 from aws_tui.infra.keychain import InMemoryKeychain
 from aws_tui.ui.widgets.dual_pane import DualPane
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from tests.helpers import drain_workers, wait_until
 from tests.integration.test_aws_profile_env import _make_app_with_two_profiles
+from tests.unit.test_credential_retry_no_pane import _app_for_retry
 
 
 class _Keychain(InMemoryKeychain):
@@ -204,3 +207,126 @@ async def test_swap_source_skips_a_source_whose_secrets_cannot_be_read(tmp_path,
     finally:
         ctx.root_vm.dispose()
         ctx.log_sink.close()
+
+
+def _stored_source_resolver(tmp_path: Path, keychain: _Keychain) -> ConnectionResolver:
+    store = ConfigStore(path=tmp_path / "sources" / "config.toml")
+    store.add_connection(
+        ConnectionEntry(
+            name="minio",
+            kind="s3-compatible",
+            credentials="keychain:minio-service",
+            endpoint_url="https://objects.example.test",
+            region="us-east-1",
+        )
+    )
+    keychain.set("minio-service", "access_key_id", "minio-id")
+    keychain.set("minio-service", "secret_access_key", "minio-secret")
+    return ConnectionResolver(
+        config_store=store,
+        keychain=keychain,
+        aws_config_path=tmp_path / "missing-aws-config",
+        aws_credentials_path=tmp_path / "missing-aws-credentials",
+    )
+
+
+async def test_a_credential_retry_reads_the_sources_keys_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry read the keychain on the event loop, so a locked keychain froze the screen."""
+    keychain = _Keychain()
+    resolver = _stored_source_resolver(tmp_path, keychain)
+    connection = resolver.resolve("minio")
+    retried: list[str | None] = []
+
+    async def no_pane(**kwargs: object) -> object:
+        retried.append(kwargs["resolved"].secret_access_key)  # type: ignore[attr-defined]
+        return app_module._NO_PANE_FOR_SOURCE
+
+    app = _app_for_retry(monkeypatch, connection, [], no_pane)
+    app._app_ctx.connection_resolver = resolver
+    keychain.on_main_thread.clear()
+
+    await app._recover_active_source()
+
+    assert retried == ["minio-secret"]
+    assert keychain.on_main_thread
+    assert not any(keychain.on_main_thread)
+
+
+@pytest.mark.parametrize(
+    ("change", "notices"),
+    [
+        ("source", []),
+        ("view", ["The view changed during the retry; retry again."]),
+    ],
+)
+async def test_a_credential_retry_stops_when_the_view_changes_during_the_key_read(
+    monkeypatch: pytest.MonkeyPatch, change: str, notices: list[str]
+) -> None:
+    """The keys are read off the event loop, so the source or the view can change meanwhile."""
+    connection = SimpleNamespace(name="minio", kind="s3-compatible", region="us-east-1")
+    toasts: list[str] = []
+    retried: list[object] = []
+
+    async def refresh(**kwargs: object) -> object:
+        retried.append(kwargs["resolved"])
+        return app_module._NO_PANE_FOR_SOURCE
+
+    app = _app_for_retry(monkeypatch, connection, toasts, refresh)
+
+    def resolve_while_the_view_changes(_name: str) -> object:
+        if change == "source":
+            app._source_revision += 1
+        else:
+            app.service_navigation = SimpleNamespace(owner=("external", 1))
+        return connection
+
+    app._app_ctx.connection_resolver = SimpleNamespace(resolve=resolve_while_the_view_changes)
+
+    await app._recover_active_source()
+
+    assert retried == []
+    assert toasts == notices
+
+
+def _app_with_bound_pane(resolver: object, pane: object) -> tuple[AwsTuiApp, list[object]]:
+    dual = SimpleNamespace(left=pane, right=SimpleNamespace(current_connection_key=None))
+    app = object.__new__(AwsTuiApp)
+    app._app_ctx = SimpleNamespace(connection_resolver=resolver)  # type: ignore[attr-defined]
+    app._dual_pane = lambda: dual  # type: ignore[method-assign]
+    rebound: list[object] = []
+
+    async def rebind(target: object, conn: object) -> None:
+        rebound.append((target, conn.secret_access_key))  # type: ignore[attr-defined]
+
+    app._rebind_edited_pane = rebind  # type: ignore[method-assign]
+    return app, rebound
+
+
+async def test_a_connection_edit_reads_the_panes_keys_off_the_event_loop(tmp_path: Path) -> None:
+    """The reload after a Settings edit read the keychain on the event loop."""
+    keychain = _Keychain()
+    pane = SimpleNamespace(current_connection_key=("s3-compatible", "minio"))
+    app, rebound = _app_with_bound_pane(_stored_source_resolver(tmp_path, keychain), pane)
+    keychain.on_main_thread.clear()
+
+    await app._reload_panes_for(("minio",), deleted=False)
+
+    assert rebound == [(pane, "minio-secret")]
+    assert keychain.on_main_thread
+    assert not any(keychain.on_main_thread)
+
+
+async def test_a_connection_edit_leaves_a_pane_that_changed_source_during_the_key_read() -> None:
+    pane = SimpleNamespace(current_connection_key=("s3-compatible", "minio"))
+
+    def resolve_while_the_pane_moves(_name: str) -> object:
+        pane.current_connection_key = None
+        return SimpleNamespace(secret_access_key="minio-secret")
+
+    app, rebound = _app_with_bound_pane(SimpleNamespace(resolve=resolve_while_the_pane_moves), pane)
+
+    await app._reload_panes_for(("minio",), deleted=False)
+
+    assert rebound == []

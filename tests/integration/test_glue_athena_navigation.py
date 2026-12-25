@@ -851,6 +851,51 @@ async def test_live_glue_invalid_selection_actions_retain_advisory_toast(
             ctx.root_vm.dispose()
 
 
+_GLUE_TABLE_ADVISORIES = {
+    "glue-table-reference-unavailable",
+    "glue-athena-table-unavailable",
+    "glue-athena-snapshot-unavailable",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ["s3", "athena", "emr-serverless", SETTINGS_NAV_ID])
+async def test_glue_table_actions_off_the_glue_page_raise_no_toast(
+    tmp_path: Path,
+    service_id: str,
+) -> None:
+    """y, Q and V on another page raised Glue advisories.
+
+    The other Glue actions already did nothing off the Glue page.
+    """
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _open_service(ctx, app, pilot, service_id)
+            assert ctx.root_vm.content_host.current_id == service_id
+
+            for action_id in (
+                "glue.copy_table_ref",
+                "glue.query_in_athena",
+                "glue.time_travel_in_athena",
+            ):
+                await _invoke(app, action_id)
+            await _wait_for_service_setup(ctx, app, pilot)
+
+            # An advisory stays for eight seconds, so one raised above is still listed.
+            shown = {toast.model.id for toast in ctx.root_vm.chrome.toast_stack.toasts}
+            assert shown & _GLUE_TABLE_ADVISORIES == set()
+            assert ctx.root_vm.content_host.current_id == service_id
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+
+
 @pytest.mark.asyncio
 async def test_athena_to_glue_opens_one_unambiguous_visible_table(
     tmp_path: Path,

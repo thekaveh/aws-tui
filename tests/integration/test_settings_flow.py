@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from aws_tui.app import AwsTuiApp
+from aws_tui.app import _RETRY_CREDENTIALS_HINT, AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.config_store import ConfigStore
@@ -927,6 +927,50 @@ async def test_failed_s3_retry_after_local_fallback_does_not_say_trying_next(
 
 
 @pytest.mark.asyncio
+async def test_failed_s3_retry_after_local_fallback_names_the_source_it_tried(
+    tmp_path: Path,
+) -> None:
+    """The retry tries the remembered source alone, but its notice said "all sources unavailable".
+
+    That notice also replaced a startup notice that counted the sources not tried.
+    """
+    config_dir = _prep(tmp_path, _MINIO_LOCAL_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    app._chain_resolved_to_local = True
+    app._chain_initial_conn = ctx.connection_resolver.resolve("minio-local")
+
+    async def _noop_cancel_transfers() -> None:
+        return None
+
+    async def _failed_try_connection(retry_conn: object, *, timeout: float = 90.0) -> str:
+        del retry_conn, timeout
+        return "unreachable"
+
+    async def _local_mount(*args: object, **kwargs: object) -> bool:
+        del args, kwargs
+        return True
+
+    app._cancel_transfer_workers_before_content_swap = _noop_cancel_transfers  # type: ignore[method-assign]
+    app._try_connection = _failed_try_connection  # type: ignore[method-assign]
+    app._mount_local_only_dual_pane = _local_mount  # type: ignore[method-assign]
+
+    try:
+        assert await app._mount_service_view("s3")
+        texts = {
+            toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+        }
+    finally:
+        with contextlib.suppress(Exception):
+            _dispose(ctx)
+
+    notice = texts["boot-fallback-local"]
+    assert "minio-local unavailable, both panes set to local" in notice
+    assert "all sources" not in notice
+    assert _RETRY_CREDENTIALS_HINT in notice
+
+
+@pytest.mark.asyncio
 async def test_local_only_mount_returns_true_only_with_mounted_view(tmp_path: Path) -> None:
     from aws_tui.ui.widgets.dual_pane import DualPane
 
@@ -1104,6 +1148,45 @@ async def test_settings_mount_failure_leaves_error_surface(
                 errors,
             )
             assert ctx.root_vm.content_host.current_id == "settings"
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_settings_mount_failure_says_try_again_instead_of_restored(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Settings stays the current view, but the toast said "restored settings"."""
+    from aws_tui.ui.widgets.settings_view import SettingsView
+
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            host = app.query_one("#content-host")
+            real_mount = host.mount
+
+            def fail_settings(*widgets: object, **kwargs: object) -> object:
+                if any(isinstance(widget, SettingsView) for widget in widgets):
+                    raise RuntimeError("settings mount failed")
+                return real_mount(*widgets, **kwargs)
+
+            monkeypatch.setattr(host, "mount", fail_settings)
+
+            await app._mount_settings_view()
+
+            texts = {
+                toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+            }
+            assert ctx.root_vm.content_host.current_id == "settings"
+            assert "Could not open Settings; try again" in texts["navigation-adoption-failed"]
+            assert "restored" not in texts["navigation-adoption-failed"]
     finally:
         _dispose(ctx)
 

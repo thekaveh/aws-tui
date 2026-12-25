@@ -7,8 +7,11 @@ secret value, so the app's own wording was shown as "credentials [REDACTED] the
 command palette" or "SSO token [REDACTED]". App wording ends on such a word or
 puts "," or ";" after it.
 
-The static scan at the end is the backstop: every string literal in the modules
-that write this text comes back from ``redact_text`` with its words unchanged.
+The static scan at the end is the backstop for the modules listed in
+``_SCANNED_MODULES``: every string literal in them comes back from
+``redact_text`` with its words unchanged. The list holds modules whose own
+wording reaches ``redact_text``; it is not every module that writes text a
+user can see.
 """
 
 from __future__ import annotations
@@ -125,6 +128,15 @@ def test_the_local_fallback_toast_is_shown_as_written(untried: int) -> None:
     _assert_shown_as_written(stack)
 
 
+def test_the_retry_local_fallback_toast_names_the_source_as_written() -> None:
+    stack = _StubStack()
+
+    _app(stack)._raise_local_fallback_toast(source=_S3_COMPATIBLE)
+
+    _assert_shown_as_written(stack)
+    assert "minio-local unavailable, both panes set to local" in stack.raised[0].text
+
+
 @pytest.mark.parametrize(
     "outcome",
     [
@@ -214,6 +226,47 @@ async def test_the_recovery_success_toast_is_shown_as_written(
 
     assert [model.id for model in stack.raised] == ["credential-recovery-success"]
     _assert_shown_as_written(stack)
+
+
+def _shutdown_steps_with_notice() -> list[str]:
+    """The constant step id of every ``await_cleanup`` call in app.py."""
+    tree = ast.parse(_source_path("app.py").read_text(encoding="utf-8"))
+    steps: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "await_cleanup"
+            and node.args
+        ):
+            pieces = _literal_pieces(node.args[0])
+            if pieces is not None:
+                steps.append(_FIELD.join(pieces))
+    return steps
+
+
+def test_every_shutdown_step_notice_is_shown_as_written() -> None:
+    """The step "credential_recovery.task" was shown as "Still saving credential [REDACTED]…"."""
+    steps = _shutdown_steps_with_notice()
+
+    assert "credential_recovery.task" in steps
+    generic = app_module._shutdown_step_notice("unknown.step")
+    for step in steps:
+        assert app_module._shutdown_step_notice(step) != generic, step
+        stack = _StubStack()
+        notifications.advise(
+            stack,  # type: ignore[arg-type]
+            subject="Transfer",
+            message=app_module._shutdown_step_notice(step),
+        )
+        _assert_shown_as_written(stack)
+
+
+def test_the_credential_retry_shutdown_notice_says_it_is_stopping() -> None:
+    """Quit cancels the retry; the notice said it was still saving it."""
+    assert app_module._shutdown_step_notice("credential_recovery.task") == (
+        "Still stopping the sign-in retry…"
+    )
 
 
 @pytest.mark.parametrize(
@@ -421,7 +474,8 @@ def test_the_shared_keychain_entry_error_is_shown_as_written() -> None:
     assert redact_text(str(raised.value)) == str(raised.value)
 
 
-# Every module that writes text a user can see in a toast, pane, dialog or doctor report.
+# Modules whose own wording reaches ``redact_text`` (toasts, pane and dialog errors, doctor).
+# Other modules also write text a user can see; add a module here when its text gets redacted.
 _SCANNED_MODULES = (
     "app.py",
     "vm/credential_recovery.py",
@@ -439,6 +493,11 @@ _SCANNED_MODULES = (
     "infra/keymap_store.py",
     "infra/aws_session.py",
     "domain/athena_runner.py",
+    "domain/local_fs.py",
+    "domain/cross_fs.py",
+    "domain/s3_versions.py",
+    "domain/emr_cloudwatch_logs.py",
+    "ui/widgets/settings/s3_connections_panel.py",
 )
 _FIELD = "VALUE"
 

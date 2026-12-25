@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
 import threading
 from contextlib import asynccontextmanager
 
@@ -11,6 +13,7 @@ from textual.widgets import Button, Input, OptionList, Static, TextArea
 
 from aws_tui.domain.sql_authoring import format_sql
 from aws_tui.infra.sql_snippet_store import SqlSnippetStore
+from aws_tui.ui.widgets.athena import query_view
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
@@ -494,3 +497,18 @@ async def test_stale_format_feedback_does_not_hide_a_later_rejection(tmp_path):
             lambda: "INVALID QUERY" in str(status.render()), what="status shows the rejection"
         )
         no_starts(fake)
+
+
+def test_the_query_view_imports_textual_editor_types_from_the_public_api():
+    """It imported them from private Textual modules, which a Textual upgrade can move."""
+    tree = ast.parse(inspect.getsource(query_view))
+    private = [
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and node.module.split(".")[0] == "textual"
+        and any(part.startswith("_") for part in node.module.split("."))
+    ]
+
+    assert private == []

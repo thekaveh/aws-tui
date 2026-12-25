@@ -13,12 +13,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
 from textual.css.query import NoMatches
-from textual.document._document import Document, EditResult, Selection
-from textual.document._edit import Edit
 from textual.message import Message
 from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, Static, TextArea
+from textual.widgets.text_area import Document, Edit, EditResult, Selection
 from vmx import Message as HubMessage
 from vmx import MessageHub
 

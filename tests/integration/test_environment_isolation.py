@@ -37,3 +37,15 @@ def test_the_isolation_names_the_ca_bundle_endpoint_and_retry_variables() -> Non
     }
     unrelated = {"HOME": "placeholder", "AWS_TUI_DEMO": "placeholder"}
     assert host_aws_environment(host | unrelated) == set(host)
+
+
+def test_tests_run_without_the_host_app_variables() -> None:
+    """``AWS_TUI_DEMO=1`` in the shell put every CLI test in demo mode.
+
+    ``AWS_TUI_TRANSFER_LINGER`` is read once, when the transfers overlay is imported, so a host
+    value changed how long finished rows stayed in every test of the overlay.
+    """
+    from aws_tui.ui.widgets import transfers_overlay
+
+    assert {"AWS_TUI_DEMO", "AWS_TUI_TRANSFER_LINGER"} & set(os.environ) == set()
+    assert transfers_overlay._LINGER_SECONDS == transfers_overlay._DEFAULT_LINGER_SECONDS

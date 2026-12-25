@@ -11,8 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from aws_tui.infra import paths
-from tests.helpers import host_aws_environment
+from tests.helpers import HOST_APP_ENVIRONMENT_VARIABLES, host_aws_environment
+
+# Before anything imports ``aws_tui``: importing the package imports the transfers overlay, which
+# reads its linger once. So this module imports ``aws_tui`` modules only inside fixtures.
+for _variable in HOST_APP_ENVIRONMENT_VARIABLES:
+    os.environ.pop(_variable, None)
 
 _TESTS_ROOT = Path(__file__).parent
 
@@ -42,6 +46,8 @@ def _isolated_user_folders(monkeypatch: pytest.MonkeyPatch, _isolated_user_folde
     by patching ``Path.home`` or the ``paths`` resolvers, patches after this
     fixture and wins.
     """
+    from aws_tui.infra import paths
+
     home = _isolated_user_folder / "home"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(
@@ -64,14 +70,15 @@ def _isolated_aws_environment(
     retry and CA bundle variables, so a fallback such as the ``us-east-1``
     default region does not change with ``AWS_DEFAULT_REGION`` on the machine
     that runs the suite, and boto never asks the EC2 metadata service for
-    credentials.
+    credentials. The host's ``AWS_TUI_DEMO`` and ``AWS_TUI_TRANSFER_LINGER`` are
+    removed too, so no launch starts in demo mode unless the test asks for it.
 
     The AWS config, credentials and boto files are never the host's. The
     integration and e2e tiers get empty files in ``tmp_path``. Other tiers get
     absent files outside ``tmp_path``, so no extra files show up in their
     directory listings; a test that needs one sets the variable itself.
     """
-    for variable in host_aws_environment(os.environ):
+    for variable in (*host_aws_environment(os.environ), *HOST_APP_ENVIRONMENT_VARIABLES):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
 

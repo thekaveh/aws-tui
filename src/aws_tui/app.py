@@ -826,6 +826,33 @@ def _show_operation(src_pane: object, targets: list[object], *, running: bool) -
 SHUTDOWN_NOTICE_SECONDS = 3.0
 
 
+# What a quit still waits for, by the first part of a shutdown step id. Step ids are not
+# wording: "credential recovery" came back from redaction as "credential [REDACTED]".
+_SHUTDOWN_STEP_NOTICES = {
+    "glue_comparison": "closing the Glue comparison",
+    "s3_versions": "closing the S3 version browser",
+    "recursive_upload": "closing the upload review",
+    "workspace_library": "closing the workspace library",
+    "scoped_overview": "closing the overview",
+    "credential_recovery": "stopping the sign-in retry",
+    "command_palette": "closing the command palette",
+    "service_navigation": "finishing the service change",
+    "table_navigation": "finishing the table handoff",
+    "transfer_workers": "stopping transfers",
+    "transfer_history": "saving the transfer history",
+    "athena_drafts": "saving Athena drafts",
+    "content_host": "closing the open view",
+    "aws_session": "closing AWS connections",
+    "demo_emrs": "closing the demo EMR service",
+}
+
+
+def _shutdown_step_notice(step: str) -> str:
+    """Return what a quit still waits for, for the shutdown ``step`` id."""
+    action = _SHUTDOWN_STEP_NOTICES.get(step.split(".", 1)[0], "closing aws-tui")
+    return f"Still {action}…"
+
+
 async def _await_with_notice(
     step: str,
     run: Callable[[], Awaitable[object]],
@@ -1940,10 +1967,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 toast_id=self._outcome_toast_id(conn),
             )
 
-    def _raise_local_fallback_toast(self, untried: int = 0) -> None:
-        """Report the local fallback; ``untried`` counts the sources that were not tried."""
+    def _raise_local_fallback_toast(
+        self, untried: int = 0, *, source: Connection | None = None
+    ) -> None:
+        """Report the local fallback; ``untried`` counts the sources that were not tried.
+
+        ``source`` is the one source that a retry tried, when the retry did not try a chain.
+        """
         ctx = self._app_ctx
-        if untried:
+        if source is not None:
+            message = f"{source.name} unavailable, both panes set to local"
+        elif untried:
             sources = "source" if untried == 1 else "sources"
             message = f"stopped with {untried} {sources} not tried, both panes set to local"
         else:
@@ -5505,13 +5539,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             return
 
         try:
-            resolved = ctx.connection_resolver.resolve(connection.name)
+            # A keychain read can wait for the user to unlock it, so it runs off the event loop.
+            resolved = await asyncio.to_thread(ctx.connection_resolver.resolve, connection.name)
         except Exception as exc:
             ctx.log_sink.warning(
                 "credential_recovery.resolve_failed",
                 error_type=type(exc).__name__,
             )
             self._show_generic_credential_guidance(connection)
+            return
+        if self._source_revision != revision or self.service_navigation.owner != navigation_owner:
+            self._announce_retry_not_applied(revision)
             return
         if connection_binding_identity(resolved) != connection_binding_identity(connection):
             ctx.log_sink.warning(
@@ -7372,9 +7410,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     async def action_query_glue_table_in_athena(self) -> None:
         self.record_action("glue.query_in_athena")
         page = self._glue_page()
-        if page is not None and not page.vm.actions_available:
+        if page is None:
             return
-        if page is not None and page.query_in_athena():
+        if not page.vm.actions_available:
+            return
+        if page.query_in_athena():
             return
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
@@ -7418,9 +7458,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def action_copy_glue_table_reference(self) -> None:
         self.record_action("glue.copy_table_ref")
         page = self._glue_page()
-        if page is not None and not page.vm.actions_available:
+        if page is None:
             return
-        if page is not None and page.vm.copy_table_reference():
+        if not page.vm.actions_available:
+            return
+        if page.vm.copy_table_reference():
             return
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
@@ -7478,9 +7520,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     async def action_time_travel_glue_table_in_athena(self) -> None:
         self.record_action("glue.time_travel_in_athena")
         page = self._glue_page()
-        if page is not None and not page.vm.actions_available:
+        if page is None:
             return
-        if page is not None and page.vm.time_travel_in_athena():
+        if not page.vm.actions_available:
+            return
+        if page.vm.time_travel_in_athena():
             return
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
@@ -8235,7 +8279,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 await self._rebind_pane_to_local(pane)
             else:
                 try:
-                    conn = self._app_ctx.connection_resolver.resolve(pane_name)
+                    # A keychain read can wait for the user to unlock it, so it runs off the
+                    # event loop. The result applies only if the pane still uses this source.
+                    conn = await asyncio.to_thread(
+                        self._app_ctx.connection_resolver.resolve, pane_name
+                    )
                 except ConnectionNotFound:
                     # The connection was deleted in Settings; falling back to
                     # the local filesystem is the intended recovery. A broader
@@ -8243,7 +8291,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     # config.toml, silently turning a live remote pane into a
                     # local one -- so the next copy targeted ``~`` instead of
                     # the bucket, with no toast and no log line.
-                    await self._rebind_pane_to_local(pane)
+                    if self._dual_pane() is dual and pane.current_connection_key == key:
+                        await self._rebind_pane_to_local(pane)
                 except Exception as exc:
                     self._app_ctx.log_sink.error(
                         "pane.rebind.resolve_failed",
@@ -8258,7 +8307,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                         toast_id=f"pane-rebind-{pane_name}",
                     )
                 else:
-                    await self._rebind_edited_pane(pane, conn)
+                    if self._dual_pane() is dual and pane.current_connection_key == key:
+                        await self._rebind_edited_pane(pane, conn)
 
     async def _rebind_edited_pane(self, pane: PaneVM, conn: Connection) -> None:
         """Rebind one pane after its connection changed, keeping its source on failure.
@@ -9810,12 +9860,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 error=str(exc),
                 error_type=type(exc).__name__,
             )
-            # Same recovery as the ``set_content`` failure branch above.
             # ``_replace_content_widget`` mounts its own generic placeholder,
-            # but without this the nav rail still showed Settings selected and
-            # no toast fired -- so a one-off mount failure read as "Settings is
-            # broken forever" rather than "that failed, try again".
-            self._restore_navigation_after_failed_adoption("Settings")
+            # but without a toast a one-off mount failure read as "Settings is
+            # broken forever" rather than "that failed, try again". Settings is
+            # still the current view here, so there is no view to restore.
+            with contextlib.suppress(Exception):
+                notifications.error(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Mount",
+                    message="Could not open Settings; try again",
+                    toast_id="navigation-adoption-failed",
+                )
 
     async def _mount_service_view(
         self, service_id: str, *, required_connection: Connection | None = None
@@ -9862,7 +9917,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ),
                 begin_retry=begin_retry,
                 report_retry_failure=report_retry_failure,
-                report_local_fallback=self._raise_local_fallback_toast,
+                report_local_fallback=lambda connection: self._raise_local_fallback_toast(
+                    source=connection
+                ),
                 restore_navigation=self._restore_navigation_after_failed_adoption,
                 refresh_hints=self._recompute_hint_disables,
             ),
@@ -10311,12 +10368,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 errors.append((step, exc))
 
         def announce_pending(step: str) -> None:
-            label = step.split(".", 1)[0].replace("_", " ")
             with contextlib.suppress(Exception):
                 notifications.advise(
                     ctx.root_vm.chrome.toast_stack,
                     subject="Transfer",
-                    message=f"Still saving {label}…",
+                    message=_shutdown_step_notice(step),
                     toast_id="shutdown-still-saving",
                 )
 

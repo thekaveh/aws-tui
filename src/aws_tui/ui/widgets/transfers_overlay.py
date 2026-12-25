@@ -39,8 +39,9 @@ from aws_tui.vm.file_manager.transfers_vm import TransfersVM
 
 # Seconds a completed/failed/cancelled transfer stays visible before it
 # fades out. Long enough that the user notices completion; short enough
-# that the box doesn't accumulate cruft. Override with $AWS_TUI_TRANSFER_LINGER
-# (used by tests so they don't have to sleep).
+# that the box doesn't accumulate cruft. $AWS_TUI_TRANSFER_LINGER sets it; it
+# is read once at import, and an invalid, negative or non-finite value uses
+# the default. 0 removes a finished row after the next refresh.
 _DEFAULT_LINGER_SECONDS = 3.0
 
 
