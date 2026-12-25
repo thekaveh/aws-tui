@@ -3,6 +3,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 
 import pytest
 from textual.widgets import Input, Select, Static, Switch
@@ -180,6 +181,7 @@ async def test_complete_export_ignores_projection_and_uses_original_execution(tm
         await pilot.press("escape")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX control characters in a local folder name")
 async def test_export_review_shows_control_characters_in_source_and_destination_as_escapes(
     tmp_path,
 ):

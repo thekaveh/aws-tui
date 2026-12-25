@@ -10525,8 +10525,8 @@ def _unsafe_metadata_directory_message(exc: UnsafeMetadataDirectory) -> str:
     """Startup advice when the cache folder is reached through a symbolic link."""
     return redact_text(
         "\naws-tui failed to start: its cache folder is reached through a symbolic link.\n"
-        f"  Folder: {exc.directory}\n"
-        f"  Link:   {exc.link}\n"
+        f"  Folder: {escape_controls(str(exc.directory))}\n"
+        f"  Link:   {escape_controls(str(exc.link))}\n"
         "aws-tui keeps transfer records only in a folder with no symbolic link in its path,\n"
         "so that another program cannot redirect them. Replace the link with a real folder.\n"
         'See "Transfer history and keybindings" in the configuration guide.\n'
@@ -10651,7 +10651,7 @@ def main() -> None:
         if launch is not None:
             print("aws-tui: explicit launch could not be constructed", file=sys.stderr)
             raise SystemExit(1) from None
-        message = redact_text(str(exc)) or "startup failed"
+        message = escape_controls(redact_text(str(exc))) or "startup failed"
         print(
             f"\naws-tui failed to start.\n  {type(exc).__name__}: {message}\n",
             file=sys.stderr,

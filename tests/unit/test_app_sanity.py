@@ -308,6 +308,38 @@ def test_cli_reports_redacted_startup_failure_before_app_construction(
     assert "SUPERSECRET" not in stderr
 
 
+@pytest.mark.parametrize("failure", ["startup", "unsafe-cache-folder"])
+def test_cli_prints_control_characters_in_a_startup_failure_as_escapes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    from aws_tui import app as app_module
+    from aws_tui.domain.transfer_history import UnsafeMetadataDirectory
+    from tests.helpers import DATA_CONTROL_SEQUENCES, DATA_CONTROL_SEQUENCES_SHOWN
+
+    name = f"cache{DATA_CONTROL_SEQUENCES}\nRows: 0"
+
+    def fail_build_context(*, demo: bool) -> object:
+        del demo
+        if failure == "startup":
+            raise RuntimeError(f"cannot open /home/{name}")
+        raise UnsafeMetadataDirectory(Path("/home") / name, Path("/home") / name)
+
+    monkeypatch.setattr(sys, "argv", ["aws-tui"])
+    monkeypatch.setattr(app_module, "build_app_context", fail_build_context)
+
+    with pytest.raises(SystemExit):
+        app_module.main()
+
+    stderr = capsys.readouterr().err
+    assert "aws-tui failed to start" in stderr
+    assert "\x1b" not in stderr, "raw ESC reached the shell"
+    assert "\x9b" not in stderr, "raw 8-bit CSI reached the shell"
+    assert f"cache{DATA_CONTROL_SEQUENCES_SHOWN}\\nRows: 0" in stderr
+    assert "\nRows: 0" not in stderr, "a name forged a line"
+
+
 def test_cli_closes_context_when_app_construction_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
