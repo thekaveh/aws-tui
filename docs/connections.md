@@ -193,11 +193,12 @@ or role source and verify it with `aws sts get-caller-identity --profile
 The retry acts on the active connection only. After a startup fallback
 ([§3](#3-auto-discovery-and-sso-cache-probe)), that is the connection that
 opened, not the selected one that failed. When every connection failed and both
-panes show local files, the active connection is the last one that startup
-opened. Startup does not open a connection whose SSO session has expired, that
-has no AWS credentials, or whose secrets cannot be read. When startup opened
-none, the active connection is the selected one. To retry the selected
-connection, select S3 in the navigation
+panes show local files, the active connection is the last connection that
+startup switched to before its S3 view failed. Startup skips a connection
+without switching to it when its SSO session has expired, it has no AWS
+credentials, its offline check fails, or its secrets cannot be read. When
+startup skipped every connection, the active connection is the selected one. To
+retry the selected connection, select S3 in the navigation
 ([§4](#4-switching-between-connections-at-runtime)) or relaunch.
 
 The retry is pinned to the active connection's name, kind, region, profile,

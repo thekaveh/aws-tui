@@ -1373,7 +1373,13 @@ async def test_runtime_alias_keeps_runtime_identity_but_uses_seeded_storage_name
     assert result_uris
     assert all(profile_marker in uri for uri in storage_uris)
     assert all(alias not in uri for uri in storage_uris)
-    assert all(table_ref.connection_name == alias for _ in uris)
+    app_queries = [
+        detail.summary.ref
+        for detail in fake.query_executions.values()
+        if detail.summary.ref.execution_id.startswith(f"{alias}-app-")
+    ]
+    assert app_queries
+    assert all(ref.connection_name == alias for ref in app_queries)
     for uri in uris:
         location = parse_s3_uri(uri)
         assert location is not None
