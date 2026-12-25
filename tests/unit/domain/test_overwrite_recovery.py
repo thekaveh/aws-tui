@@ -23,6 +23,8 @@ pytestmark = [
     pytest.mark.skipif(os.name != "posix", reason="owner liveness uses POSIX signals"),
 ]
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 BACKUP = ".aws-tui-backup-" + "0" * 32
 STAGE = ".aws-tui-stage-" + "1" * 32
 
@@ -117,7 +119,7 @@ raise SystemExit("the overwrite finished instead of dying")
         capture_output=True,
         text=True,
         timeout=60,
-        env=os.environ | {"PYTHONPATH": str(Path("src").absolute())},
+        env=os.environ | {"PYTHONPATH": str(REPO_ROOT / "src")},
         check=False,
     )
     assert child.returncode == 9, child.stdout + child.stderr

@@ -142,6 +142,10 @@ async def test_quit_is_handled_while_s3_listing_is_blocked(
             f"q was not handled while S3 {listing_key!r} awaited its listing; "
             "input dispatch remained blocked until the provider gate was released"
         )
+        # The wait above swallows its timeout, so check the cancellation here.
+        assert provider.list_cancelled.is_set(), (
+            f"quit did not cancel the blocked S3 {listing_key!r} listing before its gate opened"
+        )
 
 
 async def test_superseded_refresh_cannot_publish_cancellation_resistant_result(

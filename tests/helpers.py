@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from vmx import Message, MessageHub
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
     from reactivex import Observable
     from textual.app import App
@@ -47,12 +47,36 @@ HOST_AWS_ENVIRONMENT_VARIABLES = (
     "AWS_CONTAINER_AUTHORIZATION_TOKEN",
     "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
     "AWS_CREDENTIAL_FILE",
+    "AWS_CA_BUNDLE",
+    "REQUESTS_CA_BUNDLE",
+    "AWS_ENDPOINT_URL",
+    "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS",
+    "AWS_USE_FIPS_ENDPOINT",
+    "AWS_USE_DUALSTACK_ENDPOINT",
+    "AWS_MAX_ATTEMPTS",
+    "AWS_RETRY_MODE",
 )
 """Host AWS variables that ``tests/conftest.py`` removes before every test.
 
-Credentials, profile and region all change what the app resolves, so a test
-that passes on one developer's machine could fail on another's.
+Credentials, profile, region, endpoints, retries and the TLS trust store all
+change what the app resolves, so a test that passes on one developer's
+machine could fail on another's. botocore reads ``REQUESTS_CA_BUNDLE`` when
+``AWS_CA_BUNDLE`` is not set.
 """
+
+HOST_AWS_ENVIRONMENT_PREFIXES = ("AWS_ENDPOINT_URL_",)
+"""Prefixes of host AWS variables that ``tests/conftest.py`` also removes,
+such as the service endpoint ``AWS_ENDPOINT_URL_S3``.
+"""
+
+
+def host_aws_environment(environ: Mapping[str, str]) -> set[str]:
+    """Return the names in *environ* that ``tests/conftest.py`` removes before every test."""
+    return {
+        name
+        for name in environ
+        if name in HOST_AWS_ENVIRONMENT_VARIABLES or name.startswith(HOST_AWS_ENVIRONMENT_PREFIXES)
+    }
 
 
 def new_hub() -> MessageHub[Message]:

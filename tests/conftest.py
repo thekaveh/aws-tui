@@ -6,12 +6,13 @@ Tier-specific fixtures live in ``tests/<tier>/conftest.py``.
 from __future__ import annotations
 
 import itertools
+import os
 from pathlib import Path
 
 import pytest
 
 from aws_tui.infra import paths
-from tests.helpers import HOST_AWS_ENVIRONMENT_VARIABLES
+from tests.helpers import host_aws_environment
 
 _TESTS_ROOT = Path(__file__).parent
 
@@ -59,17 +60,18 @@ def _isolated_aws_environment(
 ) -> None:
     """Keep every test independent of the developer's AWS environment.
 
-    Every tier runs without the host's credential, profile and region
-    variables, so a fallback such as the ``us-east-1`` default region does not
-    change with ``AWS_DEFAULT_REGION`` on the machine that runs the suite, and
-    boto never asks the EC2 metadata service for credentials.
+    Every tier runs without the host's credential, profile, region, endpoint,
+    retry and CA bundle variables, so a fallback such as the ``us-east-1``
+    default region does not change with ``AWS_DEFAULT_REGION`` on the machine
+    that runs the suite, and boto never asks the EC2 metadata service for
+    credentials.
 
     The AWS config, credentials and boto files are never the host's. The
     integration and e2e tiers get empty files in ``tmp_path``. Other tiers get
     absent files outside ``tmp_path``, so no extra files show up in their
     directory listings; a test that needs one sets the variable itself.
     """
-    for variable in HOST_AWS_ENVIRONMENT_VARIABLES:
+    for variable in host_aws_environment(os.environ):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
 

@@ -49,8 +49,8 @@ from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
 from aws_tui.vm.glue.page_vm import GluePageVM
 from aws_tui.vm.messages import ConnectionChangedMessage
 from tests.helpers import (
-    HOST_AWS_ENVIRONMENT_VARIABLES,
     drain_workers,
+    host_aws_environment,
     record_hub,
     wait_until,
 )
@@ -60,7 +60,7 @@ from tests.helpers import (
 
 @pytest.mark.e2e
 def test_e2e_environment_disables_host_aws_credentials() -> None:
-    assert set(HOST_AWS_ENVIRONMENT_VARIABLES).isdisjoint(os.environ)
+    assert host_aws_environment(os.environ) == set()
     assert os.environ["AWS_EC2_METADATA_DISABLED"] == "true"
     boto_config = Path(os.environ["BOTO_CONFIG"])
     assert boto_config.read_text(encoding="utf-8") == ""

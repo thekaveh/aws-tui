@@ -25,6 +25,8 @@ from aws_tui.domain.transfer_history import (
 
 pytestmark = pytest.mark.unit
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def history_record(index: int = 1, **changes: object) -> TransferHistoryRecord:
     moment = datetime(2026, 10, 4, tzinfo=UTC) + timedelta(seconds=index)
@@ -353,7 +355,7 @@ assert (Path(sys.argv[1]) / '0000000000000002.json').exists()
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ | {"PYTHONPATH": str(Path("src").absolute())},
+        env=os.environ | {"PYTHONPATH": str(REPO_ROOT / "src")},
     )
     scan_deadline_seconds = 3
     try:

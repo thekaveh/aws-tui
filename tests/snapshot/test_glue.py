@@ -169,6 +169,9 @@ def test_glue_compact_snapshot(view: str, fixture: str, snap_compare) -> None:
     )
 
 
+# The guards read the raw SVG. Markup such as viewBox= and y="343.1" holds short
+# strings like "43" and "view" in every golden, so a guard for one matches the
+# text node of its cell, for example ">&#160;43&#160;".
 def _snapshot(test_name: str, theme: str | None = None) -> str:
     suffix = f"[{theme}]" if theme is not None else ""
     path = Path(__file__).parent / "__snapshots__" / "test_glue" / f"{test_name}{suffix}.raw"
@@ -181,7 +184,7 @@ def test_glue_overlay_and_focus_snapshot_content_guards() -> None:
     assert "analytics-prod·us-west-2" in focused
     assert "Iceberg&#160;metadata" in focused
     assert "Snapshot" in focused
-    assert "43" in focused
+    assert ">&#160;43&#160;" in focused
 
     for test_name in (
         "test_glue_open_context_picker_snapshot",
@@ -227,7 +230,7 @@ def test_glue_snapshot_content_guards(theme: str) -> None:
     snapshots = _snapshot("test_glue_iceberg_snapshots_snapshot", theme)
     assert "Snaps" in snapshots
     assert "Snapshot" in snapshots
-    assert "43" in snapshots
+    assert ">&#160;43&#160;" in snapshots
     assert "append" in snapshots
 
     focused = _snapshot("test_glue_focused_tab_snapshot", theme)
@@ -301,7 +304,7 @@ def test_glue_iceberg_preview_content_guards() -> None:
     assert "2&#160;rows&#160;·&#160;limit&#160;100" in loaded
     assert "click" in loaded
     assert "8822" in loaded
-    assert "view" in loaded
+    assert ">&#160;view&#160;" in loaded
 
     empty = _snapshot("test_glue_iceberg_preview_empty_snapshot")
     assert "Peek" in empty

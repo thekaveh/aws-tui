@@ -333,17 +333,28 @@ def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
         "2026-11-09 dependency maintenance pass",
     )
 
-    for name in (
+    # Read the pins from the table rows only: the prose also names tools that
+    # uv.lock does not hold, such as the workflows' `uv==0.13.4`.
+    table = "\n".join(line for line in ledger.splitlines() if line.startswith("|"))
+    table_pins = dict(re.findall(r"`([A-Za-z0-9._-]+)==([^`]+)`", table))
+    assert table_pins == {name: versions.get(name) for name in table_pins}
+    missing = {
         "aiobotocore",
         "aiofiles",
         "aioboto3",
         "anyio",
         "botocore",
         "duckdb",
+        "fonttools",
         "hatchling",
         "keyring",
+        "mypy",
+        "pip",
         "platformdirs",
+        "pre-commit",
         "pyarrow",
+        "pytest",
+        "pytest-asyncio",
         "reactivex",
         "regex",
         "rich",
@@ -354,8 +365,8 @@ def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
         "textual-dev",
         "tomli-w",
         "vmx",
-    ):
-        assert f"`{name}=={versions[name]}`" in ledger
+    } - table_pins.keys()
+    assert not missing, f"locked versions absent from the ledger table: {sorted(missing)}"
 
     build_requirement = project["build-system"]["requires"][0]
     assert f"`build-system.requires` constrained to `{build_requirement}`" in ledger
