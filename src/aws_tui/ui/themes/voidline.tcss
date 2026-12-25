@@ -780,6 +780,8 @@ GluePage .glue-detail-row.-warning { color: $warning; }
 GluePage .glue-detail-placeholder.-error,
 GluePage .glue-detail-row.-state-failed,
 GluePage .glue-detail-row.-state-stopped,
+GluePage .glue-detail-row.-state-error,
+GluePage .glue-detail-row.-state-expired,
 GluePage .glue-detail-row.-state-timeout { color: $danger; }
 GluePage .glue-detail-row.-state-running { color: $accent; }
 GluePage .glue-detail-row.-state-succeeded,

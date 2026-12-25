@@ -8706,16 +8706,55 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         )
 
     @staticmethod
+    async def _load_glue_recovery_value(
+        value: str,
+        unavailable: str,
+        *,
+        names: Callable[[], tuple[str, ...]],
+        state: Callable[[], PaneState],
+        more: Callable[[], bool],
+        limited: Callable[[], bool],
+        load_more: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Load list pages until ``value`` is loaded, or raise ``ValueError(unavailable)``.
+
+        A fresh page loads only the first page, and it selects by name from the
+        loaded rows, so a selection on a later page needs this bounded paging.
+        """
+        from aws_tui.vm.workspace_navigation import (
+            WorkspaceNavigationError,
+            find_navigation_value,
+        )
+
+        try:
+            await find_navigation_value(
+                value, names=names, state=state, more=more, limited=limited, load_more=load_more
+            )
+        except WorkspaceNavigationError:
+            raise ValueError(unavailable) from None
+
+    @staticmethod
     async def _restore_glue_page_snapshot(
         page: GluePageVM,
         snapshot: _GluePageSnapshot,
     ) -> None:
+        load_value = AwsTuiApp._load_glue_recovery_value
         if page.active_view != snapshot.active_view:
             await page.select_view(snapshot.active_view)
         if snapshot.active_view == "catalog":
             if snapshot.table_ref is not None:
                 await page.open_table(snapshot.table_ref)
             elif snapshot.database_name is not None:
+                catalog = page.catalog
+                await load_value(
+                    snapshot.database_name,
+                    "Glue recovery database is unavailable",
+                    names=lambda: tuple(row.ref.database_name for row in catalog.databases),
+                    state=lambda: catalog.databases_state,
+                    more=lambda: catalog.has_more_databases,
+                    limited=lambda: catalog.database_limit_reached,
+                    load_more=catalog.load_more_databases,
+                )
                 await page.select_database(snapshot.database_name)
             if snapshot.table_ref is not None and snapshot.iceberg_view is not None:
                 iceberg = page.catalog.iceberg
@@ -8739,9 +8778,28 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 raise ValueError("Glue recovery table is unavailable")
         elif snapshot.active_view == "jobs":
             await page.set_job_run_states(snapshot.job_run_states)
+            jobs = page.jobs
             if snapshot.job_name is not None:
+                await load_value(
+                    snapshot.job_name,
+                    "Glue recovery job is unavailable",
+                    names=lambda: tuple(row.name for row in jobs.jobs),
+                    state=lambda: jobs.jobs_state,
+                    more=lambda: jobs.has_more_jobs,
+                    limited=lambda: jobs.job_limit_reached,
+                    load_more=jobs.load_more_jobs,
+                )
                 await page.select_job(snapshot.job_name)
             if snapshot.job_run_id is not None:
+                await load_value(
+                    snapshot.job_run_id,
+                    "Glue recovery job run is unavailable",
+                    names=lambda: tuple(row.run_id for row in jobs.runs),
+                    state=lambda: jobs.runs_state,
+                    more=lambda: jobs.has_more_runs,
+                    limited=lambda: jobs.run_limit_reached,
+                    load_more=jobs.load_more_runs,
+                )
                 page.select_job_run(snapshot.job_run_id)
             if page.jobs.run_state_filter != snapshot.job_run_states:
                 raise ValueError("Glue recovery job filter is unavailable")
@@ -8752,6 +8810,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         else:
             await page.set_crawler_state(snapshot.crawler_state)
             if snapshot.crawler_name is not None:
+                crawlers = page.crawlers
+                await load_value(
+                    snapshot.crawler_name,
+                    "Glue recovery crawler is unavailable",
+                    names=lambda: tuple(row.name for row in crawlers.crawlers),
+                    state=lambda: crawlers.state,
+                    more=lambda: crawlers.has_more_crawlers,
+                    limited=lambda: crawlers.limit_reached,
+                    load_more=crawlers.load_more_crawlers,
+                )
                 await page.select_crawler(snapshot.crawler_name)
             if page.crawlers.state_filter != snapshot.crawler_state:
                 raise ValueError("Glue recovery crawler filter is unavailable")

@@ -227,6 +227,38 @@ async def test_credential_recovery_restore_reports_a_vanished_run_as_error() -> 
     fake.dispose()
 
 
+@_READ_FAILURES
+@pytest.mark.parametrize("log_source", ["s3", "none"])
+@pytest.mark.asyncio
+async def test_credential_recovery_restore_with_logs_focus_returns_typed_detail_failure(
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState, log_source: str
+) -> None:
+    """A failed detail re-read gave ERROR (S3 logs) or IDLE (no log source) with logs focused."""
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    if log_source == "s3":
+        fake.add_job_run_detail(
+            application_id="a1", job_run_id="r1", s3_monitoring_log_uri="s3://b/logs"
+        )
+    snapshot = await _recovery_snapshot_for_run(fake, "r1")
+    assert (snapshot.log_source is None) is (log_source == "none")
+
+    async def fail_get_job_run(application_id: str, job_run_id: str) -> object:
+        raise error
+
+    monkeypatch.setattr(fake, "get_job_run", fail_get_job_run)
+    candidate, _ = _make(fake=fake)
+
+    state = await candidate.restore_and_refresh_for_credential_recovery(snapshot, "logs")
+
+    assert candidate.job_run_detail.state is expected
+    assert state is expected
+    await candidate.shutdown()
+    candidate.dispose()
+    fake.dispose()
+
+
 @pytest.mark.asyncio
 async def test_credential_recovery_returns_typed_logs_failure(
     monkeypatch: pytest.MonkeyPatch,
@@ -779,6 +811,54 @@ async def test_recommitting_the_current_application_keeps_its_run_and_logs() -> 
     assert page.job_run_logs.job_run_id == chosen
     assert changes == []
     assert page.job_runs.has_loaded_run("r-new")
+    page.dispose()
+    fake.dispose()
+
+
+@pytest.mark.asyncio
+async def test_recommitting_an_application_reloads_a_detail_the_cancelled_commit_left_loading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second commit cancels the first in get_job_run; the detail stayed LOADING until the tick."""
+    page, fake = _make()
+    for app_id in ("a1", "a2"):
+        fake.add_application(app_id=app_id, name=app_id)
+        fake.add_job_run(application_id=app_id, job_run_id=f"{app_id}-r")
+        fake.add_job_run_detail(
+            application_id=app_id,
+            job_run_id=f"{app_id}-r",
+            s3_monitoring_log_uri=f"s3://logs/{app_id}",
+        )
+    await page.setup()
+    other = next(
+        app.id for app in page.applications.applications if app.id != page.applications.selected_id
+    )
+    original = fake.get_job_run
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def blocked(application_id: str, job_run_id: str):  # type: ignore[no-untyped-def]
+        if not release.is_set():
+            started.set()
+            await release.wait()
+        return await original(application_id, job_run_id)
+
+    monkeypatch.setattr(fake, "get_job_run", blocked)
+    first = asyncio.create_task(page.select_application(other))
+    await asyncio.wait_for(started.wait(), EVENT_TIMEOUT_SECONDS)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert page.job_run_detail.state is PaneState.LOADING
+    release.set()
+
+    await page.select_application(other)
+
+    assert page.job_runs.selected_id == f"{other}-r"
+    assert page.job_run_detail.state is PaneState.IDLE
+    assert page.job_run_detail.detail is not None
+    assert page.job_run_detail.detail.job_run_id == f"{other}-r"
+    assert page.job_run_logs._log_uri == f"s3://logs/{other}"  # type: ignore[attr-defined]
+    await page.shutdown()
     page.dispose()
     fake.dispose()
 

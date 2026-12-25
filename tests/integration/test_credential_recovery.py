@@ -951,6 +951,63 @@ async def test_glue_recovery_rejects_missing_exact_iceberg_state(
         candidate.dispose()
 
 
+@pytest.mark.parametrize("target", ["job", "run", "crawler", "database"])
+@pytest.mark.asyncio
+async def test_glue_recovery_restores_a_selection_beyond_the_first_page(target: str) -> None:
+    """The candidate loads only page 1, so a selection on page 2 failed as "unavailable"."""
+    fake = seeded_glue()
+    fake.add_database("warehouse")
+    for name in ("database", "job", "run", "crawler"):
+        setattr(fake, f"{name}_page_size", 1)
+    live = make_page_vm(fake)
+    candidate = make_page_vm(fake)
+    try:
+        await live.setup()
+        if target == "database":
+            await live.catalog.load_more_databases()
+            await live.select_database("warehouse")
+            assert live.catalog.selected_table_name is None
+        elif target == "crawler":
+            await live.select_view("crawlers")
+            await live.crawlers.load_more_crawlers()
+            await live.select_crawler("running-crawler")
+        else:
+            await live.select_view("jobs")
+            if target == "job":
+                await live.jobs.load_more_jobs()
+                await live.select_job("hourly")
+                live.select_job_run("jr-3")
+            else:
+                await live.select_job("nightly")
+                await live.jobs.load_more_runs()
+                live.select_job_run("jr-2")
+        snapshot = AwsTuiApp._capture_glue_page_snapshot(live)
+        expected = {
+            "database": ("warehouse", None, None, None),
+            "crawler": ("analytics", None, None, "running-crawler"),
+            "job": ("analytics", "hourly", "jr-3", None),
+            "run": ("analytics", "nightly", "jr-2", None),
+        }[target]
+        assert (
+            snapshot.database_name,
+            snapshot.job_name,
+            snapshot.job_run_id,
+            snapshot.crawler_name,
+        ) == expected
+        await candidate.setup()
+
+        await AwsTuiApp._restore_glue_page_snapshot(candidate, snapshot)
+
+        assert candidate.active_view == live.active_view
+        assert candidate.catalog.selected_database_name == snapshot.database_name
+        assert candidate.jobs.selected_job_name == snapshot.job_name
+        assert candidate.jobs.selected_run_id == snapshot.job_run_id
+        assert candidate.crawlers.selected_crawler_name == snapshot.crawler_name
+    finally:
+        live.dispose()
+        candidate.dispose()
+
+
 @pytest.mark.asyncio
 async def test_emr_detail_recovery_preserves_non_first_selected_run(tmp_path: Path) -> None:
     config_dir = _prep(tmp_path, _AWS_TOML)

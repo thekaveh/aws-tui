@@ -98,6 +98,12 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - When copy, delete or rename operations end close together, the refreshes of one pane keep its marks and cursor. Before, the second refresh lost the marks.
 - A transfer history read, overwrite restore, history clear or recovery lookup that fails after it was cancelled no longer shows "Transfer history could not be saved.". Before, that warning stayed until a full **Clear history**, although nothing was written.
 - **Copy details** in the transfer history dialog keeps the details scroll position and selection. Before, the details jumped back to the top.
+- The Glue table comparison dialog shows the result of **Copy full summary** in its own status line. Before, the result went only to a toast that the dialog covered.
+- Glue job runs in the ERROR or EXPIRED state show in the danger colour in every theme. Before, they showed as plain text, although the scoped overview counts them as failed.
+- EMR Serverless credential recovery with the logs pane focused names the cause when the job-run detail read fails, for example access denied or network unreachable. Before, it reported a generic error, or success when the run had no log source.
+- The EMR Serverless CloudWatch "buffer capped" notice goes away when a filter change makes all matching lines fit again. Before, it stayed after one **Show all**.
+- Choosing the same EMR Serverless application again loads the selected run's detail at once. Before, a second choice during the first one's detail read left the detail loading for up to 30 seconds.
+- Glue credential recovery restores a selected database, job, job run or crawler that is not on the first loaded page. Before, recovery failed with "Glue recovery … is unavailable".
 - The S3 lifecycle merge recipe in the Connections guide now applies to a bucket that already has rules, and keeps the bucket's transition minimum object size. Before, the put rejected the `TransitionDefaultMinimumObjectSize` key that the get output carries, and the recipe stopped there.
 - With `pane.switch_focus` mapped to another key, `Tab` in the Athena query controls reaches the **Reuse** button and leaves it again. Before, Tab skipped Reuse, and on Reuse it did nothing.
 - A Glue or Athena page whose loading a rejected source change interrupted now finishes loading. Before, it could stay at "loading" until a manual refresh.

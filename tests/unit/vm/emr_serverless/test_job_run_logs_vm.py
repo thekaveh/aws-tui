@@ -1258,6 +1258,38 @@ async def test_cloudwatch_event_and_display_retention_exact_limits(monkeypatch):
     vm.dispose()
 
 
+async def test_cloudwatch_display_cap_follows_the_current_filter(monkeypatch):
+    """A filter change re-projects the same events, so a display cap from Show all must not stay."""
+    from aws_tui.domain.emr_cloudwatch_logs import CloudWatchLogEvent, CloudWatchLogSnapshot
+    from aws_tui.domain.emr_logs import FilterMode, LogFilter
+
+    vm, fake, _ = _cw_vm(monkeypatch)
+    snapshot = CloudWatchLogSnapshot(
+        tuple(
+            CloudWatchLogEvent(str(i), 1000 + i, 1000 + i, f"ERROR {i}\nINFO {i}")
+            for i in range(3_000)
+        ),
+        1,
+        100_000,
+    )
+
+    async def read(**kwargs):
+        return snapshot
+
+    monkeypatch.setattr(fake, "read_cloudwatch_events", read)
+    narrow = LogFilter(patterns=("ERROR",))
+    vm.set_filter(narrow)
+    await vm.load()
+    assert len(vm._raw_events) == 3_000
+    assert (vm.matched_count, len(vm.lines), vm.buffer_capped) == (3_000, 3_000, False)
+    vm.set_filter(LogFilter(patterns=(), mode=FilterMode.PASSTHROUGH))
+    assert (vm.matched_count, len(vm.lines), vm.buffer_capped) == (6_000, 5_000, True)
+    vm.set_filter(narrow)
+    assert (vm.matched_count, len(vm.lines), vm.buffer_capped) == (3_000, 3_000, False)
+    await vm.shutdown()
+    vm.dispose()
+
+
 @pytest.mark.parametrize("transition", ["run", "source", "stream", "config"])
 async def test_cloudwatch_aba_never_publishes_late_read_or_error(monkeypatch, transition):
     from aws_tui.domain.emr_cloudwatch_logs import CloudWatchLogEvent, CloudWatchLogSnapshot

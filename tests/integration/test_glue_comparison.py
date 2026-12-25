@@ -642,3 +642,37 @@ async def test_space_commits_and_arrow_keys_edit_region_without_page_navigation(
         assert screen.vm.side("left").region == "us-west-2"
         assert screen.vm.side("left").selected_database is None
         assert page.vm.source is source
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mechanism", "expected"),
+    [
+        ("fixture-helper", "Summary not copied to the system clipboard: the helper failed."),
+        ("none", "Summary sent via OSC 52 only; your terminal may ignore it."),
+    ],
+    ids=["helper-failed", "terminal-only"],
+)
+async def test_copy_outcome_shows_in_the_dialog_and_survives_a_redraw(
+    mechanism, expected, tmp_path, monkeypatch
+):
+    """The outcome toast is on the base screen, under this dialog, so the dialog says it itself."""
+    clipboard = InMemoryClipboard(ok=False, mechanism=mechanism, error_type="OSError")
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch, clipboard=clipboard)
+
+    def dialog_lines(screen):
+        return [str(widget.render()) for widget in screen.query(Static)]
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, _ = await open_comparison(app, ctx, session, pilot, pin_ready=True)
+        await press_button(screen, pilot, "left-pin")
+        await press_button(screen, pilot, "right-pin")
+        await wait_until(lambda: not button(screen, "copy").disabled, what="summary ready")
+        await pilot.press("ctrl+c")
+        await wait_until(lambda: expected in dialog_lines(screen), what="dialog copy outcome")
+        assert clipboard.last == screen.vm.summary_text()
+        assert app.screen is screen
+        await pilot.press("ctrl+d")
+        await wait_until(lambda: screen.vm.differences_only, what="differences only on")
+        assert expected in dialog_lines(screen)
+        assert NAME not in expected

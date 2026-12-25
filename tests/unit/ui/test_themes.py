@@ -654,3 +654,15 @@ def test_glue_list_placeholders_use_semantic_theme_tokens(name: str) -> None:
     assert "color: $warning;" in warning.group(1)
     assert error is not None
     assert "color: $danger;" in error.group(1)
+
+
+@pytest.mark.parametrize("name", ALL_THEMES)
+@pytest.mark.parametrize("state", ["failed", "error", "timeout", "expired", "stopped"])
+def test_glue_job_run_failure_states_use_the_danger_colour(name: str, state: str) -> None:
+    """Glue's JobRunState has ERROR and EXPIRED too; the overview counts both as failed."""
+    content = ThemeStore().load(name)
+
+    bodies = _bodies_for_selector(content, f"GluePage .glue-detail-row.-state-{state}")
+
+    assert bodies, f"theme {name} does not colour a {state.upper()} Glue run"
+    assert all("color: $danger;" in body for body in bodies), (name, state, bodies)

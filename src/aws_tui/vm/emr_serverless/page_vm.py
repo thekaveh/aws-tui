@@ -538,6 +538,14 @@ class EmrServerlessPageVM(IsolatedComponentVM):
             # The picker also commits the application already shown. Refresh its
             # runs but keep the selected run, its loaded log lines and follow.
             await self.refresh_job_runs(application_id=app_id)
+            # A commit cancelled during the detail read leaves the selected
+            # run's detail LOADING; read it now, not at the next detail tick.
+            if (
+                self.applications.selected_id == app_id
+                and self.job_runs.selected_id is not None
+                and self.job_run_detail.state is PaneState.LOADING
+            ):
+                await self.refresh_job_run_detail()
             return
         if app_id != self.job_run_logs.application_id:
             self.job_run_logs.set_target(app_id, None, None, metadata_known=False)
@@ -738,6 +746,10 @@ class EmrServerlessPageVM(IsolatedComponentVM):
             if self.job_runs.selected_id != snapshot.job_run_id:
                 await self.select_job_run(snapshot.job_run_id)
         self.job_run_logs.set_filter(snapshot.log_filter)
+        # The log source comes from the run detail, so a failed detail re-read
+        # says why recovery failed before any log-source check can.
+        if focus == "logs" and self.job_run_detail.state in _READ_FAILURE_STATES:
+            return self.job_run_detail.state
         if focus == "logs" and snapshot.log_source is not None:
             if snapshot.log_source is LogSource.CLOUDWATCH:
                 current = self.job_run_logs.cloudwatch_configuration
