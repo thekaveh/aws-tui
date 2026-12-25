@@ -120,6 +120,11 @@ every dialog on an opaque background that hides the app behind it. Per-theme dyn
 such as `theme switch ▸ voidline` remain deferred and are not a way to select
 a custom theme.
 
+The picker also lists a custom theme that has an error. When the cursor moves
+onto it, the current theme stays, and the help line at the bottom of the picker
+shows `Could not apply <name>`. A toast and the log record the error. Move the
+cursor to a different theme to show the help line again.
+
 ### 3.3. Hover styles
 Do not put `:hover` on `Pane`, `DualPane`, `#pane-body`, `Screen` or any other
 container of the file rows. On each pointer move, Textual restyles the hovered

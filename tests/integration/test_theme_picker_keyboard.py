@@ -13,12 +13,13 @@ import json
 from pathlib import Path
 
 import pytest
+from textual.widgets import Static
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.theme_picker_modal import ThemePickerModal
 from aws_tui.vm.messages import ThemeChangedMessage
-from tests.helpers import wait_until
+from tests.helpers import wait_for_queued_callbacks, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -253,6 +254,70 @@ async def test_invalid_custom_theme_keeps_previous_theme_and_app_usable(
             assert ctx.initial_theme == ThemeStore.BUILTIN_NAMES[0]
     finally:
         subscription.dispose()
+
+
+@pytest.mark.asyncio
+async def test_theme_picker_shows_failed_preview_in_place_of_help_line(
+    app_context_factory: AppContextBuilder,
+    tmp_path: Path,
+) -> None:
+    """The failure toast sits behind the dimmed picker, so the picker itself
+    names a failed preview in its help line. The help line keeps its size, also
+    for a long theme name, and comes back when the cursor moves to a working
+    theme."""
+    broken = "broken-theme-with-a-long-file-name"
+    user_themes = tmp_path / "themes"
+    user_themes.mkdir()
+    (user_themes / f"{broken}.tcss").write_text(
+        "Screen { color: definitely-not-a-color; }\n",
+        encoding="utf-8",
+    )
+    ctx = app_context_factory()
+    ctx.theme_store = ThemeStore(
+        user_themes_dir=user_themes,
+        user_overlay=tmp_path / "theme.tcss",
+    )
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("t")
+        await wait_until(
+            lambda: isinstance(app.screen, ThemePickerModal),
+            what="t to open the theme picker",
+        )
+        modal = app.screen
+        assert isinstance(modal, ThemePickerModal)
+        help_line = modal.query_one("#picker-help", Static)
+        help_text = str(help_line.content)
+
+        last_builtin = len(ThemeStore.BUILTIN_NAMES) - 1
+        for _ in range(last_builtin):
+            await pilot.press("down")
+        await wait_until(
+            lambda: (
+                modal._cursor == last_builtin and ctx.initial_theme == ThemeStore.BUILTIN_NAMES[-1]
+            ),
+            what="Down to preview the last built-in theme",
+        )
+        await wait_for_queued_callbacks(modal)
+        help_region = help_line.region
+
+        await pilot.press("down")
+        await wait_until(
+            lambda: str(help_line.content) == f"Could not apply {broken}",
+            what="the picker to show the failed preview in its help line",
+        )
+        await wait_for_queued_callbacks(modal)
+        assert help_line.region == help_region
+        assert ctx.initial_theme == ThemeStore.BUILTIN_NAMES[-1]
+
+        await pilot.press("up")
+        await wait_until(
+            lambda: str(help_line.content) == help_text,
+            what="the help line to come back after a working preview",
+        )
+        assert isinstance(app.screen, ThemePickerModal)
 
 
 @pytest.mark.asyncio

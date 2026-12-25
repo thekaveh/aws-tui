@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Vertical, VerticalScroll
@@ -32,6 +33,8 @@ from vmx import Message, MessageHub
 
 from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.vm.chrome.theme_picker_vm import ThemeOptionVM, ThemePickerVM
+
+_HELP_TEXT = "↑/↓ move · Enter apply · Esc close"
 
 
 class _ThemeRow(HubSubscriberMixin, Static):
@@ -92,6 +95,11 @@ class ThemePickerModal(ModalScreen[None]):
     ThemePickerModal {
         align: center middle;
     }
+    /* A failed preview replaces the help line. One line, so the layout stays. */
+    ThemePickerModal #picker-help.-failed {
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -117,6 +125,7 @@ class ThemePickerModal(ModalScreen[None]):
             self._cursor = 0
         self._original_theme: str = picker.active_theme
         self._rows: list[_ThemeRow] = []
+        self._picker_sub: DisposableBase | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="picker-frame"):
@@ -124,11 +133,21 @@ class ThemePickerModal(ModalScreen[None]):
             with VerticalScroll():
                 for opt in self._picker.options:
                     yield _ThemeRow(opt, hub=self._hub)
-            yield Static("↑/↓ move · Enter apply · Esc close", id="picker-help")
+            # A failed preview shows here, and user theme names may contain markup brackets.
+            yield Static(_HELP_TEXT, id="picker-help", markup=False)
 
     def on_mount(self) -> None:
         self._rows = list(self.query(_ThemeRow))
         self._sync_cursor_class()
+        self._picker_sub = self._picker.on_property_changed.subscribe(
+            on_next=self._on_picker_property_changed
+        )
+        self._sync_help_line()
+
+    def on_unmount(self) -> None:
+        if self._picker_sub is not None:
+            self._picker_sub.dispose()
+            self._picker_sub = None
 
     async def on_key(self, event: Key) -> None:
         """Defense-in-depth: if a priority-binding mismatch lets a key
@@ -188,6 +207,19 @@ class ThemePickerModal(ModalScreen[None]):
         # Live-preview the cursored theme so the user sees what they'd
         # commit. Esc (action_close) restores _original_theme.
         self._picker.preview_command.execute(self._rows[self._cursor].theme_name)
+
+    def _on_picker_property_changed(self, property_name: str) -> None:
+        if property_name == "preview_failure":
+            self._sync_help_line()
+
+    def _sync_help_line(self) -> None:
+        # The picker dims the failure toast behind it, so show the failure here too.
+        if not self.is_mounted:
+            return
+        failure = self._picker.preview_failure
+        help_line = self.query_one("#picker-help", Static)
+        help_line.update(failure or _HELP_TEXT)
+        help_line.set_class(bool(failure), "-failed")
 
     def _sync_cursor_class(self) -> None:
         for i, row in enumerate(self._rows):
