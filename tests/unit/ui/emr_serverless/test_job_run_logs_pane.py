@@ -25,7 +25,16 @@ from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import (
     _format_log_file_label,
 )
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogsState
-from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    terminal_frame,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 
 
 def _make_vm() -> tuple[JobRunLogsVM, MessageHub[Message], _InMemoryEmr]:
@@ -626,6 +635,34 @@ async def test_log_view_preserves_blank_lines_and_supports_keyboard_horizontal_s
             await pilot.press("ctrl+left")
             await pilot.pause()
             assert content.scroll_x == 0
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+async def test_log_lines_show_control_sequences_as_escapes() -> None:
+    """A log line with ESC or an 8-bit CSI reached the terminal as written.
+
+    Textual's ``Log`` replaces only U+0000-U+0014, so a job could write a hyperlink,
+    colour the screen or move the cursor with what it logged.
+    """
+    vm, hub, _fake = _make_vm()
+    vm._lines = (f"[INFO]\t{DATA_CONTROL_SEQUENCES}", "plain line")
+    vm._set_state(LogsState.READY)
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(120, 40)):
+            content = app.query_one("#logs-content", Log)
+            await wait_until(
+                lambda: content.line_count == 2 and content.region.height > 0,
+                what="the log lines painted",
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+            assert content.lines[1] == "plain line"
+            assert vm.lines[0] == f"[INFO]\t{DATA_CONTROL_SEQUENCES}"
     finally:
         await vm.shutdown()
         vm.dispose()

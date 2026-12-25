@@ -28,7 +28,14 @@ from aws_tui.vm._observable import ObserverSafeSubject
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM, FocusedPane
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
-from tests.helpers import temporary_directory, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    temporary_directory,
+    terminal_frame,
+    wait_until,
+)
 
 
 async def _astream(data: bytes) -> AsyncIterator[bytes]:
@@ -68,6 +75,41 @@ def test_filename_rows_keep_metadata_in_fixed_terminal_columns(name: str, trunca
         if truncated:
             assert name in str(row.tooltip)
         assert vm.name == name
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_file_name_with_control_sequences_shows_them_as_escapes() -> None:
+    """ESC and 8-bit CSI in an S3 or local file name reached the terminal as written.
+
+    The name could write a hyperlink, colour the screen or move the cursor. The
+    controls count as zero cells, so they also threw off the truncated name column.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    vm = EntryVM(
+        entry=FileEntry(name=DATA_CONTROL_SEQUENCES, kind=EntryKind.FILE, size=1, modified=None),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+
+    class _RowApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield EntryRow(vm)
+
+    try:
+        app = _RowApp()
+        async with app.run_test(size=(80, 5)):
+            row = app.query_one(EntryRow)
+            await wait_until(lambda: row.region.width > 0, what="the row laid out")
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert f"{DATA_CONTROL_SEQUENCES_SHOWN[:23]}…" in frame
+            assert DATA_CONTROL_SEQUENCES_SHOWN in str(row.tooltip)
+            assert vm.name == DATA_CONTROL_SEQUENCES
     finally:
         vm.dispose()
         hub.dispose()

@@ -37,6 +37,7 @@ from textual.widgets import Log, Static
 
 from aws_tui.domain.emr_logs import LogFile, LogFileKind
 from aws_tui.infra.keymap_store import KeymapStore
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogSource, LogsState
 
@@ -595,10 +596,11 @@ class JobRunLogsPane(Widget, can_focus=True):
             content.cancel_scroll_restore()
             content.clear()
             content.pending_scroll_x = scroll_x
+            # Clip, then escape: Log passes ESC and the C1 controls to the terminal.
             display = tuple(
-                line[:_MAX_DISPLAY_LINE_CHARACTERS] + " … [display clipped]"
+                escape_controls(line[:_MAX_DISPLAY_LINE_CHARACTERS]) + " … [display clipped]"
                 if len(line) > _MAX_DISPLAY_LINE_CHARACTERS
-                else line
+                else escape_controls(line)
                 for line in lines
             )
             if any(len(line) > _MAX_DISPLAY_LINE_CHARACTERS for line in lines):

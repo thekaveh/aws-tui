@@ -29,7 +29,14 @@ from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import (
 )
 from aws_tui.vm.emr_serverless.job_run_detail_vm import JobRunDetailVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
-from tests.helpers import wait_for_queued_callbacks, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    terminal_frame,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 
 # ── _pair_args ────────────────────────────────────────────────────────────────
 
@@ -223,6 +230,51 @@ async def test_loading_placeholder_rendered() -> None:
     """Selecting a target shows the loading placeholder before the first read."""
     rendered = await _render_placeholder(selected=True, showing="loading")
     assert "loading" in rendered
+
+
+async def test_detail_rows_show_control_sequences_as_escapes() -> None:
+    """A job-run field with ESC or an 8-bit CSI reached the terminal as written.
+
+    A run name, entry point, argument or Spark parameter could write a hyperlink,
+    colour the screen or move the cursor.
+    """
+    fake = InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(application_id="a1", job_run_id="r1", name=DATA_CONTROL_SEQUENCES)
+    fake.add_job_run_detail(
+        application_id="a1",
+        job_run_id="r1",
+        entry_point=DATA_CONTROL_SEQUENCES,
+        entry_point_arguments=("--in", DATA_CONTROL_SEQUENCES),
+        spark_submit_parameters=f"--conf k={DATA_CONTROL_SEQUENCES}",
+    )
+    hub: MessageHub[Message] = MessageHub()
+    vm = JobRunDetailVM(client=fake, hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    _dispose_later.append(hub.dispose)
+    _dispose_later.append(fake.dispose)
+    _dispose_later.append(vm.dispose)
+    vm.set_target("a1", "r1")
+    await vm.refresh()
+
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            yield JobRunDetailPane(vm, id="pane")
+
+    app = _App()
+    async with app.run_test(size=(120, 30)):
+        pane = app.query_one(JobRunDetailPane)
+        await wait_until(
+            lambda: (
+                any("Spark" in str(s.render()) for s in pane.query(Static))
+                and pane.query_one("#detail-body", VerticalScroll).region.height > 0
+            ),
+            what="the full detail painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 4
 
 
 def test_the_detail_header_uses_the_runs_list_glyph_for_every_state() -> None:

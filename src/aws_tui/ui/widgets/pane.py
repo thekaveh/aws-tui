@@ -38,6 +38,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.markup import escape_markup as _markup_escape
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._row_window import row_window
@@ -226,11 +227,14 @@ class EntryRow(Widget):
         vm = self._entry_vm
         host = self._find_pane()
         name_width = host.name_column_width if host is not None else _DEFAULT_NAME_WIDTH
-        shown = _truncate(vm.display_name, name_width)
+        # Escape first: a raw control character would reach the terminal, and it
+        # counts as zero cells, so the truncation would measure the wrong width.
+        name = escape_controls(vm.display_name)
+        shown = _truncate(name, name_width)
         # Only offer a tooltip when the column actually hid something; a
         # tooltip repeating a fully visible name is noise on every row.
         self._sync_tooltip(
-            vm.display_name if shown != vm.display_name else None,
+            name if shown != name else None,
             host.vm.entry_tooltip_hint if host is not None else None,
         )
         return shown, name_width

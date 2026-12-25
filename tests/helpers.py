@@ -396,6 +396,30 @@ def capture_ui(app: Any, label: str) -> None:
         )
 
 
+DATA_CONTROL_SEQUENCES = "a\x1b]8;;x\x1b\\b\x1b[31mc\x9bd"
+"""Data that carries an OSC 8 hyperlink, an SGR colour and an 8-bit CSI."""
+
+DATA_CONTROL_SEQUENCES_SHOWN = r"a\x1b]8;;x\x1b\b\x1b[31mc\x9bd"
+"""How a widget shows :data:`DATA_CONTROL_SEQUENCES`: each control as an escape."""
+
+
+def terminal_frame(app: Any) -> str:
+    """Return the full frame of the active screen as the driver would write it.
+
+    A widget's ``render()`` is not enough: Textual removes only a few control
+    characters on the way to the terminal, so the frame is where a control
+    character in data shows up.
+    """
+    return str(app.screen._compositor.render_full_update().render_segments(app.console))
+
+
+def assert_no_data_control_sequences(frame: str) -> None:
+    """Fail when ``frame`` passes a control sequence of :data:`DATA_CONTROL_SEQUENCES`."""
+    assert "\x1b]8;;x" not in frame, "raw OSC 8 hyperlink reached the terminal"
+    assert "\x1b[31mc" not in frame, "raw SGR sequence reached the terminal"
+    assert "\x9b" not in frame, "raw 8-bit CSI reached the terminal"
+
+
 def temporary_directory(prefix: str) -> Path:
     """Create a directory that is removed when the test process exits.
 

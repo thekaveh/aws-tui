@@ -30,6 +30,7 @@ from aws_tui.domain.iceberg import (
 )
 from aws_tui.domain.iceberg_interpretation import content_label
 from aws_tui.ui.actions import ActionDispatcher
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.glue.detail_rows import display_time, display_value, state_placeholder
@@ -612,12 +613,17 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                     self._table_snapshot = table_snapshot
                     table.clear(columns=True)
                     for index, column in enumerate(preview.columns):
-                        table.add_column(Text(column), key=f"glue-iceberg-preview-column-{index}")
+                        table.add_column(
+                            Text(escape_controls(column)),
+                            key=f"glue-iceberg-preview-column-{index}",
+                        )
                     for index, preview_row in enumerate(preview.rows):
                         table.add_row(
                             *(
                                 Text(
-                                    "NULL" if value is None else value,
+                                    "NULL"
+                                    if value is None
+                                    else escape_controls(value, keep_newlines=True),
                                     style="dim italic" if value is None else "",
                                     no_wrap=True,
                                 )
@@ -640,7 +646,10 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                             else f"iceberg-row-{index}"
                         )
                         table.add_row(
-                            *(Text(cell, no_wrap=True) for cell in _cells(active, row)),
+                            *(
+                                Text(escape_controls(cell, keep_newlines=True), no_wrap=True)
+                                for cell in _cells(active, row)
+                            ),
                             key=row_key,
                         )
                 if active == "snapshots" and self._vm.snapshots:

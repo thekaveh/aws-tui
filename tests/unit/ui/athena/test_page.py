@@ -19,16 +19,26 @@ from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.athena.history_view import AthenaHistoryView
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
+from aws_tui.ui.widgets.athena.result_cell_modal import AthenaResultCellModal
 from aws_tui.ui.widgets.athena.results_view import AthenaResultsView
 from aws_tui.ui.widgets.athena.saved_view import AthenaSavedView
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.service_tab_strip import ServiceTabStrip
 from aws_tui.vm.athena.page_vm import AthenaPageVM
+from aws_tui.vm.athena.result_projection import serialize_cell
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 from aws_tui.vm.nav_menu_vm import NavMenuVM
 from aws_tui.vm.services_protocol import ServiceRegistry
-from tests.helpers import focus_and_settle, seed_athena_sql, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    seed_athena_sql,
+    terminal_frame,
+    wait_until,
+)
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
 
 
@@ -1929,6 +1939,74 @@ async def test_result_cell_inspector_preserves_literal_full_value_and_original_c
         assert (table.cursor_row, table.cursor_column) == (1, 1)
         assert vm.results.selection == (1, 1)
         assert calls == [("controls", None)]
+
+
+async def _control_sequence_result_vm() -> AthenaPageVM:
+    """A loaded result whose column name and value carry terminal control sequences."""
+    client = PageClient()
+    columns = (ResultColumn(DATA_CONTROL_SEQUENCES, "varchar", "NULLABLE"),)
+
+    async def results(execution_id, *, start_token=None):
+        return ResultPage(columns, ((f"{DATA_CONTROL_SEQUENCES}\nsecond line",),), None)
+
+    client.get_results_page = results
+    vm, _ = _build_vm(client)
+    await vm.setup()
+    await vm.results.load("controls")
+    await vm.select_view("results")
+    return vm
+
+
+async def test_result_headers_and_cells_show_control_sequences_as_escapes():
+    """A column name or value with ESC or an 8-bit CSI reached the terminal as written.
+
+    A query alias or a stored value could write a hyperlink, colour the screen or
+    move the cursor. The copy actions still copy the original value.
+    """
+    vm = await _control_sequence_result_vm()
+    app = _AthenaApp(vm)
+    copies = []
+    app.copy_value = lambda value, label: copies.append(value)
+    async with app.run_test(size=(160, 40)):
+        table = app.query_one("#athena-results-table", DataTable)
+        await wait_until(
+            lambda: table.row_count == 1 and table.region.height > 0,
+            what="the result table painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) >= 2
+        # A cell keeps its line break, so a multi-line value keeps its column width.
+        assert table.get_row_at(0)[0].plain == f"{DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line"
+        assert vm.results.select_cell(0, 0)
+        app.query_one(AthenaResultsView).action_copy_cell()
+        assert copies == [serialize_cell(f"{DATA_CONTROL_SEQUENCES}\nsecond line")]
+
+
+async def test_result_cell_inspector_shows_control_sequences_as_escapes():
+    """The inspector wrote a column name or value with ESC or an 8-bit CSI as it was."""
+    vm = await _control_sequence_result_vm()
+    app = _AthenaApp(vm)
+    async with app.run_test(size=(160, 40)):
+        table = app.query_one("#athena-results-table", DataTable)
+        await wait_until(lambda: table.row_count == 1, what="the result table filled")
+        assert vm.results.select_cell(0, 0)
+        app.query_one(AthenaResultsView).action_inspect_cell()
+        await wait_until(
+            lambda: (
+                isinstance(app.screen, AthenaResultCellModal)
+                and any(area.region.height > 0 for area in app.screen.query("#athena-cell-value"))
+            ),
+            what="the cell inspector painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        # The editor cursor styles the first character apart from the rest of its line.
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN[1:]) >= 2
+        body = app.screen.query_one("#athena-cell-value", TextArea)
+        assert body.text == f"{DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line"
 
 
 async def test_result_copy_uses_original_null_empty_literal_and_duplicate_indexed_columns():

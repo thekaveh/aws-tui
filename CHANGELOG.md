@@ -318,6 +318,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - When quit waits for a slow step, the notice says which step it waits for, for example "Still stopping the sign-in retry…". Before, it said "Still saving credential [REDACTED]…" for the credential retry.
 - When the Settings view fails to mount, the toast says "Could not open Settings; try again". Before, it said "restored settings" while the error surface was shown.
 - y, Q and V do nothing outside the Glue page. Before, they raised Glue advisories on the S3, Athena, EMR and Settings pages.
+- S3 and local file names, EMR logs and job-run details, Athena results and the cell inspector, and Glue and Iceberg data show ESC, DEL and the other control characters as escapes such as `\x1b`. Before, these characters went to the terminal unchanged, so data could write hyperlinks, change colours or move the cursor.
 
 
 ## [0.9.0] - 2026-11-12

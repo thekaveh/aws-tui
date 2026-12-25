@@ -10,6 +10,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, DataTable, Static
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.export_modal import AthenaExportModal
@@ -180,14 +181,21 @@ class AthenaResultsView(DeferredWorkerMixin, Widget):
                 table.clear(columns=True)
                 for index, column in enumerate(self._vm.columns):
                     table.add_column(
-                        Text(f"{column.name}\n{column.type_name}", no_wrap=True),
+                        Text(
+                            f"{escape_controls(column.name)}\n{escape_controls(column.type_name)}",
+                            no_wrap=True,
+                        ),
                         key=f"athena-result-column-{index}",
                     )
                 for original_row, row in zip(indices, self._vm.visible_rows, strict=True):
                     table.add_row(
                         *(
                             Text(
-                                "NULL" if cell is None else '""' if cell == "" else cell,
+                                "NULL"
+                                if cell is None
+                                else '""'
+                                if cell == ""
+                                else escape_controls(cell, keep_newlines=True),
                                 style="dim italic" if cell is None else "",
                                 no_wrap=True,
                             )

@@ -19,6 +19,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from aws_tui.domain.emr_serverless import JobRunDetail, JobRunSummary
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.vm.emr_serverless.job_run_detail_vm import JobRunDetailVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
@@ -125,7 +126,11 @@ class JobRunDetailPane(Widget, can_focus=True):
             body = self.query_one("#detail-body", VerticalScroll)
         except Exception:
             return
-        rows = self._rows()
+        # Job-run fields are AWS-returned content: show their control characters
+        # as escapes, never as terminal sequences.
+        rows = [
+            (escape_controls(text, keep_newlines=True), classes) for text, classes in self._rows()
+        ]
         metadata = self._vm.detail or self._vm.summary
         run = None if metadata is None else (metadata.application_id, metadata.job_run_id)
         shown = self._row_widgets

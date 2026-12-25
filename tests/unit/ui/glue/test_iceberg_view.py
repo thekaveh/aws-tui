@@ -16,6 +16,7 @@ from textual.worker import NoActiveWorker, Worker, get_current_worker
 from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.domain.data_catalog import TableFormat
+from aws_tui.domain.iceberg import IcebergDataFile
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.infra.duckdb import DuckDbOutcome, DuckDbPort, InMemoryDuckDb
 from aws_tui.ui.widgets.glue.iceberg_view import GlueIcebergView
@@ -24,9 +25,13 @@ from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
 from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
     EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
     drain_workers,
     focus_and_settle,
+    terminal_frame,
     wait_for_queued_callbacks,
     wait_until,
 )
@@ -1318,6 +1323,46 @@ async def test_a_preview_column_with_brackets_shows_its_literal_name() -> None:
 
     assert "status[x]" in labels
     assert "a[/x]" in labels
+
+
+@pytest.mark.asyncio
+async def test_iceberg_tables_show_control_sequences_as_escapes() -> None:
+    """Iceberg data with ESC or an 8-bit CSI reached the terminal as written.
+
+    A Peek column name or value, or a metadata cell such as a data file path, could
+    write a hyperlink, colour the screen or move the cursor.
+    """
+    port = InMemoryDuckDb(columns=(DATA_CONTROL_SEQUENCES,), rows=((DATA_CONTROL_SEQUENCES,),))
+    vm, inspector = _build_vm(duckdb_port=port)
+    inspector.files = (
+        IcebergDataFile(
+            0, f"s3://warehouse/{DATA_CONTROL_SEQUENCES}", "PARQUET", 0, None, 10, 100, None, 0
+        ),
+    )
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(160, 42)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-preview")
+        await wait_until(
+            lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
+            what="the preview pane finished loading",
+        )
+        await _peek_repainted(pilot, vm)
+        frame = terminal_frame(pilot.app)
+
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) >= 2
+
+        await _click(pilot, "#glue-iceberg-tab-files")
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(
+            lambda: len(table.columns) == 6 and table.row_count == 1,
+            what="the Files table painted",
+        )
+        frame = terminal_frame(pilot.app)
+
+        assert_no_data_control_sequences(frame)
+        assert f"s3://warehouse/{DATA_CONTROL_SEQUENCES_SHOWN}" in frame
 
 
 @pytest.mark.asyncio
