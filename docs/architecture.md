@@ -166,10 +166,12 @@ scanned.
     uses Infrastructure's configuration transaction lock. Execution state,
     credentials, SQL and results are outside its schema.
 
-- **Infrastructure** — Infrastructure owns sessions, credentials,
-    configuration, SDK client construction, and OS-backed stores.
-    `AwsSession` and `ConnectionResolver` provide configured AWS identities and
-    client contexts to the domain adapters. Resolver order drives `Shift+S`;
+- **Infrastructure** — Infrastructure owns credentials, configuration,
+    OS-backed stores and the `AwsSession` client contexts.
+    `ConnectionResolver` provides the configured AWS identities. `AwsSession`
+    builds the SDK client contexts for the Glue and Athena domain adapters.
+    `S3Service` and `EmrServerlessService` build their own `aioboto3` sessions
+    from the resolved connection. Resolver order drives `Shift+S`;
     the VM-layer `ServiceSelectionStore` scopes workgroup and resource
     selections by service, connection name, and region.
 

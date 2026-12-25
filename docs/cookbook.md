@@ -737,6 +737,10 @@ nav rail and choose a workgroup, catalog, and database in the page header. Each 
 remembered only within the same connection name and region and are revalidated
 when the page returns.
 
+The keys above work when focus is outside the SQL editor. Entering Athena
+focuses the editor, where they type into the SQL. Press `Tab` to leave it
+first, or use `Ctrl+K`.
+
 ### 6.1. Minimum Athena and data permissions
 
 Start with the least privilege required for the views in use. The
@@ -1029,7 +1033,7 @@ statement. The successful `q-dev-succeeded` artifact opens at
 workgroup, catalog, database, history, saved SQL, and a result artifact under
 `s3://athena-results/prod/`. `demo-shared` lists a DISABLED `shared-retired`
 workgroup, where Run fails closed, and an enabled `shared-insights` workgroup,
-where queries run. Press `Shift+W` and choose `shared-insights`. The demo-shared
+where queries run. Press `Tab`, then `Shift+W`, and choose `shared-insights`. The demo-shared
 access-denied state is in Glue Crawlers, not in Athena. All of this is
 in-memory and resets on launch.
 
@@ -1092,7 +1096,8 @@ fresh context validation and same-name credential-account limitations.
 
 ### 6.7. Inspect, copy, filter, and sort loaded result cells
 
-1. Open Results with `3` after a successful query or a History selection.
+1. After a successful query, press `Tab`, then `3` (or click the Results tab).
+   After a History selection, press `3`.
    Use arrow keys to select a row and column, including either column when
    labels are duplicated. Press Enter or click the current cell to select it. This includes the first cell or a result containing only one cell.
 2. Press `Alt+Enter` to read the full original value. Scroll the read-only
@@ -1110,8 +1115,9 @@ fresh context validation and same-name credential-account limitations.
    and again for loaded order. Strings compare lexically by Unicode value,
    including numeric-looking text; null stays last and equal values keep
    loaded order. `Alt+R` clears both filter and sort.
-6. Use **Load more** or `l` explicitly to include another page in the current
-   filter and order. `more available` means unfetched rows may match; `safety
+6. Use the load-more button (`↓`; it shows `!` and is disabled at the safety
+   limit) or `l` explicitly to include another page in the current filter and
+   order. `more available` means unfetched rows may match; `safety
    limit` means the 10,000-row ceiling prevented further loading. These controls
    neither rerun SQL nor perform server-side operations or full-result export.
    To export the complete execution, see

@@ -57,8 +57,8 @@ cannot edit the file this way, for example when connections are written as inlin
 | `AWS_SHARED_CREDENTIALS_FILE` | `~/.aws/credentials` | Overrides the shared AWS credentials path used for profile discovery. `~` and environment variables in the value are expanded. |
 | `AWS_TUI_DEMO` | unset | Truthy values `1`, `true`, and `yes` launch demo mode with seeded in-memory data. Equivalent to `aws-tui --demo`. |
 | `${PREFIX}_ACCESS_KEY_ID` / `${PREFIX}_SECRET_ACCESS_KEY` / optional `${PREFIX}_SESSION_TOKEN` | per-connection | Read by `ConnectionResolver` when a `[connections.<name>]` entry in `config.toml` sets `credentials = "env:PREFIX_"`. See [Connections](connections.md) for the full pattern. |
-| `XDG_CONFIG_HOME` | per-OS default | Linux: used by `platformdirs` when no legacy `~/.config/aws-tui` directory already exists. macOS and Windows use the platform-native location regardless. |
-| `XDG_CACHE_HOME` | per-OS default | Linux: used by `platformdirs` when no legacy `~/.cache/aws-tui` directory already exists. macOS and Windows use the platform-native location regardless. |
+| `XDG_CONFIG_HOME` | per-OS default | Linux and macOS: used by `platformdirs` when no legacy `~/.config/aws-tui` directory already exists. Windows uses the platform-native location regardless. |
+| `XDG_CACHE_HOME` | per-OS default | Linux and macOS: used by `platformdirs` when no legacy `~/.cache/aws-tui` directory already exists. Windows uses the platform-native location regardless. |
 | `AWS_TUI_TRANSFER_LINGER` | `3.0` | Seconds a finished transfer's row stays visible in the transfers overlay before it fades. aws-tui reads it once at launch. `0` removes a finished row after the next refresh. An invalid, negative or non-finite value uses `3.0`. |
 | `TEXTUAL_SMOOTH_SCROLL` | `0` — aws-tui sets it at launch unless you already have | Textual's switch for the in-band window-resize protocol (DEC private mode 2048). aws-tui defaults it off so the `SIGWINCH` resize fallback stays live. The cost is that scrollbar drags animate instead of tracking the pointer and mouse coordinates stay whole cells — both already true on Terminal.app and iTerm2. Set it to `1` for Textual's own default. See [Window resize](platforms.md#31-window-resize). |
 
@@ -83,8 +83,8 @@ must not be symbolic links: aws-tui keeps transfer records only where another
 program cannot redirect them. If one of them is a link, aws-tui does not start
 and names the directory and the link. Replace the link with a real directory.
 
-On Linux, `$XDG_CACHE_HOME` can also choose the cache directory, but only when
-no `~/.cache/aws-tui` exists ([Platforms](platforms.md#4-linux)).
+On Linux and macOS, `$XDG_CACHE_HOME` can also choose the cache directory, but
+only when no `~/.cache/aws-tui` exists ([Platforms](platforms.md#1-quick-reference)).
 
 Retention defaults to the newest 100 summaries;
 there is no configuration setting for transfer resume or automatic retry.

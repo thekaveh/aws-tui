@@ -32,7 +32,7 @@ libraries should be filed with those projects.
 ### 3.1. S3-compatible credentials use OS-backed secret storage
 
 The in-TUI Settings form stores secrets in the OS keychain through the Python
-`keyring` library and persists only a `keychain:` reference in
+`keyring` library. It persists only a `keychain:` reference in
 `<config-dir>/config.toml` (see [Supported Platforms](docs/platforms.md#1-quick-reference) for the exact OS path). Credential updates write to the inactive one of two bounded revision services before the configuration reference changes. Thus, the previous committed credentials remain available if persistence fails.
 
 Hand-authored

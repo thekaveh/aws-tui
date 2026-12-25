@@ -39,7 +39,7 @@ DuckDB extra adds the larger engine needed for one feature:
 
 | Extra | Installs | Enables |
 | --- | --- | --- |
-| `duckdb` | `duckdb>=1.3,<2` (~14 MB per platform) | The Glue Iceberg **Peek** tab, which previews table rows by reading S3 directly |
+| `duckdb` | `duckdb>=1.3,<2` (a 13–22 MB download, depending on the platform; about 46 MB installed) | The Glue Iceberg **Peek** tab, which previews table rows by reading S3 directly |
 
 From the checkout root:
 
@@ -116,8 +116,8 @@ aws-tui --demo
 
 A **DEMO MODE** indicator identifies the session.
 
-Demo S3 objects list and download at their declared sizes, so copying a seeded object to your
-disk writes its full size, up to 14 MB for the largest. Use a local folder with room for it.
+Demo S3 objects list and download at their declared sizes. Copying a seeded object to your disk
+therefore writes its full size, up to 14 MB for the largest. Use a local folder with room for it.
 
 ## 5. Release channels
 

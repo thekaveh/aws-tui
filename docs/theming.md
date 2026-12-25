@@ -154,7 +154,7 @@ The Carbon palette uses these tokens:
 |---|---|---|
 | `bg` | `#0d0e10` | Frame background |
 | `bg-alt` | `#17191e` | Zebra stripe on odd listing rows |
-| `bg-elev` | `#14161a` | Elevated chrome (breadcrumb, footer, modals) and scrollbar tracks |
+| `bg-elev` | `#14161a` | Elevated chrome (footer, modals) and scrollbar tracks |
 | `bg-sel` | `#1c303b` | Selected row tint |
 | `rule-dim` | `#2a2d33` | Thin dividers |
 | `rule-accent` | `#6fb8ff` | Active-input border (command palette) |

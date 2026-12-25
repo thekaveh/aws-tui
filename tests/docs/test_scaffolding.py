@@ -669,10 +669,15 @@ def test_athena_canonical_surfaces_and_diagram_match_current_tree() -> None:
     assert "hosted vm shutdown is awaited before disposal" in _squash(architecture).casefold()
     assert "Domain adapters perform the runtime AWS and filesystem I/O" in _squash(architecture)
     assert (
-        "Infrastructure owns sessions, credentials, configuration, SDK client construction, and OS-backed stores"
+        "Infrastructure owns credentials, configuration, OS-backed stores and the `AwsSession` client contexts"
         in _squash(architecture)
     )
+    assert "`S3Service` and `EmrServerlessService` build their own `aioboto3` sessions" in _squash(
+        architecture
+    )
     for inaccurate_claim in (
+        "Infrastructure owns sessions, credentials, configuration, SDK client construction",
+        "AwsSessionFactory",
         "The only layer that touches the OS, AWS APIs, the file system, or the macOS keychain",
         "only layer touching external systems",
         "Infrastructure owns external I/O",

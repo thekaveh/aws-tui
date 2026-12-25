@@ -279,7 +279,8 @@ def test_architecture_diagram_is_landscape_and_current():
         "AWS Glue",
         "Amazon Athena",
         "runtime AWS + filesystem I/O",
-        "sessions + SDK client construction",
+        "AwsSession client contexts for Glue and Athena",
+        "S3 and EMR services build service-owned aioboto3 sessions",
         "credentials, config, OS-backed stores",
         "await hosted VM shutdown",
         "then dispose outgoing VM",
@@ -316,6 +317,8 @@ def test_architecture_diagram_is_landscape_and_current():
     for inaccurate_claim in (
         "only layer touching external systems",
         "Infrastructure owns external I/O",
+        "sessions + SDK client construction",
+        "AwsSessionFactory",
     ):
         assert inaccurate_claim not in master
     assert "Glue-to-Athena" in svg

@@ -290,8 +290,8 @@ fallback also marks each connection that it could not open
 one-line info toast names what was skipped on the first press. Selecting S3 from the nav after a local-only fallback retries the initial connection and clears that connection's unreachable mark. Pressing `r` on an unreachable pane and recovering it also clears the mark.
 
 `Shift+S` reads the keychain only for the source that it is about to open. If
-that source's credentials cannot be read, for example because the keychain is
-locked, `Shift+S` skips to the next source and a toast names the skipped one.
+that source's credentials cannot be read, `Shift+S` skips to the next source
+and a toast names the skipped one. For example, the keychain can be locked.
 Startup and its fallback chain also read only the credentials of the source
 that they try. An unreadable keychain entry of one connection therefore does
 not stop aws-tui from opening another connection.
@@ -503,6 +503,10 @@ its remote companion is protected.
 | Submit an EMR run or start an Athena query | Blocked |
 | Inspect Iceberg metadata through a new Athena execution | Blocked |
 | Cancel an existing Athena query or EMR run | Allowed under existing ownership and confirmation checks |
+
+The table covers the shipped services. A new service blocks remote changes on a
+protected connection only when it binds its client to the protection guard
+([Adding a New Service](adding-a-service.md#2-steps), step 2).
 
 The application checks the bound connection after confirmation and before a
 provider mutation starts. Changing the visible source does not redirect an

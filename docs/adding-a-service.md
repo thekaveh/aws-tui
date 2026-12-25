@@ -12,7 +12,7 @@
 
 aws-tui's service-plugin spine keeps service construction additive: a
 new folder under `src/aws_tui/services/<name>/` and one registration
-call in `composition.py`. The app shell is not additive yet. It still owns the view factory. Non-`DualPane` services also need an explicit route in `AwsTuiApp._mount_initial_service_view` / `_mount_service_view` until the planned service-owned view-factory contract lands. Workspaces, bookmarks, credential recovery and default focus also match service IDs in fixed tables. Step 5 in §2 lists them.
+call in `composition.py`. The app shell is not additive yet. It still owns the view factory: `build_service_view` routes each service ID to its widget and raises for an unknown ID. Every new service needs a branch there until the planned service-owned view-factory contract lands. Workspaces, bookmarks, credential recovery, palette navigation and default focus also match service IDs in fixed tables. Step 5 in §2 lists them.
 
 ## 1. The `Service` protocol
 Declared in `src/aws_tui/vm/services_protocol.py`, re-exported from
@@ -52,6 +52,7 @@ needs a `construct → destruct → dispose` surface.
     from aws_tui.vm.services_protocol import ServiceDescriptor
     from aws_tui.infra.connection_resolver import Connection
     from aws_tui.infra.aws_session import AwsSession
+    from aws_tui.services.mutation_policy import MutationCheckFactory, protect_remote
 
     class EC2Service:
         descriptor: ClassVar[ServiceDescriptor] = ServiceDescriptor(
@@ -60,16 +61,35 @@ needs a `construct → destruct → dispose` surface.
             icon="EC2",
         )
 
-        def __init__(self, *, aws_session: AwsSession, ...) -> None:
+        def __init__(
+            self,
+            *,
+            aws_session: AwsSession,
+            mutation_check_factory: MutationCheckFactory | None = None,
+            ...,
+        ) -> None:
             self._aws_session = aws_session
+            self._mutation_check_factory = mutation_check_factory
 
         @staticmethod
         def supports(connection: Connection) -> bool:
             return connection.kind == "aws"  # EC2 isn't S3-compat
 
         def build_vm(self, connection: Connection) -> ComponentVM:
-            return InstancesPaneVM(self._aws_session, connection)
+            client = protect_remote(
+                EC2Client(self._aws_session, connection),
+                connection,
+                self._mutation_check_factory,
+            )
+            return InstancesPaneVM(client)
     ```
+
+    `protect_remote` wraps the bound client in `GuardedRemote`
+    (`domain/mutation_guard.py`). The guard applies
+    [connection protection](connections.md#9-connection-protection) before a
+    call that changes remote state. It checks only the method names in
+    `GuardedRemote._MUTATIONS`; every other call passes through unchecked. If
+    the client adds a method that changes remote state, add its name to that set.
 
     The service rail renders `descriptor.label` for service rows. The `icon`
     field remains reserved descriptor metadata; Settings is the current
@@ -81,9 +101,17 @@ needs a `construct → destruct → dispose` surface.
    `s3_service = S3Service(...)` block):
 
     ```python
-    ec2_service = EC2Service(aws_session=aws_session, ...)
+    ec2_service = EC2Service(
+        aws_session=aws_session,
+        mutation_check_factory=mutation_check_factory,
+        ...,
+    )
     registry.register(cast("Service", ec2_service))
     ```
+
+    Pass the shared `mutation_check_factory`, as every shipped service does.
+    Without it, the guard reads the protection setting only once, when
+    `build_vm` runs.
 
     Also add the class to `service_definitions()` and to the
     `ServiceDefinition` union in the same file. That list feeds the
@@ -91,11 +119,13 @@ needs a `construct → destruct → dispose` surface.
     `supports(connection)` on the class itself, so `supports` is a
     `@staticmethod` in the template and in every shipped service.
 
-4. **Add app-shell view routing** if the service does not return a
-   `DualPaneVM`. `build_service_view(...)` currently maps
-   `emr-serverless` to `EmrServerlessPage`, `glue` to `GluePage`, `athena` to
-   `AthenaPage`, and `s3` to `DualPane`. Add the matching widget factory branch and pass
-   it from both app mount paths.
+4. **Add app-shell view routing.** `build_service_view(...)` in
+   `ui/widgets/service_view_factory.py` maps `s3` to `DualPane`,
+   `emr-serverless` to `EmrServerlessPage`, `glue` to `GluePage` and `athena`
+   to `AthenaPage`. It raises `ValueError` for any other ID, so add a branch
+   for the new service, also when it returns a `DualPaneVM`. Both app mount
+   paths and credential recovery call this function, so one branch serves
+   them all.
 
 5. **Add the service ID to the app-shell routes.** These functions match
    service IDs in fixed tables and branches. Without a route, the feature
@@ -109,10 +139,19 @@ needs a `construct → destruct → dispose` surface.
       `_navigation_service` (`workspace_restore.py`), and the page-VM map in
       `resolve_service_target` (`vm/workspace_navigation.py`). Without them,
       capture and restore also raise `WorkspaceError("invalid")`.
+    - `_SOURCE_SERVICE_IDS` in `app.py`. Without the ID, **Retry active
+      source credentials** shows "No active remote source is available to
+      retry."
     - `AwsTuiApp._refresh_source_for_credential_recovery` and
       `AwsTuiApp._stage_service_credential_recovery` in `app.py`. Without a
       branch, **Retry active source credentials** shows "No open pane uses
       this source; reopen it to retry."
+    - The `service.open.<id>` action. Add the ID to the `service.open` loops
+      in `AwsTuiApp.__init__` and `_discovery_unavailability` (`app.py`), an
+      `ActionSpec` in `vm/chrome/action_catalog.py`, and a default key (empty
+      for none) in `KeymapStore.DEFAULT_BINDINGS` (`infra/keymap_store.py`).
+      Without them, the command palette has no working **Go to** entry for
+      the service.
     - `AwsTuiApp.focus_active_service_pane` in `app.py`. Without a branch,
       Enter on the service's rail row does not focus the page's default pane.
     - The key and focus routes in `app.py`. Up, Down, Enter, Tab, Shift+Tab

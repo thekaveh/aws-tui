@@ -10,7 +10,11 @@ screenshots alongside the existing one in `assets/screenshots/`, then
 embed them at the section named in each item:
 
 - For `.cast` files: `[![asciicast](https://asciinema.org/a/<id>.svg)](https://asciinema.org/a/<id>)`
-- For PNG: `\![<alt>](../assets/screenshots/<file>.png)` (remove the leading backslash when embedding it)
+- For PNG in `README.md`: `\![<alt>](assets/screenshots/<file>.png)`
+- For PNG in a `docs/` page: `\<img src="../assets/screenshots/<file>.png" alt="<alt>">`,
+  as in `docs/index.md`. The docs build copies and rewrites only `<img>` embeds.
+
+Remove the leading backslash when you embed either PNG form.
 
 ## 1. Quickstart launch (`README.md` hero)
 
@@ -38,7 +42,9 @@ Format: PNG screenshot at 120×40.
 Recipe:
 
 ```bash
-# Force the current no-connection startup path with an isolated HOME:
+# Force the current no-connection startup path with an isolated HOME.
+# Unset XDG_CONFIG_HOME and XDG_CACHE_HOME first if they are set: aws-tui
+# follows them instead of the temporary HOME.
 tmp_home="$(mktemp -d)"
 HOME="$tmp_home" aws-tui
 # take a screenshot of the local-only/no-connection placeholder
@@ -48,8 +54,16 @@ HOME="$tmp_home" aws-tui
 rm -rf "$tmp_home"
 ```
 
-Or set the theme to `voidline` first via `theme = "voidline"` in
-the config of the temp HOME for a more striking image.
+For a more striking image, set the `voidline` theme in the temporary HOME.
+`theme` is a `[defaults]` key; aws-tui refuses a top-level `theme`. Run these
+lines after the `mktemp` line and before `aws-tui`. They ask aws-tui for the
+config folder of that HOME:
+
+```bash
+config_dir="$(uv run python -c 'import os, sys; os.environ["HOME"] = sys.argv[1]; from aws_tui.infra.paths import config_home; print(config_home())' "$tmp_home")"
+mkdir -p "$config_dir"
+printf '[defaults]\ntheme = "voidline"\n' > "$config_dir/config.toml"
+```
 
 The current capture should show only shipped behavior; there is no separate
 welcome-modal recording.

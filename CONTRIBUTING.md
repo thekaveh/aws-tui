@@ -50,8 +50,9 @@ make docs-test            # documentation tests, including the cairo raster test
 ```
 
 `make docs-check` verifies self-containment (no surface links to another
-surface or to GitHub source views), hierarchical heading numbering, manifest
-completeness, and that the committed generated artifacts match a fresh render.
+surface or to GitHub source views) and hierarchical heading numbering. It also
+verifies manifest completeness and that the committed generated artifacts match
+a fresh render.
 Run it locally before submitting documentation changes.
 
 Run the documentation tests with `make docs-test`. On macOS, `uv run` drops

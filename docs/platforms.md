@@ -10,7 +10,7 @@ capabilities also differ by platform.
 
 | OS | Recommended terminal | Recommended font | Config dir | Cache dir |
 |---|---|---|---|---|
-| **macOS** | Terminal.app, iTerm2, Warp, kitty | SF Mono (default), Fira Code, JetBrains Mono | `~/Library/Application Support/aws-tui` (new installs) or `~/.config/aws-tui` (existing) | `~/Library/Caches/aws-tui` or `~/.cache/aws-tui` |
+| **macOS** | Terminal.app, iTerm2, Warp, kitty | SF Mono (default), Fira Code, JetBrains Mono | `~/Library/Application Support/aws-tui` (new installs), `$XDG_CONFIG_HOME/aws-tui` when that is set, or `~/.config/aws-tui` (existing) | `~/Library/Caches/aws-tui`, `$XDG_CACHE_HOME/aws-tui` when that is set, or `~/.cache/aws-tui` (existing) |
 | **Linux** | GNOME Terminal, Konsole, Alacritty, kitty, WezTerm | Any Nerd Font / Powerline-aware font | `$XDG_CONFIG_HOME/aws-tui` (defaults to `~/.config/aws-tui`) | `$XDG_CACHE_HOME/aws-tui` (defaults to `~/.cache/aws-tui`) |
 | **Windows** | **Windows Terminal 1.18+** hosting **PowerShell** (5.1 or 7+) | Cascadia Code (Windows Terminal default) | `%APPDATA%\aws-tui` | `%LOCALAPPDATA%\aws-tui\Cache` |
 
@@ -101,11 +101,16 @@ Option key to send Meta, and shortcuts such as `Ctrl+Enter` need the kitty
 keyboard protocol. See
 [Keyboard shortcuts and terminal input](#11-keyboard-shortcuts-and-terminal-input).
 
+If you set `$XDG_CONFIG_HOME` or `$XDG_CACHE_HOME`, aws-tui follows them on
+macOS too, in place of the `~/Library` folders. An existing legacy
+`~/.config/aws-tui` or `~/.cache/aws-tui` directory still wins, as on
+[Linux](#4-linux).
+
 ### 3.1. Window resize
 
-A terminal has two ways to tell a full-screen app its window changed size:
-the kernel's `SIGWINCH` signal, and the newer in-band window-resize
-protocol (DEC private mode 2048). Textual 8.2.8 stops listening to
+A terminal has two ways to tell a full-screen app that its window changed
+size. One is the kernel's `SIGWINCH` signal; the other is the newer in-band
+window-resize protocol (DEC private mode 2048). Textual 8.2.8 stops listening to
 `SIGWINCH` altogether the moment a terminal accepts mode 2048, leaving the
 in-band report as the only channel.
 

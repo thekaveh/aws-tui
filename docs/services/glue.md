@@ -47,8 +47,9 @@ The table detail enables Iceberg controls only when normalized Glue metadata
 contains an exact Iceberg marker. The tabs **Snaps** (snapshots), **Hist**
 (history), **Mnfst** (manifests), **Files**, **Parts** (partitions) and
 **Refs** (references) load on demand through bounded Athena metadata
-queries. Each tab owns its own loading, failure, retry, paging, and selection
-state, so one failed query does not erase successful sibling tabs.
+queries. Each tab owns its own loading, failure, retry and paging state, so one
+failed query does not erase successful sibling tabs. Leaving **Snaps** clears the
+selected snapshot, and each tab reopens at its first row.
 
 The bounded limits and required permissions are documented in the
 [Cookbook](../cookbook.md#71-iceberg-detection-and-metadata-views). These
@@ -112,7 +113,7 @@ Applicable KMS charges are separate.
 Select a different snapshot on **Snaps**, then open **Peek** to load its rows.
 Reopening Peek with the same snapshot does not repeat the scan.
 After a failed or cancelled reload, retained rows keep their successful snapshot label.
-Use **Retry** to load the selected snapshot.
+Use the retry button (`↻`) to load the selected snapshot.
 
 Peek needs the optional [`duckdb` extra](../install.md#2-optional-extras) and an AWS profile connection.
 It does not appear for `s3-compatible` connections.

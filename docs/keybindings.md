@@ -31,8 +31,8 @@ SQL, the **SQL** menu and the Run button (`▶`) also work.
 |---|---|---|
 | Enter multi-select mode | `v` | Enters the focused file pane's mode without marking a row |
 | Toggle row selection | `Space` | In multi-select, toggles the cursor row; in normal mode, opens Quick Look (CSV/JSON/JSONL/Parquet); `r` toggles cached raw/structured and arrows scroll both axes |
-| Extend selection one row | `Shift+↑` / `Shift+↓` | Marks the row the cursor is leaving + moves cursor |
-| Modifier+click on row | `Shift+Click`, `Cmd+Click`, `Ctrl+Click` | Toggles mark on the clicked row; on macOS terminals reserve `Shift+Click`, so `Cmd+Click` is the reliable path there |
+| Toggle mark and move | `Shift+↑` / `Shift+↓` | Toggles the mark on the row the cursor is leaving, then moves. The row it lands on is unchanged, so moving over marked rows unmarks them. On the last row the mark toggles in place. |
+| Modifier+click on row | `Shift+Click`, `Ctrl+Click`, `Alt+Click` (`Option` on macOS) | Toggles the mark on the clicked row, but only when the terminal forwards the modifier. Many terminals keep `Shift+Click` for text selection, and terminals never report `Cmd+Click`. `Shift+↑` / `Shift+↓`, or `v` then `Space`, always work. |
 | Select all | `a` | Adds marks to filtered real rows in a ready file pane; credential/error contexts retry the active source |
 | Clear selection | `u` | Clears all marks, including hidden rows; keeps multi-select mode |
 | Exit multi-select mode | `Ctrl+V` | Clears marks and leaves mode; focused editors retain paste |
@@ -115,7 +115,7 @@ their existing source-cycle behavior.
 | Action | Default | Notes |
 |---|---|---|
 | Cancel / dismiss modal | `Esc` | Modal-owned; works on every modal that ships in v0.9.x |
-| Quit | `q` or `Ctrl+C` | |
+| Quit | `q` or `Ctrl+C`; also `Ctrl+Q` | `Ctrl+Q` is Textual's built-in quit. It is not an action ID, cannot be remapped, and works while a text field has focus. All three run the same graceful shutdown. |
 
 ### 1.8. EMR Serverless
 
@@ -449,8 +449,8 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `pane.move_up` / `pane.move_down` | `up` / `down` (also `k` / `j`) | yes | Move cursor |
 | `pane.descend` | `enter` | yes | Descend into folder / bucket |
 | `pane.ascend` | `backspace` | yes | Parent path |
-| `pane.mark_up` | `shift+up` | yes | Extend the marked selection upward; a focused text editor selects text instead |
-| `pane.mark_down` | `shift+down` | yes | Extend the marked selection downward; a focused text editor selects text instead |
+| `pane.mark_up` | `shift+up` | yes | Toggle the mark on the row the cursor leaves, then move up; a focused text editor selects text instead |
+| `pane.mark_down` | `shift+down` | yes | Toggle the mark on the row the cursor leaves, then move down; a focused text editor selects text instead |
 | `pane.switch_focus` | `tab` | yes | Cycle the active page's focus ring |
 | `pane.switch_focus_back` | `shift+tab` | yes | Cycle the active page's focus ring in reverse |
 | `pane.object_versions` | none (palette only; not remappable) | yes | Palette: **S3 object versions**; inspect/download exact historical content or recover to a different new key |
@@ -538,10 +538,10 @@ The Iceberg **Info** button runs `glue.iceberg_info` without the palette.
 Modal and selector cancellation remains locally owned by each overlay and uses
 `Escape`; it is intentionally not a configurable App action.
 
-All live App-level bindings are installed through `BindingResolver`,
-including `Shift+↑` / `Shift+↓` for extend-selection. Their
-`pane.mark_up` / `pane.mark_down` entries may be rebound through
-`[keybindings]`.
+All live App-level bindings are installed through `BindingResolver`, except
+Textual's built-in `Ctrl+Q` quit ([§1.7](#17-app)). They include `Shift+↑` /
+`Shift+↓` for toggle mark and move. Their `pane.mark_up` / `pane.mark_down`
+entries may be rebound through `[keybindings]`.
 
 > **Commands pane** — the bottom legend has exactly one compact content row at
 > wide and narrow supported widths. Service commands precede global commands,
@@ -563,7 +563,7 @@ never reach the modal's confirm handler.
 
 The app forwards supported actions to the active modal and consumes the keys even when the modal has no handler for them. Arrow actions route to the palette, focused Input/TextArea, or modal before pane navigation. When a dialog has no Up/Down handler of its own, Up and Down move its focused list or scroll its focused scroll area. In **Find loaded entry** (`Ctrl+P`), Up and Down move the result highlight while the search field keeps the focus. In **Workspaces and bookmarks**, they move the list highlight while the name field keeps the focus.
 
-`Shift+Up` and `Shift+Down` are not priority bindings. A focused text editor, such as the Athena SQL editor, receives them first and selects text. The file panes take no focus, so the keys still reach them and extend the marked rows.
+`Shift+Up` and `Shift+Down` are not priority bindings. A focused text editor, such as the Athena SQL editor, receives them first and selects text. The file panes take no focus, so the keys still reach them and toggle marks as the cursor moves.
 
 Enter has separate routing. In a focused editable multiline editor, Enter replaces the selection with a newline; a read-only editor consumes it without editing. Other focused modal buttons or modal-specific handlers receive Enter. If no handler applies, Enter is swallowed.
 

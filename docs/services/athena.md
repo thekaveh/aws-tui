@@ -11,6 +11,10 @@ under the next supported AWS source. `Shift+W`, `Shift+C`, and `Shift+D` open
 the corresponding selector. Changing any parent context retires loaders,
 results, and app-owned execution state from the prior identity.
 
+These keys work when focus is outside the SQL editor. Entering Athena focuses
+the editor, where they type into the SQL. Press `Tab` to leave it first, or use
+`Ctrl+K`.
+
 After a workgroup, catalog or database change, Athena retains the previous table name when available.
 Otherwise, it selects the first available table and generates a quoted `SELECT * FROM "database"."table" LIMIT 5`.
 An empty database has no selected table or generated query.
@@ -39,7 +43,7 @@ Enabled load-more controls appear immediately after their selector.
 The segmented frame contains Query (`1`), History (`2`), Results (`3`), and
 Saved (`4`). Unavailable controls are omitted from the active focus ring.
 
-Context discovery stops at 1,000 items. A visible safety-limit state replaces **Load more** when this ceiling is reached.
+Context discovery stops at 1,000 items. At this ceiling, the load-more button (`↓`) shows `!` and is disabled.
 That state remains visible after refresh or navigation rollback.
 
 <a id="8-author-sql-and-use-local-files" name="8-author-sql-and-use-local-files"></a>
@@ -114,7 +118,7 @@ Do not store secrets in SQL files or snippets. Snippet actions do not create or 
 
 Saved pages named queries and prepared statements separately.
 Opening either copies SQL into the editor without executing it.
-Each saved-query collection stops at 1,000 items and shows a safety-limit state instead of **Load more**.
+Each saved-query collection stops at 1,000 items. At this limit, its load-more button (`↓`) shows `!` and is disabled.
 The limit remains visible after refresh or navigation rollback.
 
 <a id="2-read-only-execution-policy" name="2-read-only-execution-policy"></a>
@@ -151,7 +155,7 @@ Results load at most
 1,000 rows per Athena page and retain the continuation token for `l` to load
 more. History hydrates selected execution detail, including bytes scanned and
 result reuse, with one `BatchGetQueryExecution` request per bounded 50-row
-history page. History stops at 1,000 executions and shows a safety-limit state instead of **Load more**.
+history page. History stops at 1,000 executions. At this limit, its load-more button (`↓`) shows `!` and is disabled.
 The limit remains visible after refresh or navigation rollback.
 
 Workgroup configuration determines customer-S3 output or Athena managed
@@ -232,7 +236,7 @@ numeric-looking text; null stays last in both directions and ties retain
 loaded order. `Alt+R` clears both the local filter and sort. Filtering a selected
 row out clears its selection; sorting preserves a surviving original cell.
 
-Only explicit **Load more** or `l` fetches the next page. New rows enter the
+Only the load-more button (`↓`) or `l` fetches the next page. New rows enter the
 current filter and order. The 10,000-row safety ceiling can leave unfetched
 results: `more available` and `safety limit` are scope warnings, including when
 no loaded rows match. Local controls never rewrite or rerun SQL or fetch all
