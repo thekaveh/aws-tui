@@ -1210,6 +1210,58 @@ async def test_history_is_scoped_to_selected_workgroup_and_loaded_once() -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("view", ["history", "saved"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "catalog_without_databases",
+        "catalog_database_list_fails",
+        "workgroup_without_catalogs",
+        "workgroup_catalog_list_fails",
+        "workgroup_detail_fails",
+    ],
+)
+async def test_a_context_change_that_stops_early_reloads_the_active_history_or_saved_view(
+    view: str,
+    change: str,
+) -> None:
+    """Every context change empties History and Saved, so each exit reloads the open one."""
+    client = PageClient()
+    client.catalogs["primary"].append(AthenaCatalogSummary("empty", "LAMBDA", None))
+    client.databases[("primary", "empty")] = []
+    page = make_page_vm(client)
+    await page.setup()
+    await page.select_view(view)  # type: ignore[arg-type]
+    calls = client.history_calls if view == "history" else client.named_calls
+    assert calls == [("primary", None)]
+
+    workgroup = "analysts" if change.startswith("workgroup") else "primary"
+    if change == "catalog_without_databases":
+        await page.select_catalog("empty")
+    elif change == "catalog_database_list_fails":
+        client.database_error = ProviderError("database list failed")
+        await page.select_catalog("federated")
+    elif change == "workgroup_without_catalogs":
+        client.catalogs["analysts"] = []
+        await page.select_workgroup("analysts")
+    elif change == "workgroup_catalog_list_fails":
+        client.catalog_error = ProviderError("catalog list failed")
+        await page.select_workgroup("analysts")
+    else:
+        client.workgroup_detail_error = ProviderError("workgroup detail failed")
+        await page.select_workgroup("analysts")
+
+    assert page.context.workgroup == workgroup
+    assert page.context.database == ""
+    assert calls == [("primary", None), (workgroup, None)]
+    if view == "history":
+        assert page.history.state is PaneState.IDLE
+        assert {row.ref.workgroup for row in page.history.items} == {workgroup}
+    await page.shutdown()
+    page.dispose()
+
+
+@pytest.mark.asyncio
 async def test_catalog_change_invalidates_results_before_new_context_load_finishes() -> None:
     client = PageClient()
     page = make_page_vm(client)

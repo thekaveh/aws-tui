@@ -2402,11 +2402,13 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_current_context(generation):
             return
         if not await self._load_workgroup_detail(workgroup, generation):
+            await self._setup_active_view(setup_active, generation)
             return
         await self._refresh_catalogs(generation)
         if not self._is_current_context(generation):
             return
         if self._catalog_list.state not in {PaneState.IDLE, PaneState.EMPTY}:
+            await self._setup_active_view(setup_active, generation)
             return
         if discover_preferred and preferred_catalog is not None:
             discovered = await self._discover_listed(
@@ -2415,6 +2417,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 self.load_more_catalogs,
             )
             if not self._is_current_context(generation) or discovered is None:
+                await self._setup_active_view(setup_active, generation)
                 return
         catalog_names = tuple(row.name for row in self.catalogs)
         catalog = (
@@ -2425,6 +2428,7 @@ class AthenaPageVM(IsolatedComponentVM):
         if catalog is None:
             self._selection_store.discard(self._selection_scope, "catalog")
             self._selection_store.discard(self._selection_scope, "database")
+            await self._setup_active_view(setup_active, generation)
             return
         await self._select_catalog(
             catalog,
@@ -2456,6 +2460,7 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_current_context(generation):
             return
         if self._database_list.state not in {PaneState.IDLE, PaneState.EMPTY}:
+            await self._setup_active_view(setup_active, generation)
             return
         if discover_preferred and preferred_database is not None:
             discovered = await self._discover_listed(
@@ -2464,6 +2469,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 self.load_more_databases,
             )
             if not self._is_current_context(generation) or discovered is None:
+                await self._setup_active_view(setup_active, generation)
                 return
         database_names = tuple(row.ref.database_name for row in self.databases)
         database = (
@@ -2473,6 +2479,7 @@ class AthenaPageVM(IsolatedComponentVM):
         )
         if database is None:
             self._selection_store.discard(self._selection_scope, "database")
+            await self._setup_active_view(setup_active, generation)
             return
         final_generation = self._begin_context_change(
             self._context.workgroup,
@@ -2735,6 +2742,15 @@ class AthenaPageVM(IsolatedComponentVM):
         )
         if not self._is_current_context(context_generation):
             return
+
+    async def _setup_active_view(self, setup_active: bool, generation: int) -> None:
+        """Reload the open tab when a context change stops before it chooses a database.
+
+        Every context change empties History and Saved, so an early exit must
+        reload the one on screen. ``_setup_view`` skips a superseded generation.
+        """
+        if setup_active:
+            await self._setup_view(self._active_view, generation)
 
     async def _setup_view(self, view: AthenaView, generation: int) -> None:
         if (
