@@ -190,6 +190,10 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
             )
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
+        # Each focus event climbs one queue per ancestor, so it can arrive after a
+        # newer focus. An event for a widget that no longer has focus is stale.
+        if event.widget is not self.focused:
+            return
         for owner in event.widget.ancestors_with_self:
             if owner.id in {"left-controls", "left-header"}:
                 self._focused_side = "left"

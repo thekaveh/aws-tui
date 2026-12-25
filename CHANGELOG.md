@@ -197,7 +197,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - The read-only Athena SQL check rejects text that reads differently when block comments nest. It also rejects dollar-quoted text, escape strings (`E'a'`), `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE`. The Athena engines read these forms differently, so a write could pass as a query. For example, `/* /* */ DROP TABLE t -- */ DESCRIBE x` passed as `DESCRIBE x`. A reader that does not nest comments sees `DROP TABLE t` in it.
 - Moving the pointer over the focused file pane no longer restyles the pane and every row on each move. Every built-in theme gave the focused pane a hover style through the dialog-button rules, so a large folder stopped responding while the pointer moved.
 - Editing an S3-compatible connection whose keys come from `env:` or `aws-profile:` keeps that reference when the keys are unchanged. Before, any edit copied the resolved secret into the keychain, even an edit of the region alone. A later rotation in the environment or profile was then ignored.
-- In a Delete or other danger confirmation, the visible choice follows the keyboard focus when Tab or a mouse press moves it. Before, the confirm button could have focus while the dialog showed no choice, so Enter ran the action.
+- In a Delete or other danger confirmation, the visible choice follows the keyboard focus when Tab or a mouse press moves it, also after quick Tab or Shift+Tab presses. Before, the confirm button could have focus while the dialog showed no choice, so Enter ran the action.
 - EMR Serverless log reads from S3 report S3's own errors correctly. An S3 `AccessDenied` showed an unknown source state instead of access denied, and a missing bucket or throttling was not told apart from other errors.
 - The Scope and Format lists in the Athena export dialog work from the keyboard. Enter opens a list, the arrow keys move in it, and Enter chooses. Before, only a mouse could choose **Complete execution** or the JSON and original CSV formats.
 - Pressing Enter on, or clicking, the selected EMR Serverless job run no longer clears its loaded logs or stops follow.
@@ -342,7 +342,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - An EMR Serverless runs poll rebuilds the list only when its content changes. Before, each poll rebuilt the whole list two or three times, which stalled the screen for more than a second with 1,000 runs.
 - In the Glue table comparison, a failed table fetch keeps its failure status and error when another page of databases or tables loads. Before, the side read "Choose a table" with no error while the failed table stayed selected.
 - File pane rows keep the time in the Modified column when the listing scrolls. Before, the scrollbar was one cell wider than the column allows, so every row lost its HH:MM.
-- When a draft check blocks Run, the Athena status line says "Run blocked · see Drafts". Before, it said "Ready · read-only SQL" while Run was disabled.
+- When a draft check blocks Run, the Athena status line says "Run blocked · see Drafts", also while an authoring message such as "SQL file opened" is showing. Before, it said "Ready · read-only SQL" or kept the authoring message while Run was disabled.
 - The Athena status line shows REQUEST FAILED after a status check fails, and INVALID QUERY after the read-only check refuses a Run. Before, it kept the last QUEUED or RUNNING state, or the earlier query's SUCCEEDED state and ID.
 - A line feed in an Athena execution detail value (file path, state reason, error message) shows as `\n`. Before, it started a line that looked like another detail row.
 - The Find dialog and the SQL choice list show control characters in file, column and snippet names as escapes. Before, they reached the terminal as written.
@@ -350,9 +350,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Load more on a Glue Iceberg metadata tab keeps the cursor and scroll position. Before, the table went back to the first row.
 - After an Athena export review is ready, the focus moves to Replace (existing file) or Edit. Before, no control had the focus, or Close had it, so Enter did nothing or closed the dialog.
 - The palette and Help call Shift+Up and Shift+Down "Toggle mark and move up/down". Before, they said "Extend selection".
-- In a confirmation dialog, two quick Tab or Shift+Tab presses now show the button that Enter presses. Before, Delete could stay shown while focus and Enter were on Cancel.
-- `r` on the navigation rail of the EMR Serverless page refreshes the runs again, and a credential retry from there re-reads the runs. Before, both re-read the application list.
-- The Athena query status shows "Run blocked · see Drafts" when a context change blocks the saved draft while an authoring message such as "SQL file opened" is showing. Before, the status kept the authoring message.
+- In the Glue table comparison, Ctrl+R refreshes the side that has focus also after quick key presses. Before, a late focus event from a control that focus had already left could set the other side, so after Tab Tab, or Tab then Ctrl+2, the other table was refreshed.
 
 
 ## [0.9.0] - 2026-11-12

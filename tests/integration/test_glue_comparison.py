@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from textual import events
 from textual.widgets import Input, Static, TextArea
 
 from aws_tui.app import AwsTuiApp
@@ -14,7 +15,13 @@ from aws_tui.infra.clipboard import InMemoryClipboard
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.ui.widgets.modal_button import ModalButton
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    focus_and_settle,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 from tests.integration.test_glue_page import open_service
 
 NOW = datetime(2026, 10, 6, 12, 30, tzinfo=UTC)
@@ -169,6 +176,23 @@ async def open_comparison(app, ctx, session, pilot, *, pin_ready=False):
 
 def button(screen, name):
     return next(b for b in screen.query(ModalButton) if b.button_id == name)
+
+
+def control(screen, name):
+    """A dialog control by name: a ModalButton's button_id, else a widget id."""
+    for widget in screen.query(ModalButton):
+        if widget.button_id == name:
+            return widget
+    return screen.query_one(f"#{name}")
+
+
+async def settle_focus_events(screen, *widgets):
+    """Return after each widget's focus event has climbed its ancestors to the dialog."""
+    for widget in widgets:
+        for node in widget.ancestors_with_self:
+            await wait_for_queued_callbacks(node)
+            if node is screen:
+                break
 
 
 async def press_button(screen, pilot, name):
@@ -676,3 +700,50 @@ async def test_copy_outcome_shows_in_the_dialog_and_survives_a_redraw(
         await wait_until(lambda: screen.vm.differences_only, what="differences only on")
         assert expected in dialog_lines(screen)
         assert NAME not in expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "keys", "passed", "end", "side"),
+    [
+        ("left-refresh", ("tab", "tab"), "left-pin", "right-source", "right"),
+        ("left-refresh", ("tab", "ctrl+2"), "left-pin", "right-source", "right"),
+        ("differences", ("shift+tab", "ctrl+1"), "right-pin", "left-source", "left"),
+    ],
+    ids=["tab-tab", "tab-ctrl+2", "shift+tab-ctrl+1"],
+)
+async def test_keys_queued_back_to_back_refresh_the_side_that_has_focus(
+    start, keys, passed, end, side, tmp_path, monkeypatch
+):
+    """Each control's focus event reaches the dialog late, through one queue per
+    ancestor. With two keys queued together, the event for the control that focus
+    passed through, one level deeper, arrived after focus was on the other side,
+    so Ctrl+R refreshed the wrong side."""
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, _ = await open_comparison(app, ctx, session, pilot, pin_ready=True)
+        refreshed = []
+        refresh = screen.vm.refresh
+
+        def spy(refreshed_side):
+            refreshed.append(refreshed_side)
+            return refresh(refreshed_side)
+
+        monkeypatch.setattr(screen.vm, "refresh", spy)
+        first, through, last = (control(screen, name) for name in (start, passed, end))
+        await focus_and_settle(first, require_focusable=True)
+        await settle_focus_events(screen, first)
+        # Queue every key before the app handles any of them, as fast typing does.
+        for key in keys:
+            app.post_message(events.Key(key, None))
+        await wait_until(lambda: app.focused is last, what=f"focus on {end}")
+        # The side is right for a moment before a stale focus event arrives, so
+        # wait until the keys, then each control's focus events, reach the dialog.
+        await asyncio.wait_for(app.wait_for_refresh(), timeout=EVENT_TIMEOUT_SECONDS)
+        await settle_focus_events(screen, through, last)
+
+        assert app.focused is last
+        await pilot.press("ctrl+r")
+        await wait_until(lambda: refreshed, what="Ctrl+R to refresh a side")
+        await drain_workers(app)
+        assert refreshed == [side]
