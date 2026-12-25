@@ -736,7 +736,12 @@ async def test_open_picker_tracks_pending_identity_when_options_are_reordered_or
         assert pilot.app.changes == ["primary"]
 
 
-@pytest.mark.parametrize("text", ["denied [/x] by policy", "role [bold]admin[/bold]", "plain"])
+_BRACKETED = ["[Draft] queries", "[_old]", "[$HOME]", "[WIP v2]", "C:\\data\\[raw]"]
+
+
+@pytest.mark.parametrize(
+    "text", ["denied [/x] by policy", "role [bold]admin[/bold]", "plain", *_BRACKETED]
+)
 def test_state_tooltip_renders_provider_text_literally(text: str) -> None:
     """Textual renders a string tooltip as markup, so an unescaped ``[/x]`` in
     provider error text raised MarkupError when the tooltip was shown."""
@@ -747,3 +752,23 @@ def test_state_tooltip_renders_provider_text_literally(text: str) -> None:
 
     assert isinstance(picker.tooltip, str)
     assert Content.from_markup(picker.tooltip).plain == text
+
+
+@pytest.mark.parametrize("label", ["role [bold]admin[/bold]", *_BRACKETED])
+def test_option_labels_render_literally(label: str) -> None:
+    """Textual reads a string option prompt as markup. ``rich.markup.escape`` escapes ``[``
+    only before a lowercase letter, ``#``, ``/`` or ``@``, so ``[Draft]`` and ``[_old]``
+    were read as tags and vanished from the list."""
+    from textual.content import Content
+
+    picker = ContextPicker(
+        "Database",
+        (ContextOption(label, "odd"), ContextOption("plain", "plain")),
+        selected="plain",
+        id="bracketed-picker",
+    )
+
+    prompts = [option.prompt for option in picker._build_options()]
+
+    assert all(isinstance(prompt, str) for prompt in prompts)
+    assert [Content.from_markup(str(prompt)).plain for prompt in prompts] == [label, "plain"]

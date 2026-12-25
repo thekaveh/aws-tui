@@ -400,6 +400,35 @@ async def test_real_app_routes_tabs_execute_cancel_and_lazy_views(tmp_path: Path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("picker_id", ["athena-workgroup", "athena-catalog", "athena-database"])
+async def test_escape_on_a_focused_closed_selector_stops_the_running_query(
+    tmp_path: Path, picker_id: str
+) -> None:
+    """A closed selector's own close binding took Esc, so the running query went on."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, client, pilot):
+        vm.query._execution_ref = QueryExecutionRef(  # type: ignore[attr-defined]
+            "owned-running",
+            "demo-dev",
+            "us-east-1",
+            "primary",
+        )
+        vm.query._state = QueryState.RUNNING  # type: ignore[attr-defined]
+        vm.query._busy = True  # type: ignore[attr-defined]
+        vm.query._owns_active_query = True  # type: ignore[attr-defined]
+        picker = app.query_one(f"#{picker_id}", ContextPicker)
+        await focus_and_settle(picker)
+        assert not picker.is_open
+        await pilot.press("escape")
+        await drain_workers(app)
+        await wait_until(
+            lambda: client.stop_calls == ["owned-running"],
+            what="Esc on the closed selector stops the running query",
+        )
+        assert vm.query.owns_active_query is False
+        assert not picker.is_open
+
+
+@pytest.mark.asyncio
 async def test_a_second_run_press_while_a_query_runs_does_not_restart_it(tmp_path: Path) -> None:
     """A second Run press replaced the execute worker, which cancelled the running query.
 

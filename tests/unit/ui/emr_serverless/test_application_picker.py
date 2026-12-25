@@ -738,3 +738,41 @@ async def test_a_bracketed_application_name_is_shown_literally_in_the_tooltip() 
         vm.select_by_id("odd")
         await pilot.pause()
         assert picker.tooltip.plain == "etl[/x] · STARTED"
+
+
+@pytest.mark.parametrize("text", ["etl [Draft]", "[_old] etl", "[$HOME]", "[WIP v2]"])
+async def test_bracketed_names_and_errors_are_shown_literally_in_trigger_and_placeholder(
+    text: str,
+) -> None:
+    """The trigger and the placeholder row are read as markup. ``rich.markup.escape``
+    escapes ``[`` only before a lowercase letter, ``#``, ``/`` or ``@``, so ``[Draft]``,
+    ``[_old]``, ``[$HOME]`` and ``[WIP v2]`` were read as tags and vanished."""
+    from textual.content import Content
+
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    fake = _InMemoryEmr()
+    fake.add_application(app_id="odd", name=text, state=ApplicationState.STARTED)
+    vm, _ = _make_vm(fake)
+    await vm.refresh()
+    vm.select_by_id("odd")
+    picker = ApplicationPicker(vm)
+
+    assert Content.from_markup(picker._trigger_fragments()[1]).plain == text  # type: ignore[attr-defined]
+    assert Content.from_markup(picker._trigger_label()).plain == f"●  {text}"  # type: ignore[attr-defined]
+
+    class _FailingEmr(_InMemoryEmr):
+        async def list_applications(self):  # type: ignore[no-untyped-def]
+            raise RuntimeError(f"denied {text}")
+
+    failing_vm, _ = _make_vm(_FailingEmr())
+    await failing_vm.refresh()
+    assert failing_vm.state is PaneState.ERROR
+    assert failing_vm.error_text is not None
+    assert text in failing_vm.error_text
+    failing = ApplicationPicker(failing_vm)
+    shown = f"⚠ {failing_vm.error_text}"
+
+    assert Content.from_markup(failing._trigger_label()).plain == shown  # type: ignore[attr-defined]
+    prompt = failing._build_options()[0].prompt  # type: ignore[attr-defined]
+    assert Content.from_markup(str(prompt)).plain == shown

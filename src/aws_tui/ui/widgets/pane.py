@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING
 
 from reactivex.abc import DisposableBase
 from rich.cells import cell_len, set_cell_size
-from rich.markup import escape as _markup_escape
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
@@ -39,6 +38,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.markup import escape_markup as _markup_escape
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._row_window import row_window
 from aws_tui.ui.widgets.modal_button import ModalButton

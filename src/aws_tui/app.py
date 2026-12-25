@@ -20,7 +20,7 @@ from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import cached_property, partial
+from functools import cache, cached_property, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
@@ -574,6 +574,7 @@ def _build_quick_look_content(
 
 def _build_swap_candidates(
     ctx: AppContext,
+    connections: tuple[Connection, ...] | None = None,
 ) -> tuple[list[tuple[str, str | Connection]], list[str]]:
     """Build the (label, payload) ring for ``action_swap_source``,
     filtering out connections in ``ctx.unreachable_connections``.
@@ -582,12 +583,13 @@ def _build_swap_candidates(
     the list of TOML section names / profile names that were filtered
     out (used by ``_raise_skip_toast`` to inform the user).
     Payloads carry no secrets: the swap reads the chosen one's with ``_read_source_secrets``.
+    ``connections`` is a listing that the caller already has; without it the ring lists them.
     """
     from aws_tui.services.s3.service import _format_pane_title
 
     candidates: list[tuple[str, str | Connection]] = [("local", "local")]
     skipped: list[str] = []
-    for conn in _live_connections(ctx):
+    for conn in _live_connections(ctx) if connections is None else connections:
         if (conn.kind, conn.name) in ctx.unreachable_connections:
             skipped.append(conn.name)
             continue
@@ -595,12 +597,19 @@ def _build_swap_candidates(
     return candidates, skipped
 
 
-def _service_source_candidates(ctx: AppContext, service_id: str) -> tuple[Connection, ...]:
-    """Return AWS connections supported by one single-context service."""
+def _service_source_candidates(
+    ctx: AppContext,
+    service_id: str,
+    connections: tuple[Connection, ...] | None = None,
+) -> tuple[Connection, ...]:
+    """Return AWS connections supported by one single-context service.
+
+    ``connections`` is a listing that the caller already has; without it this lists them.
+    """
     service = ctx.registry.get(service_id)
     return tuple(
         connection
-        for connection in _live_connections(ctx)
+        for connection in (_live_connections(ctx) if connections is None else connections)
         if connection.kind == "aws" and service.supports(connection)
     )
 
@@ -1644,6 +1653,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
             loop = asyncio.get_running_loop()
             deadline = loop.time() + _BOOT_CHAIN_BUDGET_SECONDS
+            # A failure toast says "trying next" only once the next attempt is sure to start.
+            failed: tuple[Connection, str] | None = None
+            attempted = 0
             for index, conn in enumerate(chain, start=1):
                 remaining = deadline - loop.time()
                 if remaining <= 0:
@@ -1653,6 +1665,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                         total=len(chain),
                     )
                     break
+                if failed is not None:
+                    self._raise_failure_toast(*failed, True)
+                    failed = None
+                attempted = index
                 # Defer the "▸ Trying X…" toast so a fast happy boot
                 # (e.g. silent SSO succeeds in <500ms) stays silent.
                 # The deferred task self-cancels if the attempt
@@ -1700,7 +1716,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     )
                     return
                 self._mark_connection_unreachable(conn.kind, conn.name)
-                self._raise_failure_toast(conn, outcome)
+                failed = (conn, outcome)
                 ctx.log_sink.info(
                     "app.boot_chain.attempt_failed",
                     kind=conn.kind,
@@ -1720,7 +1736,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             # toggle reproduces the local-on-both state instead of
             # walking the chain again (which would just replay the
             # same failures the user already saw).
-            self._raise_local_fallback_toast()
+            if failed is not None:
+                self._raise_failure_toast(*failed, False)
+            self._raise_local_fallback_toast(len(chain) - attempted)
             self.service_navigation.remember_local_fallback(initial_conn)
             mounted = await self._mount_local_only_dual_pane(
                 initial_conn=initial_conn,
@@ -1905,7 +1923,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 toast_id=self._outcome_toast_id(conn),
             )
 
-    def _raise_failure_toast(self, conn: Connection, outcome: str) -> None:
+    def _raise_failure_toast(self, conn: Connection, outcome: str, trying_next: bool) -> None:
+        """Report one failed source; ``trying_next`` only when another source is tried next."""
         ctx = self._app_ctx
         reason = self._friendly_outcome(outcome)
         with contextlib.suppress(Exception):
@@ -1913,17 +1932,23 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 subject="Source",
                 message=f"{conn.name} {reason}",
-                action="trying next",
+                action="trying next" if trying_next else None,
                 toast_id=self._outcome_toast_id(conn),
             )
 
-    def _raise_local_fallback_toast(self) -> None:
+    def _raise_local_fallback_toast(self, untried: int = 0) -> None:
+        """Report the local fallback; ``untried`` counts the sources that were not tried."""
         ctx = self._app_ctx
+        if untried:
+            sources = "source" if untried == 1 else "sources"
+            message = f"stopped with {untried} {sources} not tried, both panes set to local"
+        else:
+            message = "all sources unavailable, both panes set to local"
         with contextlib.suppress(Exception):
             notifications.advise(
                 ctx.root_vm.chrome.toast_stack,
                 subject="Fallback",
-                message="all sources unavailable, both panes set to local",
+                message=message,
                 action=_RETRY_CREDENTIALS_HINT,
                 toast_id="boot-fallback-local",
             )
@@ -4353,7 +4378,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 return
         self._app_ctx.root_vm.services_menu.switch_service_command.execute(service_id)
 
-    def _discovery_unavailability(self, origin: _DiscoveryOrigin) -> dict[str, str]:
+    def _discovery_unavailability(
+        self,
+        origin: _DiscoveryOrigin,
+        live: Callable[[], tuple[Connection, ...]],
+    ) -> dict[str, str]:
         reasons = {
             action: "selection_required" for action in self._readiness_disabled(origin.focused_ids)
         }
@@ -4415,7 +4444,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not self._folder_upload_origin_current(origin.folder_upload):
                 reasons["pane.upload_folder"] = "selection_required"
                 reasons["pane.sync_folder"] = "selection_required"
-            if len(_build_swap_candidates(self._app_ctx)[0]) <= 1:
+            if len(_build_swap_candidates(self._app_ctx, live())[0]) <= 1:
                 reasons["app.swap_source"] = "source_missing"
         athena = self._athena_page()
         if athena is not None:
@@ -4519,7 +4548,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             "emr-serverless",
         } and (
             origin.service_id not in self._app_ctx.registry
-            or not _service_source_candidates(self._app_ctx, origin.service_id)
+            or not _service_source_candidates(self._app_ctx, origin.service_id, live())
         ):
             reasons["app.swap_source"] = "source_missing"
         if self._discovery_can_descend(origin):
@@ -4535,8 +4564,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             reasons.update(dict.fromkeys(self._discovery_source_targets, "focus_required"))
         return reasons
 
-    def _discovery_source_candidates(self, service_id: str | None) -> tuple[Connection, ...]:
-        """List the sources discovery offers; only a switch needs their secrets."""
+    def _discovery_source_candidates(
+        self,
+        service_id: str | None,
+        live: Callable[[], tuple[Connection, ...]] | None = None,
+    ) -> tuple[Connection, ...]:
+        """List the sources discovery offers; only a switch needs their secrets.
+
+        ``live`` returns a listing that the caller shares; without it this lists them.
+        """
         ctx = self._app_ctx
         if (
             service_id not in {"s3", "athena", "glue", "emr-serverless"}
@@ -4546,7 +4582,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         service = ctx.registry.get(service_id)
         return tuple(
             connection
-            for connection in _live_connections(ctx)
+            for connection in (_live_connections(ctx) if live is None else live())
             if service.supports(connection)
             and (
                 (connection.kind, connection.name) not in ctx.unreachable_connections
@@ -4555,9 +4591,13 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
         )
 
-    def _reconcile_discovery_sources(self, origin: _DiscoveryOrigin) -> tuple[ActionSpec, ...]:
+    def _reconcile_discovery_sources(
+        self,
+        origin: _DiscoveryOrigin,
+        live: Callable[[], tuple[Connection, ...]],
+    ) -> tuple[ActionSpec, ...]:
         service_id = origin.service_id
-        candidates = self._discovery_source_candidates(service_id)
+        candidates = self._discovery_source_candidates(service_id, live)
         targets = tuple(
             dict.fromkeys(
                 _DiscoverySourceTarget(
@@ -4687,12 +4727,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def _project_discovery_actions(
         self, origin: _DiscoveryOrigin
     ) -> tuple[ActionPresentation, ...]:
+        # One projection reads the connection files at most once, and only when it needs them.
+        live = cache(partial(_live_connections, self._app_ctx))
         return project_actions(
-            (*ACTION_SPECS, *self._reconcile_discovery_sources(origin)),
+            (*ACTION_SPECS, *self._reconcile_discovery_sources(origin, live)),
             registered_ids=frozenset(self._actions.known_actions()),
             bindings=self._app_ctx.keymap_store.all(),
             active_service_id=origin.service_id,
-            unavailable_reasons=self._discovery_unavailability(origin),
+            unavailable_reasons=self._discovery_unavailability(origin, live),
         )
 
     def _refresh_discovery_surfaces(self) -> None:
@@ -6983,7 +7025,6 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         focused = getattr(dual, "focused_pane", None)
         if focused is None:
             return
-        _LOCAL_LABEL = "local"
         # The ring needs names only; secrets are read below for the next source alone.
         candidates, skipped = _build_swap_candidates(ctx)
         # Bug 4 fix: deduplicate skip toasts — only raise when the skipped
@@ -7011,11 +7052,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 )
             return
 
-        current_label = focused.identity_label or _LOCAL_LABEL
+        # Match by connection key, not by title: two sources can share a pane title.
+        current_key = focused.current_connection_key
         try:
-            idx = next(i for i, (label, _) in enumerate(candidates) if label == current_label)
+            idx = next(
+                i
+                for i, (_, listed) in enumerate(candidates)
+                if (None if isinstance(listed, str) else (listed.kind, listed.name)) == current_key
+            )
         except StopIteration:
-            idx = -1  # current label unknown → start of ring on next++
+            idx = -1  # current source not in the ring → start of ring on next++
         # A source whose secrets cannot be read is skipped, so one locked keychain entry does
         # not stop the ring there. Local needs no secrets, so the walk ends at the latest there.
         ring = len(candidates)
@@ -9262,7 +9308,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         from aws_tui.domain.filesystem import PathRef
 
         if not request.reveal_object:
-            return PathRef.from_posix(bucket + raw_path), None
+            # Keep empty key segments, as ``launch._location`` does: ``a//b/`` is not ``a/b/``.
+            # Only the one trailing listing delimiter is dropped.
+            return PathRef(tuple((bucket + raw_path).removesuffix("/").split("/"))), None
         key = raw_path.removeprefix("/")
         if (
             not key
@@ -9816,7 +9864,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
         def report_retry_failure(connection: Connection, outcome: str) -> None:
             self._mark_connection_unreachable(connection.kind, connection.name)
-            self._raise_failure_toast(connection, outcome)
+            # The retry tries the remembered source alone, so no other source follows.
+            self._raise_failure_toast(connection, outcome, False)
 
         return await self.service_navigation.mount_service(
             service_id,

@@ -659,3 +659,50 @@ async def test_valid_dotted_hyphenated_glue_prefix_opens_as_directory(
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_glue_prefix_with_an_empty_segment_opens_that_exact_prefix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``events-data//orders/`` opened ``events-data/orders/``: the empty key segment was
+    dropped, so the pane showed another, empty prefix and the handoff still succeeded."""
+    location = "s3://warehouse.prod-2026/events-data//orders/"
+    monkeypatch.setitem(
+        seeds._PROFILE_OBJECTS,  # type: ignore[attr-defined]
+        "demo-dev",
+        (
+            *seeds._PROFILE_OBJECTS["demo-dev"],  # type: ignore[attr-defined]
+            ("warehouse.prod-2026/events-data//orders/part-0000.parquet", 128),
+            # The prefix without the empty segment exists too, so opening it reads as success.
+            ("warehouse.prod-2026/events-data/orders/other.parquet", 64),
+        ),
+    )
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            vm = await _open_demo_glue(ctx, app, pilot)
+            detail = vm.catalog.table_detail
+            assert detail is not None
+            vm.catalog._table_detail = replace(  # type: ignore[attr-defined]
+                detail,
+                storage=replace(detail.storage, location=location),
+            )
+
+            await _invoke_open_s3(app)
+            await _wait_for_service_setup(ctx, app, pilot)
+
+            dual = _assert_visible_s3(ctx, app)
+            assert dual.left.path.segments == ("warehouse.prod-2026", "events-data", "", "orders")
+            names = {row.entry.name for row in dual.left.filtered_entries}
+            assert "part-0000.parquet" in names
+            assert "other.parquet" not in names
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()

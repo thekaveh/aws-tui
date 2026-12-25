@@ -614,7 +614,8 @@ async def test_border_row_hover_offers_the_path_and_click_copies_it() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_bracketed_path_still_renders_literally_in_the_border() -> None:
+@pytest.mark.parametrize("folder", ["[draft]", "[Draft]", "[_old]", "[$HOME]", "[WIP v2]"])
+async def test_a_bracketed_path_still_renders_literally_in_the_border(folder: str) -> None:
     """Dropping the glyph must not take the markup escape with it.
 
     Textual's ``_BorderTitle`` descriptor runs every assigned value through
@@ -625,15 +626,17 @@ async def test_a_bracketed_path_still_renders_literally_in_the_border() -> None:
     instead of an f-string, which is exactly the shape somebody
     "simplifies" by inlining the raw value.
 
-    The folder is named for the docstring's own example. A numeric one
+    The first folder is named for the docstring's own example. A numeric one
     (``releases[2025]``) would not discriminate: an all-digit tag name is
-    invalid markup and survives verbatim either way.
+    invalid markup and survives verbatim either way. ``rich.markup.escape``
+    escapes ``[`` only before a lowercase letter, ``#``, ``/`` or ``@``, so
+    the other folders were swallowed even with the escape in place.
     """
     hub: MessageHub[Message] = MessageHub()
     dispatcher = NULL_DISPATCHER
     fs = InMemoryFS()
-    await fs.mkdir(PathRef(("[draft]",)))
-    await fs.write_stream(PathRef(("[draft]", "notes.txt")), _astream(b"n"))
+    await fs.mkdir(PathRef((folder,)))
+    await fs.write_stream(PathRef((folder, "notes.txt")), _astream(b"n"))
     vm = PaneVM(provider=fs, hub=hub, dispatcher=dispatcher, id_prefix="pane.test")
     vm.construct()
     await vm.setup()
@@ -647,23 +650,24 @@ async def test_a_bracketed_path_still_renders_literally_in_the_border() -> None:
         async with app.run_test(size=(80, 20)) as pilot:
             await pilot.pause()
             await pilot.pause()
-            await vm.navigate_to(PathRef(("[draft]",)))
+            await vm.navigate_to(PathRef((folder,)))
             await wait_until(
                 lambda: (
-                    Content.from_markup(app.query_one(Pane).border_title or "").plain == "/[draft]"
-                    and bool(app.query_one("#pane-body", VerticalScroll).query(EntryRow))
+                    vm.viewmodel.border_title == f"/{folder}"
+                    and any(row.entry_vm.name == "notes.txt" for row in app.query(EntryRow))
                 ),
                 what="bracketed path title and listing projected",
             )
 
-            pane = app.query_one(Pane)
-            assert vm.viewmodel.border_title == "/[draft]"
-            # ``__get__`` hands back markup, so parse it to get the text the
-            # border paints. Drop the escape in ``_apply_border_title`` and
-            # ``[draft]`` is consumed as a style tag: this reads ``/``.
-            title = pane.border_title
+            assert vm.viewmodel.border_title == f"/{folder}"
+            # Read the Content that the border paints. ``__get__`` hands back
+            # markup that Textual re-escapes only before a lowercase letter, so
+            # parsing it again loses ``[Draft]`` even when the border shows it.
+            # Drop the escape in ``_apply_border_title`` and ``[draft]`` is
+            # consumed as a style tag: this reads ``/``.
+            title = app.query_one(Pane)._border_title
             assert title is not None
-            assert Content.from_markup(title).plain == "/[draft]"
+            assert title.plain == f"/{folder}"
             assert app.query_one("#pane-body", VerticalScroll).query(EntryRow)
     finally:
         vm.dispose()

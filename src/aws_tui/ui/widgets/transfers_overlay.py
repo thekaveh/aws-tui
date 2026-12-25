@@ -78,6 +78,15 @@ class _TransferCancelButton(Button):
         )
 
 
+class _TransferHistoryButton(Button):
+    """History or Recovery. Enter and Space both open it, as on the cancel control."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("enter", "press", show=False),
+        Binding("space", "press", show=False),
+    ]
+
+
 def _last_segment(uri: str) -> str:
     """Shorten a label to just the trailing path segment for the overlay."""
     cleaned = uri.rstrip("/")
@@ -407,8 +416,12 @@ class TransfersOverlay(Widget, can_focus=True):
         yield VerticalScroll(id="transfers-overlay-inner")
         if self._history_vm is not None:
             with Horizontal(id="transfers-history-controls"):
-                yield Button("History", id="transfer-history-open", compact=True, flat=True)
-                yield Button("Recovery", id="transfer-recovery-open", compact=True, flat=True)
+                yield _TransferHistoryButton(
+                    "History", id="transfer-history-open", compact=True, flat=True
+                )
+                yield _TransferHistoryButton(
+                    "Recovery", id="transfer-recovery-open", compact=True, flat=True
+                )
 
     async def on_mount(self) -> None:
         self._vm_subs.append(

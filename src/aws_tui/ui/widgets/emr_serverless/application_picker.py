@@ -7,7 +7,6 @@ from functools import partial
 from typing import ClassVar
 
 from reactivex.abc import DisposableBase
-from rich.markup import escape as _escape_markup
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import BindingType
@@ -20,6 +19,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from aws_tui.domain.emr_serverless import ApplicationState
+from aws_tui.ui.markup import escape_markup as _escape_markup
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets.option_ids import PLACEHOLDER_OPTION_ID
 from aws_tui.ui.widgets.overlay_option_list import (

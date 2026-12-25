@@ -166,3 +166,60 @@ def test_all_four_pane_combinations_are_constructible() -> None:
     for left, right in combos:
         assert left is not None
         assert right is not None
+
+
+@pytest.mark.asyncio
+async def test_swap_source_reaches_every_source_when_two_share_a_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An explicit ``aws`` connection that names a discovered profile has the same pane title
+    as that profile. Shift+S stalled on the second of the two and never reached the rest."""
+    from aws_tui.app import AwsTuiApp
+    from aws_tui.composition import build_app_context
+    from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
+    from aws_tui.infra.connection_resolver import ConnectionResolver
+    from aws_tui.infra.keychain import InMemoryKeychain
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
+    from tests.helpers import drain_workers, wait_until
+
+    aws_config = tmp_path / "aws-config"
+    aws_config.write_text(
+        "[profile dev]\nregion = us-east-1\n[profile other]\nregion = us-east-1\n",
+        encoding="utf-8",
+    )
+    store = ConfigStore(path=tmp_path / "sources" / "config.toml")
+    store.add_connection(
+        ConnectionEntry(name="work", kind="aws", profile="dev", region="us-east-1")
+    )
+    resolver = ConnectionResolver(
+        config_store=store,
+        keychain=InMemoryKeychain(),
+        aws_config_path=aws_config,
+        aws_credentials_path=tmp_path / "missing-aws-credentials",
+    )
+    ctx = build_app_context(config_dir=tmp_path, demo=True, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    monkeypatch.setattr(app, "_make_s3_provider_for_connection", lambda _c: InMemoryFS())
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            pane = app.query_one(DualPane).vm.left
+            await wait_until(lambda: len(pane.entries) > 2, what="demo file rows")
+            await pilot.press("tab")
+            await wait_until(
+                lambda: ctx.focus_coordinator.focused_slot is FocusSlot.S3_LEFT,
+                what="file pane focus",
+            )
+            ctx.connection_resolver = resolver
+            # The ring is local, work, dev, other; the demo source is not in it.
+            for expected in (None, ("aws", "work"), ("aws", "dev"), ("aws", "other"), None):
+                await pilot.press("S")
+                await drain_workers(app)
+                await wait_until(
+                    lambda expected=expected: pane.current_connection_key == expected,
+                    what=f"Shift+S to reach {expected}, not stay on {pane.current_connection_key}",
+                )
+    finally:
+        ctx.root_vm.dispose()
+        ctx.log_sink.close()

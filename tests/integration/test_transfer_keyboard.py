@@ -150,6 +150,34 @@ async def test_cancel_button_activation_is_contained_in_actual_app(app_context_f
         assert pane.selected_entry.name == "folder"
 
 
+@pytest.mark.parametrize("key", ["enter", "space"])
+@pytest.mark.parametrize(
+    ("button_id", "mode"),
+    [("transfer-history-open", "history"), ("transfer-recovery-open", "recovery")],
+)
+async def test_history_and_recovery_buttons_open_with_enter_and_space(
+    tmp_path, key, button_id, mode
+):
+    """Space on a focused History or Recovery button reached the app's Quick Look action,
+    which ignores a focused transfers control, so only Enter opened the dialog."""
+    from aws_tui.ui.widgets.transfer_history_modal import TransferHistoryModal
+    from tests.transfer_history_helpers import history_app
+
+    app, _, _, _, _ = history_app(tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await drain_workers(app)
+        overlay = app.query_one(TransfersOverlay)
+        await wait_until(
+            lambda: not overlay.has_class("-hidden"), what="the overlay shows its history controls"
+        )
+        await focus_and_settle(overlay.query_one(f"#{button_id}", Button))
+        await pilot.press(key)
+        await wait_until(
+            lambda: isinstance(app.screen, TransferHistoryModal) and app.screen.mode == mode,
+            what=f"{key} opens transfer {mode}",
+        )
+
+
 async def test_keyboard_cancel_stops_actual_controlled_copy_worker(app_context_factory):
     import asyncio
 

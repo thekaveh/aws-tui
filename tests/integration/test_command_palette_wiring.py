@@ -1306,6 +1306,34 @@ async def test_switch_source_omitted_when_fresh_s3_candidates_have_only_local(
         assert "app.swap_source" not in {row.action_id for row in app.screen.query(HelpActionRow)}
 
 
+@pytest.mark.parametrize("service", ["s3", "athena", "glue", "emr-serverless"])
+async def test_each_discovery_refresh_lists_connections_once(tmp_path, monkeypatch, service):
+    """Each cursor move refreshes discovery. The source choices and the Switch source
+    availability listed the connections apart, so every refresh read config.toml and
+    both AWS shared files twice."""
+    ctx = build_app_context(config_dir=tmp_path, cache_dir=tmp_path, demo=True)
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await _host_demo_service(app, ctx, service)
+            app._populate_command_palette()
+            listings: list[object] = []
+            original = ctx.connection_resolver.list
+
+            def counting_list(**kwargs):
+                listings.append(kwargs)
+                return original(**kwargs)
+
+            monkeypatch.setattr(ctx.connection_resolver, "list", counting_list)
+            app._refresh_discovery_surfaces()
+            assert len(listings) == 1
+            # The one listing still feeds the source choices.
+            assert app._discovery_source_targets
+    finally:
+        ctx.root_vm.dispose()
+
+
 async def test_hosted_emr_picker_help_palette_and_dispatch_share_activation(tmp_path):
     from aws_tui.ui.widgets.emr_serverless.application_picker import ApplicationPicker
     from aws_tui.ui.widgets.help_modal import HelpActionRow, HelpModal

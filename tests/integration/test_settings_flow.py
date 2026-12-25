@@ -882,6 +882,51 @@ async def test_s3_selection_propagates_failed_local_fallback_mount(
 
 
 @pytest.mark.asyncio
+async def test_failed_s3_retry_after_local_fallback_does_not_say_trying_next(
+    tmp_path: Path,
+) -> None:
+    """The retry tries the remembered source alone, but its failure toast said "trying next"."""
+    config_dir = _prep(tmp_path, _MINIO_LOCAL_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    conn = ctx.connection_resolver.resolve("minio-local")
+    app._chain_resolved_to_local = True
+    app._chain_initial_conn = conn
+    attempts: list[str] = []
+
+    async def _noop_cancel_transfers() -> None:
+        return None
+
+    async def _failed_try_connection(retry_conn: object, *, timeout: float = 90.0) -> str:
+        del timeout
+        attempts.append(retry_conn.name)
+        return "unreachable"
+
+    async def _local_mount(*args: object, **kwargs: object) -> bool:
+        del args, kwargs
+        return True
+
+    app._cancel_transfer_workers_before_content_swap = _noop_cancel_transfers  # type: ignore[method-assign]
+    app._try_connection = _failed_try_connection  # type: ignore[method-assign]
+    app._mount_local_only_dual_pane = _local_mount  # type: ignore[method-assign]
+
+    try:
+        assert await app._mount_service_view("s3")
+        texts = {
+            toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+        }
+    finally:
+        with contextlib.suppress(Exception):
+            _dispose(ctx)
+
+    assert attempts == ["minio-local"]
+    outcome = texts[f"boot-outcome-{conn.kind}-{conn.name}"]
+    assert "minio-local endpoint unreachable" in outcome
+    assert "trying next" not in outcome
+    assert "boot-fallback-local" in texts
+
+
+@pytest.mark.asyncio
 async def test_local_only_mount_returns_true_only_with_mounted_view(tmp_path: Path) -> None:
     from aws_tui.ui.widgets.dual_pane import DualPane
 

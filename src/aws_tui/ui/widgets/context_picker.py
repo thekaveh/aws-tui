@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import ClassVar
 
-from rich.markup import escape as escape_markup
+from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
@@ -17,6 +17,7 @@ from textual.widget import Widget
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from aws_tui.ui.markup import escape_markup
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets.overlay_option_list import (
     OverlayOptionList,
@@ -269,6 +270,9 @@ class ContextPicker(Widget, can_focus=True):
             self.open()
 
     def action_close(self) -> None:
+        if not self.is_open:
+            # Nothing to close: let Esc reach the page, so it can stop a running Athena query.
+            raise SkipAction()
         self.close()
 
     def focus_on_click(self) -> bool:
