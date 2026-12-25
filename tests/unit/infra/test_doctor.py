@@ -253,6 +253,23 @@ def test_quoted_profile_and_sso_session_headers_are_read_as_botocore_reads_them(
     assert [check.result for check in _auth(collect_local_diagnostics(paths))] == ["ok"]
 
 
+def test_a_later_config_section_for_the_same_profile_replaces_the_earlier_one(paths):
+    """``[profile dev]`` then ``[profile "dev"]``: botocore keeps only the later section's fields."""
+    _aws(
+        paths,
+        "[profile dev]\naws_access_key_id = AKIASYNTHETIC0000000\n"
+        "aws_secret_access_key = synthetic-secret-value\n"
+        '[profile "dev"]\nregion = us-east-1\n',
+    )
+    session = botocore.session.Session(profile="dev")
+    session.set_config_variable("config_file", str(paths.aws_config_file))
+    session.set_config_variable("credentials_file", str(paths.aws_credentials_file))
+    assert session.full_config["profiles"]["dev"] == {"region": "us-east-1"}
+    assert [check.result for check in _auth(collect_local_diagnostics(paths))] == [
+        "missing_credentials"
+    ]
+
+
 @pytest.mark.parametrize(
     "state",
     [

@@ -232,9 +232,13 @@ def _profile_metadata(
                 "aws_access_key_id",
                 "aws_secret_access_key",
             )
-            profiles.setdefault(name, {}).update(
-                (key, value) for key, value in parser.items(section) if key in fields
-            )
+            selected = {key: value for key, value in parser.items(section) if key in fields}
+            if is_config:
+                # As botocore does: a later config section for the same profile replaces it.
+                profiles[name] = selected
+            else:
+                # The credentials file merges over the config file, as botocore's full_config does.
+                profiles.setdefault(name, {}).update(selected)
     return profiles, sso_sessions, invalid
 
 

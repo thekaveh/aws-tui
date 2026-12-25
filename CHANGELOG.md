@@ -357,6 +357,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Saving an Athena SQL draft succeeds on file systems that refuse a folder flush. Before, the save reported a storage error, though the draft was on disk.
 - S3 version history opens for a key that has many prefix neighbours, such as `a` beside `a0` to `a9999`. Before, the listing paged through the neighbours and failed with the bounded-entry error.
 - AWS profiles with quoted or tab-separated names, such as `[profile "dev team"]`, are listed, checked by `doctor` and probed for SSO tokens as the AWS SDK reads them. Before, aws-tui listed names that would not open, missed valid ones and reported SSO sessions as missing.
+- `aws-tui doctor` reads two config sections that name the same profile, such as `[profile dev]` and `[profile "dev"]`, as the AWS SDK does: the later one replaces the earlier one. Before, doctor merged their fields and could report credentials that the SDK does not find.
 
 
 ## [0.9.0] - 2026-11-12
