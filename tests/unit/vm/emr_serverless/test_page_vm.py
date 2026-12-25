@@ -118,15 +118,23 @@ async def _recovery_snapshot_for_run(
 
 
 @_READ_FAILURES
+@pytest.mark.parametrize("selected", [True, False], ids=["selected-run", "no-application"])
 @pytest.mark.asyncio
 async def test_credential_recovery_restore_returns_typed_applications_failure(
-    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState
+    monkeypatch: pytest.MonkeyPatch, error: ProviderError, expected: PaneState, selected: bool
 ) -> None:
-    """A failed application re-read gave a bare ERROR, so the user got generic guidance."""
+    """A failed application re-read gave a bare ERROR, so the user got generic guidance.
+
+    With no application selected (the live page's own first read failed), the
+    failure was not checked at all: the runs re-read had nothing to read and
+    recovery reported success while ListApplications still failed.
+    """
     fake = _InMemoryEmr()
     fake.add_application(app_id="a1", name="etl")
     fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
     snapshot = await _recovery_snapshot_for_run(fake, "r1")
+    if not selected:
+        snapshot = replace(snapshot, application_id=None, job_run_id=None)
 
     async def fail_list_applications() -> list[ApplicationSummary]:
         raise error

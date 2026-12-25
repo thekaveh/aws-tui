@@ -20,7 +20,7 @@ from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import JobRunState
-from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane
+from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane, _JobRunRow
 from aws_tui.vm.emr_serverless.job_runs_vm import JobRunsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from tests.helpers import (
@@ -29,6 +29,7 @@ from tests.helpers import (
     assert_no_data_control_sequences,
     focus_and_settle,
     terminal_frame,
+    wait_for_queued_callbacks,
     wait_until,
 )
 
@@ -342,3 +343,216 @@ async def test_a_job_run_name_with_control_sequences_shows_them_as_escapes() -> 
         assert_no_data_control_sequences(frame)
         assert DATA_CONTROL_SEQUENCES_SHOWN in frame
         assert [run.name for run in vm.runs] == [DATA_CONTROL_SEQUENCES]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [PaneState.UNREACHABLE, PaneState.FORBIDDEN, PaneState.ERROR],
+    ids=["unreachable", "forbidden", "error"],
+)
+async def test_a_failed_read_shows_control_sequences_in_its_error_as_escapes(
+    state: PaneState,
+) -> None:
+    """The error placeholder wrote the provider's error text to the terminal as written.
+
+    The text can quote AWS data, such as a name, so an escape sequence in it could
+    write a hyperlink or colour the screen.
+    """
+    vm, hub, _fake = _make_vm()
+    app = _PaneApp(vm, hub)
+    async with app.run_test(size=(120, 12)):
+        pane = app.query_one(JobRunsPane)
+        vm._state = state  # type: ignore[attr-defined]
+        vm._error_text = f"read failed: {DATA_CONTROL_SEQUENCES}"  # type: ignore[attr-defined]
+        await pane._refresh_rows()  # type: ignore[attr-defined]
+        await wait_until(
+            lambda: "read failed" in terminal_frame(app),
+            what="the error placeholder painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+        assert vm.error_text == f"read failed: {DATA_CONTROL_SEQUENCES}"
+
+
+def _body_texts(pane: JobRunsPane) -> list[str]:
+    body = pane.query_one("#runs-body", VerticalScroll)
+    return [str(child.render()) for child in body.children if isinstance(child, Static)]
+
+
+async def test_a_filter_that_hides_every_loaded_run_keeps_load_more() -> None:
+    """A filter that hid every loaded run showed "(no runs)" and dropped the Load more row.
+
+    The next page can hold runs that match, and nothing said the filter hid the loaded ones.
+    """
+    vm, hub, fake = _make_vm()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 1
+    fake.add_job_run(application_id="a1", job_run_id="r-old", state=JobRunState.FAILED)
+    fake.add_job_run(application_id="a1", job_run_id="r-new", state=JobRunState.SUCCESS)
+    vm.set_application("a1")
+    await vm.refresh()
+    hidden = vm.runs[0].state
+    vm.set_state_filter(frozenset(JobRunState) - {hidden})
+    assert vm.runs == ()
+    assert vm.has_more
+
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunsPane)
+        await wait_until(lambda: len(_body_texts(pane)) == 2, what="the placeholder and Load more")
+
+        texts = _body_texts(pane)
+        assert texts[0] == "(no runs match the filter)"
+        assert "Load more" in texts[1]
+
+
+async def test_the_safety_limit_row_counts_the_runs_the_filter_hides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The safety-limit row counted only the runs the filter showed, not the runs loaded."""
+    from aws_tui.vm.emr_serverless import job_runs_vm
+
+    monkeypatch.setattr(job_runs_vm, "_MAX_JOB_RUN_ITEMS", 2)
+    vm, hub, fake = _make_vm()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 1
+    for index, state in enumerate((JobRunState.SUCCESS, JobRunState.FAILED, JobRunState.SUCCESS)):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=state)
+    vm.set_application("a1")
+    await vm.refresh()
+    await vm.load_more()
+    assert vm.limit_reached
+    loaded_states = {run.state for run in vm.runs}
+    assert loaded_states == {JobRunState.SUCCESS, JobRunState.FAILED}
+    vm.set_state_filter(frozenset({JobRunState.SUCCESS}))
+    assert len(vm.runs) == 1
+
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunsPane)
+        await wait_until(
+            lambda: any("safety limit" in text for text in _body_texts(pane)),
+            what="the safety-limit row",
+        )
+
+        assert "Showing first 2 runs · safety limit" in _body_texts(pane)
+
+
+class _RecordingPaneApp(_PaneApp):
+    def __init__(self, vm: JobRunsVM, hub: MessageHub[Message]) -> None:
+        super().__init__(vm, hub)
+        self.load_more_requests = 0
+
+    def on_job_runs_pane_load_more_requested(self, _event: JobRunsPane.LoadMoreRequested) -> None:
+        self.load_more_requests += 1
+
+
+async def test_a_click_on_a_run_keeps_the_focus_on_the_pane_so_pgdn_loads_more() -> None:
+    """A click focused the scroll body, so PgDn scrolled the list and never loaded a page."""
+    vm, hub, fake = _make_vm()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 30
+    for index in range(31):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index:02}", state=JobRunState.SUCCESS)
+    vm.set_application("a1")
+    await vm.refresh()
+    assert vm.has_more
+
+    app = _RecordingPaneApp(vm, hub)
+    async with app.run_test(size=(80, 12)) as pilot:
+        pane = app.query_one(JobRunsPane)
+        await wait_until(
+            lambda: (
+                len(pane.query(_JobRunRow)) == 30
+                and pane.query_one("#runs-body", VerticalScroll).max_scroll_y > 0
+            ),
+            what="a scrollable runs list",
+        )
+        await pilot.click(_JobRunRow)
+        await wait_until(lambda: app.focused is not None, what="the click to place focus")
+
+        assert app.focused is pane
+        await pilot.press("pagedown")
+        await wait_until(lambda: app.load_more_requests == 1, what="PgDn to request a page")
+
+
+async def _settled_rows(pane: JobRunsPane) -> None:
+    """Wait for the queued row refreshes and any refresh they started to finish."""
+    await wait_for_queued_callbacks(pane)
+    async with pane._rows_lock:  # type: ignore[attr-defined]
+        pass
+    await wait_for_queued_callbacks(pane)
+
+
+async def test_a_poll_remounts_the_rows_only_when_what_they_show_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every poll removed and remounted the whole list two or three times, changed or not.
+
+    With 1,000 runs each remount took more than a second and stalled the event loop.
+    """
+    vm, hub, fake = _make_vm()
+    fake.add_application(app_id="a1", name="etl")
+    for index in range(5):
+        fake.add_job_run(
+            application_id="a1",
+            job_run_id=f"r{index}",
+            state=JobRunState.RUNNING if index == 0 else JobRunState.SUCCESS,
+        )
+    vm.set_application("a1")
+    await vm.refresh()
+
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunsPane)
+        body = pane.query_one("#runs-body", VerticalScroll)
+        await wait_until(lambda: len(pane.query(_JobRunRow)) == 5, what="the run rows mounted")
+        await _settled_rows(pane)
+        remounts = 0
+        remove_children = body.remove_children
+
+        def counting_remove_children(*args: object, **kwargs: object) -> object:
+            nonlocal remounts
+            remounts += 1
+            return remove_children(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(body, "remove_children", counting_remove_children)
+        rows = tuple(pane.query(_JobRunRow))
+
+        await vm.refresh()
+        await _settled_rows(pane)
+
+        assert remounts == 0
+        assert tuple(pane.query(_JobRunRow)) == rows
+
+        run = vm.runs[0]
+        fake._set_run_state("a1", run.job_run_id, JobRunState.SUCCESS, advance_seconds=5)
+        await vm.refresh()
+        await _settled_rows(pane)
+
+        assert remounts == 1
+        assert [row.run_id for row in pane.query(_JobRunRow)] == [r.job_run_id for r in vm.runs]
+
+
+async def test_a_lost_rows_refresh_is_queued_again_after_a_screen_change() -> None:
+    """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
+
+    The pending flag that merges a poll's notifications would then block every
+    later refresh of the runs list.
+    """
+    from textual.screen import ModalScreen
+
+    vm, hub, _fake = _make_vm()
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunsPane)
+        await wait_until(lambda: "(no runs)" in _body_texts(pane), what="first rows refresh")
+        pane._rows_refresh_pending = True  # type: ignore[attr-defined]  # its callback was lost
+        vm._state = PaneState.ERROR  # type: ignore[attr-defined]
+
+        pilot.app.push_screen(ModalScreen[None]())
+        pilot.app.pop_screen()
+
+        await wait_until(
+            lambda: not pane._rows_refresh_pending,  # type: ignore[attr-defined]
+            what="rows refresh queued again",
+        )
+        await wait_until(lambda: "error" in _placeholder_text(pane), what="the error shown")

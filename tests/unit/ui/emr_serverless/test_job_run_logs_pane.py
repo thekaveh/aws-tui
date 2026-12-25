@@ -723,3 +723,52 @@ async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> No
         pilot.app.pop_screen()
 
         await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")
+
+
+async def test_a_log_file_chip_shows_control_sequences_in_its_key_as_escapes() -> None:
+    """A chip label built from an S3 log key wrote the key's control characters as written.
+
+    The attempt segment of the key comes from S3, so an escape sequence in it reached
+    the terminal through the file selector.
+    """
+    vm, hub, _fake = _make_vm()
+    key = f"logs/applications/a/jobs/r/attempts/{DATA_CONTROL_SEQUENCES}/SPARK_DRIVER/stdout.gz"
+    log_file = LogFile(key, LogFileKind.DRIVER_STDOUT)
+    vm._available_files = (log_file,)
+    vm._current_file = log_file
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(120, 24)):
+            await wait_until(
+                lambda: "DRIVER stdout" in terminal_frame(app), what="the log file chip painted"
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+            assert vm.current_file is not None
+            assert vm.current_file.key == key
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+async def test_a_log_error_placeholder_shows_control_sequences_as_escapes() -> None:
+    """The log body's error placeholder wrote the error text's control characters as written."""
+    vm, hub, _fake = _make_vm()
+    vm._error_text = f"read failed: {DATA_CONTROL_SEQUENCES}"
+    vm._set_state(LogsState.ERROR)
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(120, 24)):
+            await wait_until(
+                lambda: "read failed" in terminal_frame(app), what="the error placeholder painted"
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+            assert vm.error_text == f"read failed: {DATA_CONTROL_SEQUENCES}"
+    finally:
+        await vm.shutdown()
+        vm.dispose()

@@ -333,6 +333,12 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - The Athena and Glue context pickers, the Iceberg Info dialog heading and plan tooltip, the Athena drafts manager and the Athena export review show control characters in names and paths as escapes. Before, ESC and C1 controls reached the terminal and a line feed drew a forged line.
 - The crash summary on stderr shows control characters in the exception message as escapes, on one line. Before, an S3 key or file name with ESC wrote control sequences to the shell.
 - The startup-failure message and the symlinked cache-folder advice on stderr show control characters in paths as escapes, on one line. Before, a path with ESC or a line feed wrote control sequences or a forged line to the shell.
+- A credential retry on the EMR Serverless page reports a failed application-list read, also when no application is selected. Before, the retry reported a successful reconnect while ListApplications still failed.
+- `r` on the EMR Serverless application picker or source header re-reads the application list, and a credential retry from there checks that read. Before, both refreshed the runs instead, which did nothing without an application.
+- EMR Serverless run-list errors, log file chips and log placeholders show control characters as escapes. Before, an escape sequence in an error or a log key reached the terminal.
+- When an EMR Serverless state filter hides every loaded run, the pane shows "(no runs match the filter)" and keeps the Load more row, and the safety-limit row counts all loaded runs. Before, the pane showed "(no runs)" with no Load more row, and the limit row counted only the shown runs.
+- A click on an EMR Serverless run keeps focus on the runs pane, so PgDn loads the next page. Before, the click focused the scroll area and PgDn only scrolled.
+- An EMR Serverless runs poll rebuilds the list only when its content changes. Before, each poll rebuilt the whole list two or three times, which stalled the screen for more than a second with 1,000 runs.
 
 
 ## [0.9.0] - 2026-11-12

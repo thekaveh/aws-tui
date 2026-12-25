@@ -30,14 +30,18 @@ from aws_tui.infra.aws_session import TokenProbeResult, TokenState
 from aws_tui.services.athena import AthenaService
 from aws_tui.services.glue import GlueService
 from aws_tui.ui.widgets.athena.page import AthenaPage
+from aws_tui.ui.widgets.emr_serverless.application_picker import ApplicationPicker
 from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
 from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import JobRunLogsPane
+from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.athena.page_vm import AthenaPageVM
+from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
 from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.integration.test_emr_page import (
     _AWS_TOML,
+    _MULTI_PROFILE_AWS_TOML,
     _make_ctx_with_emr_fake,
     _prep,
 )
@@ -1098,6 +1102,58 @@ async def test_emr_logs_recovery_preserves_run_file_and_filter(tmp_path: Path) -
             assert recovered.job_run_logs.current_file.key == stdout.key
             assert recovered.job_run_logs.filter == filter_
             assert recovered.job_run_logs.lines == ("INFO retained",)
+    finally:
+        with contextlib.suppress(Exception):
+            await ctx.root_vm.content_host.shutdown()
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+@pytest.mark.parametrize("target", ["application-picker", "source-header"])
+@pytest.mark.asyncio
+async def test_emr_recovery_from_the_context_row_re_reads_the_application_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """A retry with focus on the application picker or the source header checked the runs read.
+
+    Focus outside the three panes fell back to the runs pane, so recovery verified
+    ListJobRuns and never re-read the application list the focused control shows.
+    """
+    focuses: list[str] = []
+    restore = EmrServerlessPageVM.restore_and_refresh_for_credential_recovery
+
+    async def recording_restore(
+        self: EmrServerlessPageVM, snapshot: object, focus: str
+    ) -> PaneState:
+        focuses.append(focus)
+        return await restore(self, snapshot, focus)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        EmrServerlessPageVM, "restore_and_refresh_for_credential_recovery", recording_restore
+    )
+    config_dir = _prep(tmp_path, _MULTI_PROFILE_AWS_TOML)
+    ctx, _fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    ctx.aws_session.probe_token = _connected_probe  # type: ignore[method-assign]
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            live = ctx.root_vm.content_host.current
+            widget = (
+                app.query_one(ApplicationPicker)
+                if target == "application-picker"
+                else app.query_one(ServiceSourceHeader)
+            )
+            widget.focus()
+            await wait_until(lambda: app.focused is widget, what=f"{target} to take focus")
+
+            await app.action_authenticate()
+
+            assert focuses == ["applications"]
+            recovered = ctx.root_vm.content_host.current
+            assert recovered is not live
+            assert recovered.applications.selected_id == "00emr"
     finally:
         with contextlib.suppress(Exception):
             await ctx.root_vm.content_host.shutdown()

@@ -49,7 +49,8 @@ class _LogFileChip(Static):
     so the pane's on_click can map a clicked chip to the file kind."""
 
     def __init__(self, content: str, *, key: str, classes: str | None = None) -> None:
-        super().__init__(content, classes=classes, markup=False)
+        # Labels come from S3 keys and CloudWatch stream names; ``key`` keeps the original.
+        super().__init__(escape_controls(content), classes=classes, markup=False)
         self.key = key
 
 
@@ -615,7 +616,13 @@ class JobRunLogsPane(Widget, can_focus=True):
             content.cancel_scroll_restore()
             content.clear()
             placeholder.set_classes(classes)
-            placeholder.update(text if isinstance(text, str) else "\n".join(text))
+            # Error text and file labels are data, so every control is shown as an
+            # escape. Only the line breaks between given lines stay line breaks.
+            placeholder.update(
+                escape_controls(text)
+                if isinstance(text, str)
+                else "\n".join(escape_controls(line) for line in text)
+            )
 
     def _refresh_status(self) -> None:
         """Update status footer."""

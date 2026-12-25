@@ -29,7 +29,7 @@ from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 
 
 def _prep(tmp_path: Path, toml_text: str) -> Path:
@@ -1060,6 +1060,48 @@ async def test_emr_detail_focus_refreshes_detail_pane(tmp_path: Path) -> None:
             )
 
             assert page_vm.job_run_detail.detail.entry_point == "s3://bucket/refreshed.py"
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+
+
+@pytest.mark.parametrize("target", ["application-picker", "source-header"])
+@pytest.mark.asyncio
+async def test_r_on_the_emr_context_row_refreshes_the_application_list(
+    tmp_path: Path, target: str
+) -> None:
+    """r on the application picker or the source header refreshed the runs.
+
+    Neither control is a runs pane, and the runs refresh never re-read
+    ListApplications, so a new application (or a list that failed to load)
+    stayed as it was until the five-minute poll.
+    """
+    config_dir = _prep(tmp_path, _MULTI_PROFILE_AWS_TOML)
+    ctx, fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await drain_workers(app)
+            await pilot.pause()
+            ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
+            await _await_emr_mount(pilot, app)
+            page_vm = ctx.root_vm.content_host.current
+            widget = (
+                app.query_one(ApplicationPicker)
+                if target == "application-picker"
+                else app.query_one(ServiceSourceHeader)
+            )
+            await focus_and_settle(widget, require_focusable=True)
+            await wait_until(lambda: app.focused is widget, what=f"{target} to take focus")
+            fake.add_application(app_id="01new", name="new")
+            reads_before = sum(1 for name, _args in fake.calls if name == "list_applications")
+
+            await pilot.press("r")
+            await drain_workers(app)
+
+            reads = sum(1 for name, _args in fake.calls if name == "list_applications")
+            assert reads == reads_before + 1
+            assert "01new" in {application.id for application in page_vm.applications.applications}
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()

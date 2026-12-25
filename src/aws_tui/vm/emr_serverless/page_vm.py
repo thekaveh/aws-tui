@@ -718,11 +718,13 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         """Restore the exact live read target in an off-screen candidate."""
         self.job_runs.set_state_filter(snapshot.run_state_filter)
         await self.setup()
+        # A failed re-read returns its own state, so the guidance names the
+        # cause. A bare ERROR is left for a target that is gone. Every later
+        # read depends on the application list, so check it with or without
+        # a selected application.
+        if self.applications.state in _READ_FAILURE_STATES:
+            return self.applications.state
         if snapshot.application_id is not None:
-            # A failed re-read returns its own state, so the guidance names
-            # the cause. A bare ERROR is left for a target that is gone.
-            if self.applications.state in _READ_FAILURE_STATES:
-                return self.applications.state
             if not any(app.id == snapshot.application_id for app in self.applications.applications):
                 return PaneState.ERROR
             if self.applications.selected_id != snapshot.application_id:

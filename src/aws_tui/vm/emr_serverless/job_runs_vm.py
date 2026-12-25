@@ -107,6 +107,11 @@ class JobRunsVM(IsolatedComponentVM):
     def _items(self) -> list[JobRunSummary]:
         return self._pager.items
 
+    @property
+    def loaded_count(self) -> int:
+        """How many runs are loaded, including the runs the state filter hides."""
+        return len(self._items)
+
     def has_loaded_run(self, run_id: str) -> bool:
         """Whether ``run_id`` is loaded, including a run the state filter hides."""
         return any(run.job_run_id == run_id for run in self._items)

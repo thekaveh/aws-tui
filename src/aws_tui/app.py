@@ -5417,6 +5417,20 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # logs calls ``action_reload`` to refresh/reload logs.
         emr_page = self._emr_page()
         if emr_page is not None:
+            focused = self.focused
+            panes = (emr_page.left_pane, emr_page.right_detail, emr_page.right_pane)
+            if focused is not None and not any(
+                pane is not None and pane in focused.ancestors_with_self for pane in panes
+            ):
+                # The application picker and the source header show the
+                # application list, so ``r`` there re-reads it, in the
+                # page's applications poll group.
+                run_deferred_worker(
+                    emr_page,
+                    partial(emr_page.vm.refresh_focused, "applications"),
+                    group="emr-poll-apps",
+                )
+                return
             emr_pane = self._emr_active_pane(emr_page)
             if emr_pane is not None:
                 # Try refresh request first (LEFT pane).
@@ -5744,7 +5758,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not isinstance(hosted, EmrServerlessPageVM):
                 return _NO_PANE_FOR_SOURCE
             page = self._emr_page()
-            if page is not None:
+            focused = self.focused
+            # Focus outside the three panes (the application picker, the
+            # source header) keeps the applications read, as ``r`` does.
+            if page is not None and (
+                focused is None
+                or any(
+                    pane is not None and pane in focused.ancestors_with_self
+                    for pane in (page.left_pane, page.right_detail, page.right_pane)
+                )
+            ):
                 active = self._emr_active_pane(page)
                 if active is page.left_pane:
                     focus = "runs"
