@@ -187,6 +187,11 @@ and arrows move within selectors. `Ctrl+1` / `Ctrl+2` focuses the Left/Right sou
 **Differences only**. Unavailable values remain in that filtered view. `Ctrl+C` or **Copy full summary** always exports the complete comparison with
 both references, timestamps and freshness, regardless of the filter.
 
+`Ctrl+1` and `Ctrl+2` need a terminal that reports them through the kitty
+keyboard protocol. Other terminals send `Ctrl+1` as `1` and `Ctrl+2` as
+`Ctrl+@`. `Tab` also reaches both source selectors. See
+[Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+
 Copy is
 disabled until both definitions are available. **View full summary** provides a
 read-only selectable version when clipboard delivery is unavailable; clipboard

@@ -129,14 +129,15 @@ If the selected connection is S3-compatible and its credentials cannot be
 read, for example from a locked keychain, aws-tui also opens **Connection
 setup**. It does not try another connection.
 
-Otherwise, aws-tui tries to open the selected connection in S3. If it fails, for
-example because its SSO token has expired or its endpoint does not respond,
-aws-tui marks it unreachable for the session. A toast reports the failure, for
-example `Source: dev SSO session expired — trying next`. aws-tui then tries each
-other connection in resolver order and opens the first one that works. The
-active connection can therefore be a different account than the selected one.
-Both panes show local storage only when every connection fails or the launch
-budget runs out ([§4](#4-switching-between-connections-at-runtime)).
+Otherwise, aws-tui tries to open the selected connection in S3. If it fails,
+aws-tui marks it unreachable for the session. Causes include an expired SSO
+token or an endpoint that does not respond. A toast reports the failure, for
+example `Source: dev SSO session expired — trying next`.
+
+Next, aws-tui tries each other connection in resolver order and opens the first
+one that works. The active connection can therefore be a different account
+than the selected one. Both panes show local storage only when every connection
+fails or the launch budget runs out ([§4](#4-switching-between-connections-at-runtime)).
 
 When another connection opens, the selected one stays marked unreachable.
 `Shift+S` skips it, and the command palette does not offer it as an S3 source.
@@ -192,14 +193,19 @@ or role source and verify it with `aws sts get-caller-identity --profile
 
 The retry acts on the active connection only. After a startup fallback
 ([§3](#3-auto-discovery-and-sso-cache-probe)), that is the connection that
-opened, not the selected one that failed. When startup ends with both panes
-local, because every connection failed or the launch budget ran out during or
-between attempts, the active connection is the last one startup switched to.
-Startup does not switch to a connection whose SSO session has expired, that has
-no AWS credentials, whose offline check fails or whose secrets cannot be read.
-If it switched to none of the connections it tried, the active connection is
-the selected one. To retry the selected connection, select S3 in the navigation
-([§4](#4-switching-between-connections-at-runtime)) or relaunch.
+opened, not the selected one that failed.
+
+Startup can end with both panes local, because every connection failed or the
+launch budget ran out during or between attempts. The active connection is then
+the last one that startup switched to.
+
+Startup does not switch to a connection whose SSO session has expired or that
+has no AWS credentials. It also does not switch to a connection whose offline
+check fails or whose secrets cannot be read. If startup switched to none of the
+connections it tried, the active connection is the selected one. When both
+panes are local, select S3 in the navigation
+([§4](#4-switching-between-connections-at-runtime)) or relaunch to retry the
+selected connection.
 
 The retry is pinned to the active connection's name, kind, region, profile,
 endpoint, and routing options. Credential values may rotate, but a profile or

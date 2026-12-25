@@ -116,7 +116,8 @@ or choose **Show all**.
 Matching uses the timeout-capable `regex` engine in VERSION0 mode. Unicode case
 folding can differ from Python's standard regex engine, including scoped ASCII
 flags. Brace expressions can also use engine-specific syntax, such as fuzzy
-matching. Both engines must accept a pattern before it can be applied.
+matching. Only the `regex` module validates and matches patterns, so a pattern
+that Python's standard `re` module rejects can still apply.
 
 Enable
 **Match case** when exact character case matters. For CloudWatch,

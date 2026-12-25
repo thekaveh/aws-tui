@@ -1418,7 +1418,7 @@ A duplicate name shows an error and preserves the existing record.
 2. Open **Workspaces and bookmarks** from the command palette.
 3. Press `Tab` until the list has focus, then select the parent workspace with `Up` or `Down`.
 4. Press `Tab` until the name field has focus, then enter the bookmark name.
-5. Press `Tab` to reach **Bookmark**, then press `Enter`.
+5. Press `Tab` until **Bookmark** has focus, then press `Enter`.
 6. Press `Tab` until the list has focus.
 7. Select its indented bookmark row and press `Enter` to open it.
 
@@ -1435,7 +1435,7 @@ They do not open the parent workspace's other destinations.
 1. Open **Workspaces and bookmarks** from the command palette.
 2. Press `Tab` until the list has focus.
 3. Select a workspace row with `Up` or `Down`.
-4. Press `Tab` to reach **Open**, then press `Enter`.
+4. Press `Tab` until **Open** has focus, then press `Enter`.
 
 Opening a workspace validates its saved sources and resources before switching
 pages. Queries, jobs, transfers and mutations are never replayed. Finish active

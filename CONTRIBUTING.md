@@ -46,13 +46,18 @@ The docs tooling lives in its own dependency group:
 ```
 uv sync --group docs      # MkDocs Material, cairosvg + fontTools (diagrams), PyYAML
 make docs-check           # documentation drift and strict build
-uv run --group docs pytest tests/docs
+make docs-test            # documentation tests, including the cairo raster tests
 ```
 
 `make docs-check` verifies self-containment (no surface links to another
 surface or to GitHub source views), hierarchical heading numbering, manifest
 completeness, and that the committed generated artifacts match a fresh render.
 Run it locally before submitting documentation changes.
+
+Run the documentation tests with `make docs-test`. On macOS, `uv run` drops
+`DYLD_FALLBACK_LIBRARY_PATH`, so `uv run pytest tests/docs` skips the cairo
+raster tests. `make docs-test` sets the library path the same way as
+`make docs-check`.
 
 `./scripts/bootstrap.sh` syncs `--all-groups`, so a bootstrapped checkout can
 run everything. If you sync the `dev` group alone, `uv run pytest` still
@@ -66,7 +71,7 @@ site and wiki from the same reviewed source commit:
 
 ```bash
 make docs-check
-uv run --group docs pytest tests/docs
+make docs-test
 ```
 
 After publication is authorized, publish the generated wiki through its Git remote.

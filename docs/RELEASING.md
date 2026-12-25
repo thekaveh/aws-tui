@@ -269,7 +269,8 @@ is always "fix forward, never overwrite":
   and hand-edit the formula against the PyPI sdist sha256 once PyPI is
   serving the final artifact.
 - **Smoke install fails on one OS.** No PyPI artifact has shipped yet;
-  the gate caught the problem before the approval step. Fix forward on `develop` and promote to `main` with a merge commit. Before any PyPI approval, move or recreate the tag on the promotion merge commit. Then re-run the workflow. Do not yank or retag a published version because
+  the gate caught the problem before the approval step. Fix forward on `develop` and promote to `main` with a merge commit. Before any PyPI approval, move or recreate the tag on the promotion merge commit. Then start a new run from the moved tag:
+  `gh workflow run release.yml --ref vX.Y.Z -f target=pypi`. Do not use **Re-run** or **Re-run failed jobs**. A re-run keeps the commit and ref of the first run. Checkout then refuses the moved tag, and **Re-run failed jobs** tests the old wheel again. Do not yank or retag a published version because
   nothing has been published yet.
 - **Tag/version mismatch.** The `verify` job fails fast and
   publishes nothing. Fix `version.py`, retag.
@@ -288,10 +289,10 @@ actually published.
    `aws-tui` → **Settings** → **Publishing** → **Add a new pending
    publisher**.
 2. Fill in:
-   - Owner: `thekaveh`
-   - Repository name: `aws-tui`
-   - Workflow name: `release.yml`
-   - Environment name: `pypi`
+    - Owner: `thekaveh`
+    - Repository name: `aws-tui`
+    - Workflow name: `release.yml`
+    - Environment name: `pypi`
 3. Save.
 
 Repeat for [test.pypi.org](https://test.pypi.org) with environment
@@ -325,16 +326,17 @@ fine-grained PAT scoped to the tap repo only:
 2. Resource owner: `thekaveh`. Repository access: **Only select
    repositories** → `homebrew-aws-tui`.
 3. Repository permissions:
-   - **Contents**: Read and write
-   - **Pull requests**: Read and write
+    - **Contents**: Read and write
+    - **Pull requests**: Read and write
 4. In `thekaveh/aws-tui` → Settings → **Secrets and variables**
    → **Actions** → **New repository secret** → name
    `HOMEBREW_TAP_TOKEN`, paste the token.
-5. In the same **Actions** settings page, open **Variables** →
-   **New repository variable** and set `HOMEBREW_TAP_ENABLED` to
-   `true`. Until this variable is enabled, real releases deliberately
-   skip the `bump-homebrew` job instead of failing against an absent or
-   partially configured tap.
+
+Do not set the `HOMEBREW_TAP_ENABLED` repository variable during this setup.
+Until it is `true`, real releases skip the `bump-homebrew` job instead of
+failing against an absent or partially configured tap. Enable it only after the
+tap repo, formula and token bootstrap is complete
+([Homebrew Bootstrap §6](homebrew-bootstrap.md#6-after-bootstrap)).
 
 Token lifespan is the only routine recurring chore — set the
 calendar reminder for the expiry date.
@@ -353,12 +355,16 @@ deploy.
    the same repository, so one deploy key covers it.
 3. In Settings → **Secrets and variables** → **Actions**, add
    `WIKI_DEPLOY_KEY` with the contents of the private `wiki_deploy` file.
-4. The hosted wiki job passes only `WIKI_DEPLOY_KEY`. For a local
-   `python -m scripts.docs.push_wiki --push` run, you can also set the environment
-   variables `WIKI_REMOTE` (defaults to the repository's own `.wiki.git`) and
-   `WIKI_KNOWN_HOSTS` (the path of a known_hosts file; defaults to the pinned
-   GitHub host key in `scripts/docs/push_wiki.py`).
-5. Delete the local key pair once both halves are stored.
+4. The hosted wiki job writes the `WIKI_DEPLOY_KEY` secret to a file and
+   passes that file to the push. A local
+   `python -m scripts.docs.push_wiki --push` run needs `WIKI_DEPLOY_KEY` set to
+   the path of the private key file, for example `./wiki_deploy`, not its
+   contents. You can also set `WIKI_REMOTE`, which defaults to the
+   repository's own `.wiki.git`. `WIKI_KNOWN_HOSTS` is the path of a
+   known_hosts file; it defaults to the pinned GitHub host key in
+   `scripts/docs/push_wiki.py`.
+5. Delete the local key pair once both halves are stored. If you push the
+   wiki locally, keep the private key file until that push is done.
 
 Verify without publishing anything: `make docs-wiki` renders the surface and
 runs `push_wiki --check`, which performs no network access.

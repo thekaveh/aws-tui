@@ -12,7 +12,7 @@ else
   DOCS_PY := uv run python
 endif
 
-.PHONY: help docs-hero docs-diagrams docs-build docs-serve docs-check docs-wiki docs-package
+.PHONY: help docs-hero docs-diagrams docs-build docs-serve docs-check docs-test docs-wiki docs-package
 
 help:
 	@echo "docs-diagrams  render diagram masters -> SVG (site) + PNG (committed)"
@@ -20,6 +20,7 @@ help:
 	@echo "docs-build     render diagrams + site, then mkdocs --strict"
 	@echo "docs-serve     render diagrams + site, then mkdocs serve"
 	@echo "docs-check     verify diagrams + check_docs + mkdocs --strict"
+	@echo "docs-test      run tests/docs, including the cairo raster tests"
 	@echo "docs-wiki      render wiki + push_wiki --check (no network)"
 	@echo "docs-package   regenerate PYPI.md from docs/package-readme.md"
 
@@ -45,6 +46,11 @@ docs-check:
 	$(DOCS_PY) -m scripts.docs.render_diagrams --check
 	$(DOCS_PY) -m scripts.docs.check_docs
 	uv run mkdocs build --strict
+
+# Same library path as docs-check: under `uv run` on macOS the cairo raster
+# tests in tests/docs skip instead of running.
+docs-test:
+	$(DOCS_PY) -m pytest tests/docs
 
 docs-package:
 	$(DOCS_PY) -m scripts.docs.build_docs --package

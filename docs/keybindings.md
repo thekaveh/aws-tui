@@ -5,11 +5,12 @@ Use the default shortcuts below or customize them in
 bindings.
 
 Letters and named keys work in every terminal. Some shortcuts combine Ctrl or
-Alt with Enter, Space or a second modifier, for example `Ctrl+Enter`,
-`Ctrl+Space`, `Alt+Enter` and `Ctrl+Alt+F`. They need a terminal that reports
+Alt with Enter, Space, a digit or a second modifier, for example `Ctrl+Enter`,
+`Ctrl+Space`, `Ctrl+1`, `Alt+Enter` and `Ctrl+Alt+F`. They need a terminal that reports
 them through the kitty keyboard protocol. On macOS, `Alt` shortcuts also need
 the Option key to send Meta. See
 [Keyboard shortcuts and terminal input](platforms.md#11-keyboard-shortcuts-and-terminal-input).
+
 Every action stays available from the command palette (`:` or `Ctrl+K`). For
 SQL, the **SQL** menu and the Run button (`▶`) also work.
 

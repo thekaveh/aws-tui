@@ -136,8 +136,8 @@ screen instead of a connection. Use `uv run aws-tui doctor` for local
 setup diagnostics; see the [connection selection rules](docs/connections.md#3-auto-discovery-and-sso-cache-probe).
 
 After renewing credentials outside the app, choose **Retry active source credentials**
-from the command palette (`:`). This preserves the selected source and does not repeat
-queries, jobs or transfers.
+from the command palette (`:`). This retries the active connection, which after a
+startup fallback is the one that opened. It does not repeat queries, jobs or transfers.
 
 **History/Recovery** (`Ctrl+T`) shows durable transfer summaries and interrupted
 transfers with unknown outcomes. Recovery verifies endpoints before starting

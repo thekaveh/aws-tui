@@ -19,11 +19,12 @@ The legacy `~/.config/aws-tui` location is preferred when it already exists on d
 ### 1.1. Keyboard shortcuts and terminal input
 
 Letters and named keys work in every terminal. Some shortcuts combine
-modifiers: `Ctrl+Enter`, `Ctrl+Space`, `Alt+Enter`, `Ctrl+Alt` with a letter,
-and `Ctrl+Alt+Shift+S`. aws-tui receives these only when the terminal reports
+modifiers. They include `Ctrl+Enter`, `Ctrl+Space`, `Ctrl` with a digit,
+`Alt+Enter`, `Ctrl+Alt` with a letter, and `Ctrl+Alt+Shift+S`. aws-tui receives these only when the terminal reports
 them through the kitty keyboard protocol, which aws-tui requests at startup.
 Other terminals send some of them as another key. For example, `Ctrl+Enter`
-arrives as `Enter`, and `Ctrl+Alt+F` arrives as `Ctrl+F`.
+arrives as `Enter`, `Ctrl+2` arrives as `Ctrl+@`, and `Ctrl+Alt+F` arrives as
+`Ctrl+F`.
 
 On macOS, `Alt` shortcuts such as `Alt+E` and `Alt+U` also need the Option
 key to send Meta (in some terminals, "Esc+"). Otherwise Option types a

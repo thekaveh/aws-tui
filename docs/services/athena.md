@@ -271,7 +271,11 @@ Each column has `name`, `type` and `nullable` fields. Null is JSON `null`; an em
 
 **Original AWS CSV** is a complete-execution option that copies the original customer-S3 artifact unchanged.
 Its values follow AWS's encoding, rather than the normalized CSV convention above.
-It requires a successful DML execution with an available CSV output artifact and appropriate S3 and encryption-key access.
+
+It requires a successful execution whose Athena `StatementType` is `DML`, with an available CSV output artifact and appropriate S3 and encryption-key access.
+Athena reports a `SELECT` query as `DML`, so this does not conflict with the [read-only policy](#3-read-only-execution-policy).
+`SHOW` and `DESCRIBE` executions report `UTILITY` or `DDL`, so they are not eligible.
+
 Version-pinned retrieval also requires `s3:GetObjectVersion`; the metadata check requires `s3:GetObject`.
 For Athena-managed or missing-S3 output, choose normalized CSV or JSON to retrieve rows through Athena.
 

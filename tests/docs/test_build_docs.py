@@ -1,3 +1,4 @@
+import re
 import textwrap
 from pathlib import Path
 
@@ -15,8 +16,10 @@ from scripts.docs.build_docs import (
     render_site,
     render_wiki,
 )
-from scripts.docs.manifest import ManifestError, parse_manifest
+from scripts.docs.manifest import ManifestError, load_manifest, parse_manifest
 from scripts.docs.render_diagrams import render_all
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _fixture(tmp_path: Path):
@@ -285,3 +288,55 @@ def test_copy_referenced_assets_rejects_a_basename_collision(tmp_path):
 
     with pytest.raises(ManifestError, match="share the basename"):
         _copy_referenced_assets(tmp_path, {"a/logo.png", "b/logo.png"}, tmp_path / "out")
+
+
+_ORDERED_ITEM = re.compile(r"^\d+\.\s")
+_SHALLOW_ITEM = re.compile(r"^ {1,3}(?:[-*+]|\d+\.)\s")
+_FENCE = re.compile(r"^\s*(?:```|~~~)")
+
+
+def _shallow_items_under_numbered_items(text: str) -> list[int]:
+    """Line numbers of list items indented 1-3 spaces under a numbered item.
+
+    GitHub (CommonMark) nests such an item, but Python-Markdown on the Pages site
+    needs four spaces and renders it as one more numbered step.
+    """
+    found: list[int] = []
+    in_fence = False
+    in_ordered = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if _FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence or not line.strip():
+            continue
+        if _ORDERED_ITEM.match(line):
+            in_ordered = True
+        elif not line[0].isspace():
+            in_ordered = False
+        elif in_ordered and _SHALLOW_ITEM.match(line):
+            found.append(number)
+    return found
+
+
+def test_shallow_item_check_flags_a_three_space_bullet_under_a_numbered_step():
+    old = "1. Log in.\n2. Fill in:\n   - Owner: `thekaveh`\n   - Repository name\n3. Save.\n"
+    fixed = old.replace("   - ", "    - ")
+
+    assert _shallow_items_under_numbered_items(old) == [3, 4]
+    assert _shallow_items_under_numbered_items(fixed) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        leaf.source
+        for leaf in load_manifest(REPO_ROOT / "docs" / "manifest.yaml", REPO_ROOT).leaves()
+        if leaf.source
+    ],
+)
+def test_published_pages_indent_items_under_numbered_steps_by_four_spaces(source):
+    """A three-space bullet in RELEASING 4.1 showed seven steps on the site instead of three."""
+    text = (REPO_ROOT / source).read_text(encoding="utf-8")
+
+    assert _shallow_items_under_numbered_items(text) == []
