@@ -277,8 +277,7 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
                 f"Catalog: AwsDataCatalog · Database: {database_name}",
                 f"Table: {ref.table_name if ref else '<not selected>'}",
             ]
-            if state.error_text:
-                header.append(state.error_text)
+            header.extend(state.errors)
             if state.database_limit_reached or state.table_limit_reached:
                 header.append("Listing limit reached; refine your selection")
             self._set_text(f"{side}-header", "\n".join(header))
@@ -333,8 +332,7 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
                     lines.append(
                         f"{side.title()} location: {format_value(detail.storage.location)}"
                     )
-                if state.error_text:
-                    lines.append(f"{side.title()}: {state.error_text}")
+                lines.extend(f"{side.title()}: {error}" for error in state.errors)
             body = "\n".join(lines)
             mode = "Full-summary copy needs two successful fetches"
         if self._sources_error:

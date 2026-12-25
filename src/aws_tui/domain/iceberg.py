@@ -49,8 +49,9 @@ _METADATA_QUERIES = {
         "added_snapshot_id DESC, path",
         500,
     ),
+    # No ``partition``: ``$files`` has that column only for a partitioned table.
     "files": (
-        "content, file_path, file_format, spec_id, partition, record_count, "
+        "content, file_path, file_format, spec_id, record_count, "
         "file_size_in_bytes, equality_ids, sort_order_id",
         "file_path",
         1000,
@@ -563,7 +564,6 @@ def _map_files(
         "file_path",
         "file_format",
         "spec_id",
-        "partition",
         "record_count",
         "file_size_in_bytes",
         "equality_ids",
@@ -576,7 +576,7 @@ def _map_files(
             file_path=_required_string(_value(row, indexes, "file_path")),
             file_format=_required_string(_value(row, indexes, "file_format")),
             spec_id=_required_int(_value(row, indexes, "spec_id")),
-            partition=_value(row, indexes, "partition"),
+            partition=None,
             record_count=_required_int(_value(row, indexes, "record_count")),
             file_size_in_bytes=_required_int(_value(row, indexes, "file_size_in_bytes")),
             equality_ids=_value(row, indexes, "equality_ids"),

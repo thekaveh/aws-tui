@@ -58,9 +58,20 @@ class ComparisonSideState:
     table_limit_reached: bool = False
     snapshot: TableSnapshot | None = None
     state: PaneState = PaneState.EMPTY
+    # The side's own error: its fetch, its source or its selection.
     error_text: str | None = None
+    # The error of the last database or table listing page, until that
+    # listing's next page loads or the selection changes.
+    database_page_error: str | None = None
+    table_page_error: str | None = None
     status_text: str = "Not selected"
     revision: int = 0
+
+    @property
+    def errors(self) -> tuple[str, ...]:
+        """Every error the side shows: its own, then each failed listing page's."""
+        texts = (self.error_text, self.database_page_error, self.table_page_error)
+        return tuple(text for text in texts if text)
 
 
 @dataclass
@@ -80,9 +91,6 @@ class _Side:
     started_revision: int = -1
     databases: _Pager = field(default_factory=_Pager)
     tables: _Pager = field(default_factory=_Pager)
-    # While a failed listing page shows its error: the side's own error.
-    page_failed: bool = False
-    own_error: str | None = None
 
 
 class GlueComparisonVM:
@@ -144,10 +152,11 @@ class GlueComparisonVM:
             databases_loading=False,
             tables_loading=False,
             error_text=None,
+            database_page_error=None,
+            table_page_error=None,
         )
         record.owner.cancel()
         record.stage = None
-        record.page_failed, record.own_error = False, None
         return record
 
     def _resolve(self, side: Side) -> bool:
@@ -323,6 +332,7 @@ class GlueComparisonVM:
         name: str,
         *,
         kept: PaneState | None = None,
+        page: ListKind | None = None,
     ) -> T | None:
         async def guarded() -> T | None:
             if not self._accept(side, revision, route):
@@ -345,7 +355,7 @@ class GlueComparisonVM:
             raise
         except Exception as exc:
             if self._accept(side, revision, route):
-                self._fail(side, exc, name, revision=revision, route=route, kept=kept)
+                self._fail(side, exc, name, revision=revision, route=route, kept=kept, page=page)
             return None
         return result if self._accept(side, revision, route) else None
 
@@ -441,6 +451,7 @@ class GlueComparisonVM:
                 lambda: route.client.list_databases_page(start_token=pager.token),
                 "list_databases",
                 kept=kept,
+                page=kind,
             )
         else:
             assert database is not None
@@ -453,6 +464,7 @@ class GlueComparisonVM:
                 ),
                 "list_tables",
                 kept=kept,
+                page=kind,
             )
         if result is None:
             return
@@ -465,6 +477,7 @@ class GlueComparisonVM:
                 revision=revision,
                 route=route,
                 kept=kept,
+                page=kind,
             )
             return
         existing = record.state.databases if kind == "databases" else record.state.tables
@@ -489,14 +502,12 @@ class GlueComparisonVM:
         if isinstance(token, str):
             pager.seen.add(token)
         pager.token = None if limit else token
-        error: str | None = None
         if kept is not None:
-            # The side's own error stands (a failed refresh keeps its error); the
-            # error of a failed page before this one is resolved.
-            state, status = kept, record.state.status_text
-            error = record.own_error if record.page_failed else record.state.error_text
-            record.page_failed, record.own_error = False, None
+            # The side's own state, status and error stand (a failed fetch keeps
+            # its error); this page resolves only its own listing's page error.
+            state, status, error = kept, record.state.status_text, record.state.error_text
         else:
+            error = None
             state = PaneState.IDLE if combined else PaneState.EMPTY
             # An empty listing says so; it does not invite a choice that is not there.
             status = (
@@ -509,6 +520,7 @@ class GlueComparisonVM:
             record.state = replace(
                 record.state,
                 databases=tuple(cast(list[DatabaseSummary], combined[:_MAX_ITEMS])),
+                database_page_error=None,
                 databases_loading=False,
                 database_limit_reached=limit,
                 has_more_databases=pager.token is not None,
@@ -517,6 +529,7 @@ class GlueComparisonVM:
             record.state = replace(
                 record.state,
                 tables=tuple(cast(list[TableSummary], combined[:_MAX_ITEMS])),
+                table_page_error=None,
                 tables_loading=False,
                 table_limit_reached=limit,
                 has_more_tables=pager.token is not None,
@@ -547,6 +560,7 @@ class GlueComparisonVM:
         revision: int | None = None,
         route: ResolvedSource | None = None,
         kept: PaneState | None = None,
+        page: ListKind | None = None,
     ) -> None:
         record = self._sides[side]
         revision = record.state.revision if revision is None else revision
@@ -570,19 +584,22 @@ class GlueComparisonVM:
         if kept is not None:
             # A listing page failed: the fetched definition and its freshness stand.
             state, status = kept, record.state.status_text
-            if not record.page_failed:
-                # The page's error replaces the side's own; the next page restores it.
-                record.page_failed, record.own_error = True, record.state.error_text
         else:
             status = (
                 "Refresh failed; showing previous fetch"
                 if record.state.snapshot
                 else "Fetch failed"
             )
+        # A failed listing page shows its error beside the side's own error.
+        if page == "databases":
+            record.state = replace(record.state, database_page_error=text)
+        elif page == "tables":
+            record.state = replace(record.state, table_page_error=text)
+        else:
+            record.state = replace(record.state, error_text=text)
         record.state = replace(
             record.state,
             state=state,
-            error_text=text,
             databases_loading=False,
             tables_loading=False,
             status_text=status,

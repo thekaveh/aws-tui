@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from botocore.exceptions import ClientError
 from textual import events
 from textual.widgets import Input, Static, TextArea
 
@@ -38,6 +39,7 @@ class RecordingSession:
         self.database_name = "analytics"
         self.forbidden = []
         self.fail = False
+        self.page_fail = False
         self.gate = None
         self.started = asyncio.Event()
         self.cancelled = asyncio.Event()
@@ -67,8 +69,13 @@ class RecordingSDK:
             (self.session.epoch, self.source.name, self.source.region, operation, kwargs)
         )
 
+    def fail_next_page(self, code, operation, kwargs):
+        if self.session.page_fail and "NextToken" in kwargs:
+            raise ClientError({"Error": {"Code": code, "Message": "page"}}, operation)
+
     async def get_databases(self, **kwargs):
         self.record("get_databases", kwargs)
+        self.fail_next_page("RequestTimeout", "GetDatabases", kwargs)
         return {
             "DatabaseList": [{"Name": self.session.database_name}],
             "NextToken": "d2" if "NextToken" not in kwargs else None,
@@ -76,6 +83,7 @@ class RecordingSDK:
 
     async def get_tables(self, **kwargs):
         self.record("get_tables", kwargs)
+        self.fail_next_page("AccessDeniedException", "GetTables", kwargs)
         return {
             "TableList": [{"Name": self.session.table_name}],
             "NextToken": "t2" if "NextToken" not in kwargs else None,
@@ -412,6 +420,28 @@ async def test_more_buttons_partial_error_and_independent_refresh(tmp_path, monk
         assert any(c[4].get("NextToken") == "t2" for c in calls)
         assert {c[3] for c in calls} == {"get_databases", "get_tables", "get_table"}
         assert athena == []
+
+
+@pytest.mark.asyncio
+async def test_the_header_shows_the_fetch_error_and_each_failed_listing_page(tmp_path, monkeypatch):
+    """A failed More page replaced the failed fetch's error in the header."""
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, _ = await open_comparison(app, ctx, session, pilot)
+        await pick(screen, pilot, "left", "database")
+        session.fail = True
+        await pick(screen, pilot, "left", "table")
+        fetch_error = screen.vm.side("left").error_text
+        assert fetch_error is not None
+        session.page_fail = True
+        await press_button(screen, pilot, "left-databases")
+        await press_button(screen, pilot, "left-tables")
+
+        header = screen.query_one("#left-header", TextArea).text.splitlines()
+        assert header[3:] == [fetch_error, "Glue service unavailable", "Glue access denied"]
+        body = screen.query_one("#comparison-body", TextArea).text
+        assert "Left: Glue service unavailable\nLeft: Glue access denied" in body
+        assert f"Left: {fetch_error}" in body
 
 
 @pytest.mark.asyncio

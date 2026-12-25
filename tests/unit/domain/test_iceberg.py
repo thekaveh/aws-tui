@@ -436,7 +436,7 @@ async def test_inspector_quotes_identifiers_and_maps_snapshots() -> None:
             "list_files",
             "files",
             (
-                "content, file_path, file_format, spec_id, partition, record_count, "
+                "content, file_path, file_format, spec_id, record_count, "
                 "file_size_in_bytes, equality_ids, sort_order_id"
             ),
             "file_path",
@@ -515,15 +515,14 @@ async def test_inspector_maps_history_manifests_files_and_refs_strictly() -> Non
                     "file_path",
                     "file_format",
                     "spec_id",
-                    "partition",
                     "record_count",
                     "file_size_in_bytes",
                     "equality_ids",
                     "sort_order_id",
                 ),
-                (("0", "s3://lake/f.parquet", "PARQUET", "2", "{day=1}", "7", "8", None, None),),
+                (("0", "s3://lake/f.parquet", "PARQUET", "2", "7", "8", None, None),),
             ),
-            IcebergDataFile(0, "s3://lake/f.parquet", "PARQUET", 2, "{day=1}", 7, 8, None, None),
+            IcebergDataFile(0, "s3://lake/f.parquet", "PARQUET", 2, None, 7, 8, None, None),
         ),
         (
             "list_refs",
@@ -545,6 +544,37 @@ async def test_inspector_maps_history_manifests_files_and_refs_strictly() -> Non
     for method, result, expected in cases:
         inspector = IcebergInspector(runner=RecordingRunner(result), context=CONTEXT)
         assert (await getattr(inspector, method)(TABLE)).rows == (expected,)
+
+
+@pytest.mark.asyncio
+async def test_files_of_an_unpartitioned_table_are_read_without_a_partition_column() -> None:
+    """The files query selected ``partition``, which ``$files`` has only for a partitioned table.
+
+    On an unpartitioned table Athena rejects a query for a column that is not
+    there, so the Files pane showed an error for every unpartitioned table.
+    """
+    columns = (
+        "content",
+        "file_path",
+        "file_format",
+        "spec_id",
+        "record_count",
+        "file_size_in_bytes",
+        "equality_ids",
+        "sort_order_id",
+    )
+    runner = RecordingRunner(
+        _query_result(
+            columns, (("0", "s3://lake/f.parquet", "PARQUET", "0", "7", "8", None, None),)
+        )
+    )
+
+    files = await IcebergInspector(runner=runner, context=CONTEXT).list_files(TABLE)
+
+    assert "partition" not in runner.sql
+    assert files.rows == (
+        IcebergDataFile(0, "s3://lake/f.parquet", "PARQUET", 0, None, 7, 8, None, None),
+    )
 
 
 _PARTITION_COLUMNS = (
@@ -1027,8 +1057,8 @@ _COVERAGE_FIXTURES = {
     ),
     "files": (
         1000,
-        "content file_path file_format spec_id partition record_count file_size_in_bytes equality_ids sort_order_id",
-        ("0", "s3://f", "PARQUET", "0", None, "1", "1", None, None),
+        "content file_path file_format spec_id record_count file_size_in_bytes equality_ids sort_order_id",
+        ("0", "s3://f", "PARQUET", "0", "1", "1", None, None),
     ),
     "partitions": (
         500,

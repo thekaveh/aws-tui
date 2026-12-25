@@ -34,7 +34,7 @@ from aws_tui.vm.glue.page_vm import GluePageVM
 from aws_tui.vm.nav_menu_vm import NavMenuVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 from aws_tui.vm.services_protocol import ServiceRegistry
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
 from tests.unit.vm.glue._fake_glue import InMemoryGlue, seeded_glue
 from tests.unit.vm.glue.test_iceberg_vm import RecordingInspector
 
@@ -340,6 +340,51 @@ async def test_glue_view_switch_reprojects_focus_before_action_returns() -> None
         assert app.focus_coordinator.focused_slot is FocusSlot.GLUE_DETAIL
         assert app.focused is not None
         assert app.focused.id == "glue-crawler-detail-pane-scroll"
+
+
+@pytest.mark.asyncio
+async def test_a_view_switch_keeps_a_picker_the_user_opened_while_the_view_loaded() -> None:
+    """A clicked tab projected the old slot after the view loaded.
+
+    The focus left the run-state picker that the user opened during the load,
+    and the picker closed.
+    """
+    vm, _fake = _build_vm()
+    await vm.setup()
+    app = _GlueApp(vm)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        databases = app.query_one("#glue-databases-pane", ResourceListPane).option_list
+        await focus_and_settle(databases)
+        await wait_until(
+            lambda: app.focus_coordinator.focused_slot is FocusSlot.GLUE_PRIMARY,
+            what="the databases pane's focus reached the coordinator",
+        )
+        page = app.query_one(GluePage)
+        entered, release = asyncio.Event(), asyncio.Event()
+        setup = vm.jobs.setup
+
+        async def gated_setup() -> None:
+            entered.set()
+            await release.wait()
+            await setup()
+
+        vm.jobs.setup = gated_setup  # type: ignore[method-assign]
+        switch = asyncio.create_task(page.action_select_view("jobs"))
+        await wait_until(entered.is_set, what="the Jobs view started to load")
+        picker = app.query_one("#glue-run-state-filter", ContextPicker)
+        await focus_and_settle(picker)
+        picker.open()
+        await wait_until(lambda: picker.is_open, what="the run-state picker opened")
+
+        release.set()
+        await switch
+
+        assert picker.is_open
+        assert app.focus_coordinator.focused_slot is FocusSlot.GLUE_FILTER
+        await wait_for_queued_callbacks(picker)
+        assert picker.is_open
 
 
 @pytest.mark.asyncio

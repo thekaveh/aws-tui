@@ -905,7 +905,7 @@ def _seed_iceberg_queries(
     )
     add(
         (
-            "SELECT content, file_path, file_format, spec_id, partition, record_count, "
+            "SELECT content, file_path, file_format, spec_id, record_count, "
             f'file_size_in_bytes, equality_ids, sort_order_id FROM {metadata}$files" '
             "ORDER BY file_path LIMIT 1001"
         ),
@@ -914,7 +914,6 @@ def _seed_iceberg_queries(
             ("file_path", "varchar"),
             ("file_format", "varchar"),
             ("spec_id", "integer"),
-            ("partition", "varchar"),
             ("record_count", "bigint"),
             ("file_size_in_bytes", "bigint"),
             ("equality_ids", "varchar"),
@@ -926,7 +925,6 @@ def _seed_iceberg_queries(
                 f"{root}/data/{partition_name}={partition_value}/{data_file}",
                 "PARQUET",
                 "0",
-                f"{{{partition_name}={partition_value}}}",
                 "26",
                 "8192",
                 None,

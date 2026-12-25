@@ -368,6 +368,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - New Spark job and the EMR Serverless dashboard work for real applications. Before, the service reported the type as "Spark" or "Hive", and both stayed disabled because they expected "SPARK" or "HIVE".
 - An EMR Serverless job-run list no longer shows a page twice when a poll follows an interrupted page load. Before, the next load read that page again and listed its runs twice.
 - The EMR Serverless New Spark job and Clone forms open with focus in the Name field. Before, focus went to the form's scroll area and typed text was lost.
+- In the Glue table comparison, a failed More databases or More tables page keeps its error next to the side's own error until that listing loads a page. Before, a later page of either listing erased or replaced the error, and a failed page hid a failed fetch's error.
+- Glue keeps a picker or control you focus while a Jobs or Crawlers tab loads for the first time. Before, the switch moved the focus back when the load finished and closed an open picker.
+- The Iceberg Files tab no longer asks Athena for a `partition` column, which unpartitioned tables do not have in Athena's `$files` table. The column was never shown.
 
 
 ## [0.9.0] - 2026-11-12

@@ -238,7 +238,9 @@ class GluePage(DeferredWorkerMixin, Widget):
         )
         await self._vm.select_view(selected)
         self._sync_view()
-        self._maybe_focus_active(reference)
+        # The first visit loads the view, and meanwhile the user can move the
+        # focus into it (a click, an opened picker). Keep that focus.
+        self._deferred_maybe_focus_active(reference)
 
     async def action_refresh_active(self) -> None:
         # Dispatch rather than await. This runs inside the App's message
