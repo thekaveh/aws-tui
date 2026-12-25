@@ -454,3 +454,30 @@ async def test_drain_of_a_run_cancelled_before_its_first_step_returns_instead_of
 
     assert calls == 0
     assert not vm.busy
+
+
+@pytest.mark.skipif(not hasattr(asyncio, "eager_task_factory"), reason="Python 3.12 eager tasks")
+@pytest.mark.parametrize(("mode", "error"), [("copy", None), ("open", AuthRequiredError)])
+async def test_request_that_finishes_inside_an_eager_create_task_releases_busy(mode, error):
+    """Textual runs tasks eagerly, so a run can finish before perform claims it.
+
+    The claim must not keep a finished run: busy stays set, the outcome is lost
+    and the next request reads "busy".
+    """
+    loop = asyncio.get_running_loop()
+    previous_factory = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        vm, current, client, browser, copy = setup_vm()
+        if error is not None:
+            client.get_dashboard_for_job_run.side_effect = error("denied")
+        first = await perform(vm, current, browser, copy, mode=mode)
+        assert not vm.busy
+        assert vm.outcome == first
+        assert vm.delivery_status == first.status
+        second = await perform(vm, current, browser, copy, mode=mode)
+        assert second.status == first.status != "busy"
+        assert client.get_dashboard_for_job_run.await_count == 2
+        await vm.aclose()
+    finally:
+        loop.set_task_factory(previous_factory)

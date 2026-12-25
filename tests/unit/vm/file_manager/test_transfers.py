@@ -346,6 +346,31 @@ def test_finished_history_at_exactly_the_cap_is_not_trimmed() -> None:
         vm.dispose()
 
 
+def test_trim_drops_the_earliest_finished_not_the_earliest_registered_transfer() -> None:
+    """A long transfer that finishes after 100 others stays; the earliest-finished goes.
+
+    The rows keep their registration order: the long transfer stays first.
+    """
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        vm.register(_model(id="long", state=TransferState.RUNNING))
+        for index in range(100):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+        first_finished = vm.finished[0]
+
+        vm.update("long", bytes_done=1000, bytes_total=1000, state=TransferState.COMPLETED)
+
+        ids = [transfer.id for transfer in vm.transfers]
+        assert len(vm.finished) == 100
+        assert ids[0] == "long", "the transfer that finished last was trimmed"
+        assert "t0" not in ids
+        assert ids[1:] == [f"t{index}" for index in range(1, 100)]
+        assert first_finished.status is ConstructionStatus.DISPOSED
+    finally:
+        vm.dispose()
+
+
 def test_transfer_vm_is_a_component_vm_of() -> None:
     vm = TransferVM(_model(), hub=new_hub(), dispatcher=NULL_DISPATCHER)
     try:

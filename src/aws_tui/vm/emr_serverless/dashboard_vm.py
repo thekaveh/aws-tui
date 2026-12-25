@@ -189,9 +189,13 @@ class DashboardVM(IsolatedComponentVM):
         task = asyncio.create_task(
             self._run(target, mode, attempt, access_system_profile_logs, browser, copy_link, permit)
         )
-        self._task = task
-        self._outcome = None
-        self._publish("busy", "delivery_status", "outcome")
+        # An eager task factory (Textual sets one) can run the whole request inside
+        # create_task. Its finally has then released ownership and stored the
+        # outcome, so claiming the finished task would keep busy set for good.
+        if not task.done():
+            self._task = task
+            self._outcome = None
+            self._publish("busy", "delivery_status", "outcome")
         return await self._drain(task)
 
     def cancel(self) -> None:

@@ -3,7 +3,9 @@
 Renders the state-machine of ``JobRunLogsVM``:
 
     EMPTY_TARGET   →  ``(no run selected)``
-    IDLE           →  ``(press Enter to load logs)``
+    IDLE           →  ``(press Enter to load logs)``, or, while the run
+                      detail has not named the log locations,
+                      ``(log locations not known yet — press r in the detail pane to retry)``
     LOADING        →  ``loading <log_file>: N bytes read, M lines scanned`` + spinner
     READY          →  scrollable line list
     TRUNCATED      →  same, with banner ``(log read truncated — press r to reload)``
@@ -273,7 +275,7 @@ class JobRunLogsPane(Widget, can_focus=True):
     @property
     def can_load(self) -> bool:
         """Whether Enter can request an on-demand load."""
-        return self._vm.state in (LogsState.IDLE, LogsState.NO_FILES)
+        return self._vm.can_load
 
     def action_load(self) -> None:
         """Post LoadRequested when in a loadable state."""
@@ -510,7 +512,13 @@ class JobRunLogsPane(Widget, can_focus=True):
             self._update_body(body, "(no run selected)", classes="logs-placeholder")
             return
         if state is LogsState.IDLE:
-            self._update_body(body, "(press Enter to load logs)", classes="logs-placeholder")
+            self._update_body(
+                body,
+                "(press Enter to load logs)"
+                if self._vm.can_load
+                else "(log locations not known yet — press r in the detail pane to retry)",
+                classes="logs-placeholder",
+            )
             return
         if state is LogsState.NO_LOG_CONFIG:
             self._update_body(

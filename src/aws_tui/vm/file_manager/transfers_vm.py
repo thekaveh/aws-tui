@@ -70,6 +70,9 @@ class TransfersVM:
         # Per-VM Observable: the overlay binds here instead of filtering the
         # shared hub, which carries every message in the app.
         self._on_property_changed: ObserverSafeSubject[str] = ObserverSafeSubject[str]()
+        # Ids of finished transfers in the order they were seen to finish. The
+        # rows keep their registration order; the trim uses this order.
+        self._finish_order: dict[str, None] = {}
 
         self._subscription: DisposableBase = hub.messages.subscribe(on_next=self._on_message)
 
@@ -254,10 +257,17 @@ class TransfersVM:
         return None
 
     def _trim_finished(self) -> None:
-        excess = len(self.finished) - _MAX_FINISHED_TRANSFERS
+        finished = {item.id: item for item in self._rows() if item.is_finished}
+        # Known ids keep their place; newly finished ids go to the end.
+        order = dict.fromkeys(item for item in self._finish_order if item in finished)
+        order.update(dict.fromkeys(finished))
+        self._finish_order = order
+        excess = len(finished) - _MAX_FINISHED_TRANSFERS
         if excess <= 0:
             return
-        for transfer in [item for item in self._rows() if item.is_finished][:excess]:
+        for transfer_id in list(order)[:excess]:
+            order.pop(transfer_id, None)
+            transfer = finished[transfer_id]
             if transfer in self._inner:
                 self._inner.remove(transfer)
             transfer.dispose()

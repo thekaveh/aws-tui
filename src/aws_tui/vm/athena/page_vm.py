@@ -1427,9 +1427,13 @@ class AthenaPageVM(IsolatedComponentVM):
             # An incomplete/failed listing cannot prove a retained table absent.
             if not listing_current():
                 return
-            if discovered is None or (not discovered and self.tables.limit_reached):
+            if discovered is None:
                 if self.tables.error_text is None:
                     self.tables.report_incomplete_discovery()
+                return
+            if not discovered and self.tables.limit_reached:
+                # The cap leaves the retained table unproven, so choose none. The
+                # loaded tables stay choosable, and the list shows its cap notice.
                 return
             ref = next(
                 (

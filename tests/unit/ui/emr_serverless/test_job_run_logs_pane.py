@@ -118,6 +118,37 @@ async def test_after_set_target_renders_press_enter() -> None:
         assert "(press Enter to load logs)" in text
 
 
+async def test_unknown_log_locations_render_the_detail_retry_instead_of_enter() -> None:
+    """Before the run detail names the log locations, Enter cannot load them.
+
+    The pane does not offer Enter; it names the key that rereads the run detail.
+    """
+    vm, hub, _fake = _make_vm()
+
+    def placeholder() -> str:
+        body = pilot.app.query_one(JobRunLogsPane).query_one("#logs-body", VerticalScroll)
+        return " ".join(str(item.render()) for item in body.query(".logs-placeholder"))
+
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunLogsPane)
+        vm.set_target("app-123", "run-456", None, metadata_known=False)
+        await wait_until(
+            lambda: "(no run selected)" not in placeholder() and not pane._body_refresh_pending,
+            what="logs body painted for the unread run detail",
+        )
+        text = _placeholder_text(pane)
+        assert "press Enter" not in text
+        assert "log locations not known yet" in text
+        assert "press r in the detail pane" in text
+        assert not pane.can_load
+        vm.set_target("app-123", "run-456", "s3://bucket/logs/")
+        await wait_until(
+            lambda: "(press Enter to load logs)" in placeholder(),
+            what="logs body painted once the run detail names the log location",
+        )
+        assert pane.can_load
+
+
 async def test_no_log_config_renders_correct_placeholder() -> None:
     """When the run has no log monitoring configured, the widget renders
     the appropriate placeholder message."""

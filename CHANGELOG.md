@@ -309,6 +309,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Stale SQL and export staging files are swept only when their names match the app's own staging names.
 - A folder that you copy, move or download to a local disk now gets the normal folder permissions (0777 minus your umask) at every level. Before, every folder in the copied tree was owner-only (0700), so other users and groups lost access that the source folder gave them.
 - Creating an S3 folder now sends one request, so a lost reply no longer shows a conflict for the folder that was just made. Before, the automatic retry got 412 Precondition Failed and the app reported a conflict.
+- When you switch Athena to a database with more than 1,000 tables and the table you had open is not among the first 1,000, the table picker now stays usable and shows the list's limit notice. Before, the picker was disabled with "Athena table discovery did not complete" until a manual refresh.
+- The EMR Serverless logs pane now says when a run's log locations are not known yet, and that r in the detail pane retries. Before, it showed "(press Enter to load logs)", and Enter and r did nothing.
+- When the finished-transfer history passes 100 entries, the transfers list now removes the transfer that finished first. Before, it removed the earliest started, so a long transfer that finished last disappeared as soon as it finished.
+- The EMR Serverless dashboard open and copy actions now work again after a request that ends at once, for example on a sign-in error. Before, the page stayed "busy" and refused every later dashboard request.
 
 
 ## [0.9.0] - 2026-11-12

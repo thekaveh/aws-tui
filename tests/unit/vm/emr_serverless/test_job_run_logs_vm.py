@@ -63,6 +63,18 @@ def test_set_target_without_log_uri_transitions_to_no_config() -> None:
     vm.dispose()
 
 
+def test_unknown_log_locations_cannot_be_loaded_until_the_run_detail_names_them() -> None:
+    """Enter has no source to read while the run detail is unread; the state stays IDLE."""
+    vm = _make()
+    vm.set_target("a1", "r1", None, metadata_known=False)
+    assert vm.state is LogsState.IDLE
+    assert not vm.can_load
+    vm.set_target("a1", "r1", "s3://b/logs/")
+    assert vm.state is LogsState.IDLE
+    assert vm.can_load
+    vm.dispose()
+
+
 def test_set_target_to_none_returns_to_empty_target() -> None:
     vm = _make()
     vm.set_target("a1", "r1", "s3://b/")

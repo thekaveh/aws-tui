@@ -225,6 +225,11 @@ class JobRunLogsVM(IsolatedComponentVM):
         return self._error_text
 
     @property
+    def can_load(self) -> bool:
+        """Whether Enter can load; not while the run detail has not named the log sources."""
+        return self._metadata_known and self._state in (LogsState.IDLE, LogsState.NO_FILES)
+
+    @property
     def credential_recovery_state(self) -> PaneState:
         """Return the typed terminal state used by credential recovery."""
         if self._state is LogsState.ERROR:
