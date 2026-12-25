@@ -158,7 +158,7 @@ promotion source locally and record its commit and results in the PR. If
 
 - **Automated-only Iceberg states.** Stock `demo-dev` does not seed metadata
     continuation, retry, or isolated-tab-failure states, so they are not manual
-    smoke requirements. Keep them in automated release verification. `tests/integration/test_demo_mode.py` covers metadata continuation and retry. `tests/unit/vm/glue/test_iceberg_vm.py` covers pagination plus isolated pane failure/recovery. `tests/unit/ui/glue/test_iceberg_view.py` covers the reachable Retry and Load more controls.
+    smoke requirements. Keep them in automated release verification. `tests/integration/test_demo_mode.py` covers metadata continuation and retry. `tests/unit/vm/glue/test_iceberg_vm.py` covers pagination plus isolated pane failure/recovery. `tests/unit/ui/glue/test_iceberg_view.py` covers the reachable retry button (`↻`) and load-more button (`↓`).
 
 If any smoke step breaks, fix forward; do **not** tag the release.
 

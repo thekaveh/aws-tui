@@ -706,9 +706,10 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             or self._vm.state is not None
             or self._vm.validation_error is not None
             or self._vm.error_text is not None
+            or self._vm.draft_execution_blocked
         ):
             # Authoring feedback must never replace execution ownership,
-            # progress, validation or error feedback for Run/Stop.
+            # progress, validation, error or draft-block feedback for Run/Stop.
             message = self._status_text()
         status.update(escape_controls(f"{document}{' *' if authoring.dirty else ''} · {message}"))
         status.tooltip = Text(

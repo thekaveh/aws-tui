@@ -33,6 +33,7 @@ from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.emr_serverless.application_picker import ApplicationPicker
 from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
 from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import JobRunLogsPane
+from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.athena.page_vm import AthenaPageVM
 from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
@@ -1154,6 +1155,49 @@ async def test_emr_recovery_from_the_context_row_re_reads_the_application_list(
             recovered = ctx.root_vm.content_host.current
             assert recovered is not live
             assert recovered.applications.selected_id == "00emr"
+    finally:
+        with contextlib.suppress(Exception):
+            await ctx.root_vm.content_host.shutdown()
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+@pytest.mark.asyncio
+async def test_emr_recovery_from_the_navigation_rail_re_reads_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry with focus on the navigation rail checked the application list.
+
+    Only the application picker and the source header show that list. Other
+    focus outside the three panes keeps the runs read.
+    """
+    focuses: list[str] = []
+    restore = EmrServerlessPageVM.restore_and_refresh_for_credential_recovery
+
+    async def recording_restore(
+        self: EmrServerlessPageVM, snapshot: object, focus: str
+    ) -> PaneState:
+        focuses.append(focus)
+        return await restore(self, snapshot, focus)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        EmrServerlessPageVM, "restore_and_refresh_for_credential_recovery", recording_restore
+    )
+    config_dir = _prep(tmp_path, _MULTI_PROFILE_AWS_TOML)
+    ctx, _fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    ctx.aws_session.probe_token = _connected_probe  # type: ignore[method-assign]
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            nav = app.query_one(NavMenu)
+            nav.focus()
+            await wait_until(lambda: nav.has_focus_within, what="the navigation rail to take focus")
+
+            await app.action_authenticate()
+
+            assert focuses == ["runs"]
     finally:
         with contextlib.suppress(Exception):
             await ctx.root_vm.content_host.shutdown()

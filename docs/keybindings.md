@@ -256,10 +256,10 @@ Query view lays out Query controls above the Query editor, then Execution
 detail. The active-view controls are:
 
 - **Query:** editor, enabled Run, enabled Stop, enabled Drafts, enabled SQL, enabled Reuse, query status, execution detail.
-- **History:** history list, enabled Load more, enabled Results, history detail.
-- **Results:** results table, enabled Load more, enabled Export.
-- **Saved:** named queries, enabled named-query Load more, prepared statements,
-  enabled prepared-statement Load more, saved-query detail, enabled Open in
+- **History:** history list, enabled load-more button (`↓`), enabled Results, history detail.
+- **Results:** results table, enabled load-more button (`↓`), enabled Export.
+- **Saved:** named queries, enabled named-query load-more button (`↓`), prepared statements,
+  enabled prepared-statement load-more button (`↓`), saved-query detail, enabled Open in
   editor.
 
 Unavailable buttons are omitted, and `Shift+Tab` is the exact reverse order.

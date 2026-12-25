@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 from textual.app import App, ComposeResult
@@ -14,7 +15,7 @@ from textual.widgets import Button, DataTable, OptionList, Static, TextArea
 from vmx import NULL_DISPATCHER
 
 from aws_tui.domain.filesystem import ProviderError, ProviderUnreachableError
-from aws_tui.domain.query import QueryExecutionDetail, ResultColumn, ResultPage
+from aws_tui.domain.query import QueryExecutionDetail, QueryState, ResultColumn, ResultPage
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.athena.history_view import AthenaHistoryView
 from aws_tui.ui.widgets.athena.page import AthenaPage
@@ -1770,6 +1771,68 @@ async def test_a_failed_poll_shows_request_failed_not_the_last_state() -> None:
             assert vm.query.state is not None
             assert "REQUEST FAILED · q-app-1" in str(status.render())
     finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+class _StopFailsWhileRunningClient(PageClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_stop = True
+
+    async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+        detail = await super().get_query_execution(execution_id)
+        if execution_id != "q-app-1":
+            return detail
+        running = replace(detail.summary, state=QueryState.RUNNING, completed_at=None)
+        return replace(detail, summary=running)
+
+    async def stop_query(self, execution_id: str) -> None:
+        await super().stop_query(execution_id)
+        if self.fail_stop:
+            raise ProviderUnreachableError("controlled stop failure")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_keeps_the_running_status_and_shows_the_error() -> None:
+    """A Stop that fails leaves the query running, so the status stays on its state.
+
+    "REQUEST FAILED" there would say that nothing runs while the query still scans.
+    The failure shows in the execution detail.
+    """
+    client = _StopFailsWhileRunningClient()
+    vm, _client = _build_vm(client)
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            status = app.query_one("#athena-query-status", Static)
+            detail = app.query_one("#athena-query-detail-text", Static)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            stop = app.query_one("#athena-cancel", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled")
+            await pilot.click("#athena-execute")
+            await wait_until(
+                lambda: vm.query.state is QueryState.RUNNING and not stop.disabled,
+                what="the query running and stoppable",
+            )
+
+            await pilot.click("#athena-cancel")
+            await wait_until(
+                lambda: client.stop_calls == ["q-app-1"] and vm.query.error_text is not None,
+                what="the failed Stop recorded",
+            )
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+
+            assert vm.query.is_executing
+            rendered = str(status.render())
+            assert "RUNNING · q-app-1" in rendered
+            assert "REQUEST FAILED" not in rendered
+            assert f"Request         {vm.query.error_text}" in str(detail.render())
+    finally:
+        client.fail_stop = False
         await vm.shutdown()
         vm.dispose()
 

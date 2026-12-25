@@ -1185,10 +1185,10 @@ evidence is reported as **unknown**.
 
 The footer separates visible rows, fetched display rows, collection coverage,
 and the metadata row limit. The UI reveals 50 cached rows at a time;
-**Load more** exposes cached rows without issuing another Athena query. A
+the load-more button (`↓`) exposes cached rows without issuing another Athena query. A
 truncation warning remains after every fetched row is visible, and failed
 refreshes retain prior coverage and fetched rows.
-**Retry** reruns only the active tab.
+The retry button (`↻`) reruns only the active tab.
 
 A permission, throttling, shape, or
 network error is a partial failure of that metadata pane and does not erase
@@ -1506,7 +1506,7 @@ No SQL, query results, job arguments or raw service responses are stored in the 
 ### 11.2. Open exact detail safely
 
 Detail navigation retains the original connection, region, resource and execution or run identifier.
-It uses the service's normal selectors, with at most 64 **Load more** calls after each initial page.
+It uses the service's normal selectors and takes at most 64 paging steps after each initial page.
 The service's own limits still apply. Missing, denied or capped destinations leave your current page intact.
 
 Opening detail submits or cancels no work and fetches no query results or logs automatically.

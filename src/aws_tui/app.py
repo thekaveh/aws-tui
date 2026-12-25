@@ -4911,6 +4911,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             return self.query_one("#content-athena-page", AthenaPage)
         return None
 
+    def _focus_shows_emr_applications(self) -> bool:
+        """Return whether focus is on a control that shows the EMR application list.
+
+        The application picker and the source header show that list. Other
+        focus, such as the navigation rail, leaves ``r`` on the runs.
+        """
+        focused = self.focused
+        return focused is not None and any(
+            isinstance(node, (ApplicationPicker, ServiceSourceHeader))
+            for node in focused.ancestors_with_self
+        )
+
     def _emr_active_pane(self, emr_page: EmrServerlessPage) -> object | None:
         """Return the focused EMR pane for refresh routing."""
         focused = self.focused
@@ -5417,14 +5429,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # logs calls ``action_reload`` to refresh/reload logs.
         emr_page = self._emr_page()
         if emr_page is not None:
-            focused = self.focused
-            panes = (emr_page.left_pane, emr_page.right_detail, emr_page.right_pane)
-            if focused is not None and not any(
-                pane is not None and pane in focused.ancestors_with_self for pane in panes
-            ):
-                # The application picker and the source header show the
-                # application list, so ``r`` there re-reads it, in the
-                # page's applications poll group.
+            if self._focus_shows_emr_applications():
+                # ``r`` there re-reads the application list, in the page's
+                # applications poll group.
                 run_deferred_worker(
                     emr_page,
                     partial(emr_page.vm.refresh_focused, "applications"),
@@ -5758,16 +5765,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not isinstance(hosted, EmrServerlessPageVM):
                 return _NO_PANE_FOR_SOURCE
             page = self._emr_page()
-            focused = self.focused
-            # Focus outside the three panes (the application picker, the
-            # source header) keeps the applications read, as ``r`` does.
-            if page is not None and (
-                focused is None
-                or any(
-                    pane is not None and pane in focused.ancestors_with_self
-                    for pane in (page.left_pane, page.right_detail, page.right_pane)
-                )
-            ):
+            # Focus on the application picker or the source header keeps the
+            # applications read, as ``r`` does.
+            if page is not None and not self._focus_shows_emr_applications():
                 active = self._emr_active_pane(page)
                 if active is page.left_pane:
                     focus = "runs"

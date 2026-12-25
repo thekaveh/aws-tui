@@ -808,6 +808,95 @@ async def test_load_more_keeps_the_cursor_and_scroll_on_a_metadata_tab() -> None
         assert str(table.get_row_at(79)[0]).endswith("m-79.avro")
 
 
+def _shown_table(table: DataTable) -> tuple[tuple[str, ...], list[str]]:
+    """Return the column labels and the first cell of each row the table shows."""
+    labels = tuple(str(column.label) for column in table.ordered_columns)
+    return labels, [str(table.get_row_at(row)[0]) for row in range(table.row_count)]
+
+
+@pytest.mark.asyncio
+async def test_a_longer_re_read_with_a_changed_first_row_rebuilds_the_table() -> None:
+    """Only a list that starts with the rows shown may be appended.
+
+    A re-read can return more rows and also change the earlier ones. Appending
+    then kept the old first rows and added only a tail of the new list.
+    """
+    from aws_tui.domain.iceberg import IcebergManifest
+
+    def manifests(*names: str) -> tuple[IcebergManifest, ...]:
+        return tuple(
+            IcebergManifest(f"s3://w/metadata/{name}.avro", 100, 0, 43, 1, 0, 0, None)
+            for name in names
+        )
+
+    vm, inspector = _build_vm()
+    inspector.manifests = manifests("old-0", "old-1")
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(120, 40)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-manifests")
+        iceberg = vm.catalog.iceberg
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(
+            lambda: iceberg.active_view == "manifests" and table.row_count == 2,
+            what="first manifests read shown",
+        )
+        inspector.manifests = manifests("new-0", "old-1", "new-2")
+
+        assert await iceberg.retry()
+        await wait_until(lambda: len(iceberg.items) == 3, what="the re-read rows in the VM")
+        await wait_for_queued_callbacks(pilot.app.query_one(GlueIcebergView))
+
+        assert _shown_table(table)[1] == [
+            "s3://w/metadata/new-0.avro",
+            "s3://w/metadata/old-1.avro",
+            "s3://w/metadata/new-2.avro",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_switching_from_an_empty_metadata_tab_to_a_loaded_one_shows_its_columns() -> None:
+    """Rows are appended only on the tab that showed them.
+
+    An empty tab's rows are a prefix of any list. Going back to a loaded tab
+    appended its rows and kept the empty tab's columns over them.
+    """
+    vm, inspector = _build_vm()
+    inspector.refs = ()
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(120, 40)) as pilot:
+        iceberg = vm.catalog.iceberg
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await _click(pilot, "#glue-iceberg-tab-files")
+        await wait_until(
+            lambda: iceberg.active_view == "files" and table.row_count == 1,
+            what="the Files tab loaded",
+        )
+        await _click(pilot, "#glue-iceberg-tab-refs")
+        await wait_until(
+            lambda: (
+                iceberg.active_view == "refs"
+                and iceberg.state is PaneState.EMPTY
+                and _shown_table(table)[0][0] == "Name"
+            ),
+            what="the empty Refs tab shown",
+        )
+
+        await _click(pilot, "#glue-iceberg-tab-files")
+        await wait_until(
+            lambda: iceberg.active_view == "files" and table.row_count == 1,
+            what="the Files row shown again",
+        )
+        await wait_for_queued_callbacks(pilot.app.query_one(GlueIcebergView))
+
+        assert [view for view, _ref in inspector.calls].count("files") == 1
+        assert _shown_table(table) == (
+            ("Path", "Format", "Spec", "Records", "Bytes", "Content"),
+            ["s3://warehouse/data/a.parquet"],
+        )
+
+
 @pytest.mark.asyncio
 async def test_retry_and_load_more_buttons_run_current_view_actions() -> None:
     vm, inspector = _build_vm()

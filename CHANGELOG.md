@@ -350,6 +350,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Load more on a Glue Iceberg metadata tab keeps the cursor and scroll position. Before, the table went back to the first row.
 - After an Athena export review is ready, the focus moves to Replace (existing file) or Edit. Before, no control had the focus, or Close had it, so Enter did nothing or closed the dialog.
 - The palette and Help call Shift+Up and Shift+Down "Toggle mark and move up/down". Before, they said "Extend selection".
+- In a confirmation dialog, two quick Tab or Shift+Tab presses now show the button that Enter presses. Before, Delete could stay shown while focus and Enter were on Cancel.
+- `r` on the navigation rail of the EMR Serverless page refreshes the runs again, and a credential retry from there re-reads the runs. Before, both re-read the application list.
+- The Athena query status shows "Run blocked · see Drafts" when a context change blocks the saved draft while an authoring message such as "SQL file opened" is showing. Before, the status kept the authoring message.
 
 
 ## [0.9.0] - 2026-11-12

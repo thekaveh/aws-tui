@@ -179,9 +179,13 @@ class ConfirmModal(ModalScreen[bool]):
         Click, and Enter then presses it. Focus events during mount are ignored
         until focus lands on the logical default, which stays hidden. Once a
         choice is shown, the user is navigating, so focus is always followed.
+
+        Each button's focus event arrives late, from that button's own queue.
+        An event for a button that no longer has focus is stale and is ignored:
+        after two quick Tab keys it arrived after focus was back on Cancel.
         """
         widget = event.widget
-        if not isinstance(widget, _ModalButton):
+        if widget is not self.focused or not isinstance(widget, _ModalButton):
             return
         if not self._focus_visible and widget.button_id == self._focused_button_id:
             self._mount_focus_settled = True

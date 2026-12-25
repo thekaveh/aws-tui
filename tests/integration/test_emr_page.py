@@ -1108,6 +1108,47 @@ async def test_r_on_the_emr_context_row_refreshes_the_application_list(
 
 
 @pytest.mark.asyncio
+async def test_r_on_the_navigation_rail_refreshes_the_emr_runs(tmp_path: Path) -> None:
+    """r on the navigation rail re-read the application list, not the runs.
+
+    Only the application picker and the source header show the application
+    list. Other focus outside the three panes keeps the runs refresh.
+    """
+    config_dir = _prep(tmp_path, _AWS_TOML)
+    ctx, fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    fake.add_job_run(application_id="00emr", job_run_id="r-001", name="test-run")
+    app = AwsTuiApp(ctx)
+
+    def reads(*names: str) -> int:
+        return sum(1 for name, _args in fake.calls if name in names)
+
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await drain_workers(app)
+            await pilot.pause()
+            ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
+            await _await_emr_mount(pilot, app)
+            nav = app.query_one(NavMenu)
+            await focus_and_settle(nav)
+            await wait_until(lambda: nav.has_focus_within, what="the navigation rail to take focus")
+            await drain_workers(app)
+            runs_before = reads("list_job_runs", "list_job_runs_page")
+            applications_before = reads("list_applications")
+
+            await pilot.press("r")
+            await drain_workers(app)
+            await wait_until(
+                lambda: reads("list_job_runs", "list_job_runs_page") > runs_before,
+                what="r on the navigation rail to re-read the runs",
+            )
+
+            assert reads("list_applications") == applications_before
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+
+
+@pytest.mark.asyncio
 async def test_emr_logs_pane_starts_idle_on_run_select(tmp_path: Path) -> None:
     """Task 14 optional: on-demand contract — logs VM transitions
     EMPTY_TARGET → IDLE when a run is selected, WITHOUT auto-loading.

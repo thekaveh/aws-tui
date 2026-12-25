@@ -473,3 +473,57 @@ async def test_a_draft_block_says_why_run_is_disabled(tmp_path):
         page.dispose()
         await runtime.shutdown()
         runtime.dispose()
+
+
+async def test_a_draft_block_replaces_an_authoring_message(tmp_path):
+    """A context change that blocked the saved draft left the status on "SQL file opened".
+
+    Execution states replace an authoring message; the draft block did not, so the
+    status gave no reason why Run was disabled.
+    """
+    from aws_tui.ui.widgets.athena.page import AthenaPage
+    from tests.unit.vm.athena.test_page_vm import _accept_sql_replacement
+
+    runtime, _store = runtime_at(tmp_path)
+
+    async def source_current() -> bool:
+        return True
+
+    client = PageClient()
+    client.databases[("primary", "AwsDataCatalog")].append("analytics")
+    page = make_page_vm(client, drafts=runtime, source_is_current=source_current)
+    await page.setup()
+    path = tmp_path / "query.sql"
+    path.write_text("SELECT 1")
+
+    class _App(App[None]):
+        def compose(self):
+            yield AthenaPage(page, hub=page._hub)
+
+    app = _App()
+    try:
+        async with app.run_test(size=(120, 40)):
+            status = app.query_one("#athena-query-status", Static)
+            assert await page.authoring.open_sql(path, confirm=_accept_sql_replacement)
+            await wait_until(lambda: page.query.draft_state == "saved", what="draft saved")
+            await wait_until(
+                lambda: "SQL file opened" in str(status.render()), what="authoring message shown"
+            )
+            assert not page.query.draft_execution_blocked
+
+            await page.select_database("analytics", confirm=_accept_sql_replacement)
+
+            assert page.query.context.database == "analytics"
+            assert page.query.draft_execution_blocked
+            assert page.authoring.status_message == "SQL file opened"
+            await wait_until(
+                lambda: "Run blocked · see Drafts" in str(status.render()),
+                what="the status to show the draft block",
+            )
+            assert page.query.sql == "SELECT 1"
+            assert client.start_calls == []
+    finally:
+        await page.shutdown()
+        page.dispose()
+        await runtime.shutdown()
+        runtime.dispose()

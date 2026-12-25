@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from textual import events
 from textual.screen import Screen
 from textual.widgets import Static
 
@@ -30,6 +31,7 @@ from tests.helpers import (
     EVENT_TIMEOUT_SECONDS,
     WAIT_UNTIL_TIMEOUT_SECONDS,
     drain_workers,
+    wait_for_queued_callbacks,
     wait_until,
 )
 from tests.integration.conftest import AppContextBuilder
@@ -270,6 +272,49 @@ async def test_tab_in_delete_confirmation_moves_the_visible_choice(
         names = {entry.name for entry in await fs.list(PathRef(()))}
         assert ("alpha.txt" not in names) is deleted
         assert "beta.txt" in names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "keys",
+    [("tab", "tab"), ("tab",) * 4, ("shift+tab", "shift+tab"), ("tab", "shift+tab")],
+)
+async def test_tab_keys_queued_back_to_back_keep_the_shown_choice_on_the_focused_button(
+    app_context_factory: AppContextBuilder, keys: tuple[str, ...]
+) -> None:
+    """Each button's focus event reaches the dialog late. With two Tab keys
+    queued together, the stale event for Delete arrived after real focus was
+    back on Cancel, so Delete stayed shown while Enter pressed Cancel."""
+    fs = await _seed_left()
+    ctx = app_context_factory(fs=fs)
+    _use_injected_s3_connection(ctx)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
+        await pilot.press("d")
+        await _wait_until_dialog_focuses(app, "cancel")
+        modal = app.screen
+        assert isinstance(modal, ConfirmModal)
+        buttons = list(modal.query(ModalButton))
+        # Queue every key before the app handles any of them, as fast typing does.
+        for key in keys:
+            app.post_message(events.Key(key, None))
+        # The shown choice is right for a moment before a stale focus event arrives, so
+        # wait until the keys, then each button's focus events, have reached the dialog.
+        await asyncio.wait_for(app.wait_for_refresh(), timeout=EVENT_TIMEOUT_SECONDS)
+        for node in (*buttons, *buttons[0].ancestors):
+            await wait_for_queued_callbacks(node)
+            if node is modal:
+                break
+
+        assert isinstance(app.focused, ModalButton)
+        assert app.focused.button_id == "cancel"
+        assert [b.button_id for b in buttons if b.has_class("-focused")] == ["cancel"]
+        await pilot.press("enter")
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
+        await drain_workers(app)
+        names = {entry.name for entry in await fs.list(PathRef(()))}
+        assert {"alpha.txt", "beta.txt"} <= names
 
 
 @pytest.mark.asyncio
