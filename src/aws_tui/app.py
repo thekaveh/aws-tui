@@ -41,6 +41,7 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingsMap, BindingType
 from textual.containers import Container, Horizontal
 from textual.css.errors import StylesheetError
+from textual.css.stylesheet import StylesheetParseError
 from textual.css.tokenizer import TokenError
 from textual.driver import Driver
 from textual.screen import Screen
@@ -10102,12 +10103,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """Exit and print ``renderables``; an exception prints redacted.
 
         Textual 8.2.8 panics with an unhandled exception that has ``__rich__``
-        and prints that rendering, which can hold secrets.
+        and prints that rendering, which can hold secrets. Textual's stylesheet
+        errors keep their own report: it holds packaged stylesheet source and
+        the reason, and user themes are parsed and refused before they reach
+        the live stylesheet.
         """
         super().panic(
             *(
                 _redacted_traceback(renderable)
                 if isinstance(renderable, BaseException)
+                and not isinstance(renderable, (StylesheetParseError, TokenError))
                 else renderable
                 for renderable in renderables
             )

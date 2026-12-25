@@ -2011,12 +2011,13 @@ class AthenaPageVM(IsolatedComponentVM):
                     discover_preferred=False,
                 )
             else:
-                self._begin_context_change(
+                changed = self._begin_context_change(
                     context.workgroup, "", "", clear_catalogs=False, clear_databases=True
                 )
                 self._selection_store.discard(self._selection_scope, "catalog")
                 self._selection_store.discard(self._selection_scope, "database")
                 await self.query.set_context(self._context)
+                await self._setup_active_view(True, changed)
             return owns_request()
 
         databases = await self._refresh_choices(
@@ -2040,7 +2041,7 @@ class AthenaPageVM(IsolatedComponentVM):
             if databases.rows:
                 await self._select_database(databases.rows[0].ref.database_name)
             else:
-                self._begin_context_change(
+                changed = self._begin_context_change(
                     context.workgroup,
                     context.catalog,
                     "",
@@ -2049,6 +2050,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 )
                 self._selection_store.discard(self._selection_scope, "database")
                 await self.query.set_context(self._context)
+                await self._setup_active_view(True, changed)
             return owns_request()
         return current()
 

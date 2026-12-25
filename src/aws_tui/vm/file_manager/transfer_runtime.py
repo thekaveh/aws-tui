@@ -63,7 +63,9 @@ class OwnedDiskOperations:
         """Run like :meth:`call`, but a failure after a cancellation is not reported.
 
         For calls that save no transfer record: history reads, overwrite restores, endpoint
-        lookups and a history clear, which reports its own failure.
+        lookups and a history clear. A clear reports its own failure only when it was not
+        cancelled; a cancelled clear that then fails leaves the records in place, and the
+        next reload shows them.
         """
         return await self._run(partial(function, *args, **kwargs), report=False)
 

@@ -1572,8 +1572,8 @@ async def test_a_failed_history_call_under_cancellation_does_not_report_a_lost_r
 ) -> None:
     """A cancelled read, restore or clear that then failed set the history save warning.
 
-    Nothing was written, but "Transfer history could not be saved." stayed until a full Clear
-    history.
+    None of these calls saves a transfer record, but "Transfer history could not be saved."
+    stayed until a full Clear history.
     """
     import contextlib
 

@@ -1262,6 +1262,35 @@ async def test_a_context_change_that_stops_early_reloads_the_active_history_or_s
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("view", ["history", "saved"])
+@pytest.mark.parametrize("emptied", ["catalogs", "databases"])
+async def test_a_context_refresh_that_empties_the_context_reloads_the_open_history_or_saved_view(
+    view: str,
+    emptied: str,
+) -> None:
+    """A refresh that finds the selected catalog or database gone also empties History and Saved."""
+    client = PageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    await page.select_view(view)  # type: ignore[arg-type]
+    calls = client.history_calls if view == "history" else client.named_calls
+    assert calls == [("primary", None)]
+
+    if emptied == "catalogs":
+        client.catalogs["primary"] = []
+    else:
+        client.databases[("primary", "AwsDataCatalog")] = []
+    await page.refresh_query_context()
+
+    assert page.context.database == ""
+    assert calls == [("primary", None), ("primary", None)]
+    if view == "history":
+        assert page.history.state is PaneState.IDLE
+    await page.shutdown()
+    page.dispose()
+
+
+@pytest.mark.asyncio
 async def test_catalog_change_invalidates_results_before_new_context_load_finishes() -> None:
     client = PageClient()
     page = make_page_vm(client)

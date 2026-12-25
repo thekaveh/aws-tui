@@ -9,6 +9,8 @@ next to it must be redacted too. The values below are placeholders.
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from aws_tui.app import AwsTuiApp
@@ -56,3 +58,27 @@ async def test_a_fatal_crash_prints_no_secret_from_its_message_or_frame_locals(
     assert _LOCAL_SECRET not in stderr
     assert error_type.__name__ in stderr, "the terminal still names the error"
     assert "[REDACTED]" in stderr
+
+
+class _BrokenCssApp(AwsTuiApp):
+    """A packaged stylesheet with one invalid value, as a developer could ship."""
+
+    CSS = AwsTuiApp.CSS + "\nScreen { color: definitely-not-a-color; }\n"
+
+
+@pytest.mark.asyncio
+async def test_a_packaged_css_error_still_prints_textuals_stylesheet_report(
+    app_context_factory: AppContextBuilder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Stylesheet errors carry stylesheet source, not user data; user themes and
+    # the overlay are parsed and refused before they reach the live stylesheet.
+    app = _BrokenCssApp(app_context_factory())
+    with contextlib.suppress(Exception):
+        async with app.run_test(size=(80, 24)):
+            pass
+
+    stderr = capsys.readouterr().err
+    assert "CSS parsing failed" in stderr
+    assert "definitely-not-a-color" in stderr
+    assert "StylesheetErrors object at" not in stderr
