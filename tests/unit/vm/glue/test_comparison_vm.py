@@ -653,3 +653,47 @@ async def test_empty_database_listing_says_there_are_no_databases(h) -> None:
     await h.vm.load_revision("left", revision)
     assert h.vm.side("left").status_text == "No databases"
     await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure"])
+async def test_another_listing_page_keeps_the_fetched_definition_status(h, outcome) -> None:
+    """A More page after a fetch replaced the status of the unchanged table.
+
+    Success read "Choose a database". Failure read "Refresh failed; showing
+    previous fetch" with an UNREACHABLE state, and the copied summary said so.
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "next"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    client.table_pages.append(([detail(ref()).summary], None))
+    await h.vm.load_revision("left", h.vm.choose_database("left", db.ref))
+    revision = h.vm.choose_table("left", ref())
+    await h.vm.load_revision("left", revision)
+    await h.pin("right", ref("r", "dev"))
+    fetched = h.vm.side("left")
+    assert fetched.status_text == "Fetched"
+    assert fetched.has_more_databases
+    if outcome == "success":
+        client.database_pages.append(([other], None))
+    else:
+        failing = Gate(error=ProviderUnreachableError("offline"))
+        failing.release.set()
+        client.database_pages.append(failing)
+
+    await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert client.calls[-1] == ("databases", "next")
+    assert left.snapshot is fetched.snapshot
+    assert left.state is PaneState.IDLE
+    assert left.status_text == "Fetched"
+    assert "Left freshness: Fetched" in h.vm.summary_text()
+    if outcome == "success":
+        assert left.databases == (db, other)
+        assert left.error_text is None
+    else:
+        assert left.databases == (db,)
+        assert left.error_text is not None
+    await h.vm.shutdown()

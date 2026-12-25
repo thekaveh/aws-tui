@@ -317,6 +317,8 @@ class GlueComparisonVM:
         route: ResolvedSource,
         operation: Callable[[], Coroutine[object, object, T]],
         name: str,
+        *,
+        kept: PaneState | None = None,
     ) -> T | None:
         async def guarded() -> T | None:
             if not self._accept(side, revision, route):
@@ -339,7 +341,7 @@ class GlueComparisonVM:
             raise
         except Exception as exc:
             if self._accept(side, revision, route):
-                self._fail(side, exc, name, revision=revision, route=route)
+                self._fail(side, exc, name, revision=revision, route=route, kept=kept)
             return None
         return result if self._accept(side, revision, route) else None
 
@@ -409,6 +411,9 @@ class GlueComparisonVM:
         if pager.requests >= _MAX_PAGES:
             return
         pager.requests += 1
+        # A listing page does not change a fetched definition, so the side keeps
+        # its state and freshness (the summary reads them) after the page.
+        kept = record.state.state if record.state.snapshot is not None else None
         record.state = replace(
             record.state,
             state=PaneState.LOADING,
@@ -426,6 +431,7 @@ class GlueComparisonVM:
                 route,
                 lambda: route.client.list_databases_page(start_token=pager.token),
                 "list_databases",
+                kept=kept,
             )
         else:
             assert database is not None
@@ -437,6 +443,7 @@ class GlueComparisonVM:
                     database.database_name, start_token=pager.token
                 ),
                 "list_tables",
+                kept=kept,
             )
         if result is None:
             return
@@ -448,6 +455,7 @@ class GlueComparisonVM:
                 f"list_{kind}",
                 revision=revision,
                 route=route,
+                kept=kept,
             )
             return
         existing = record.state.databases if kind == "databases" else record.state.tables
@@ -472,18 +480,20 @@ class GlueComparisonVM:
         if isinstance(token, str):
             pager.seen.add(token)
         pager.token = None if limit else token
-        record.state = replace(
-            record.state,
-            state=PaneState.IDLE if combined else PaneState.EMPTY,
-            error_text=None,
+        error: str | None = None
+        if kept is not None:
+            # A failed refresh keeps its error; an earlier listing error is resolved.
+            state, status = kept, record.state.status_text
+            error = None if kept is PaneState.IDLE else record.state.error_text
+        else:
+            state = PaneState.IDLE if combined else PaneState.EMPTY
             # An empty listing says so; it does not invite a choice that is not there.
-            status_text=(
+            status = (
                 (f"Choose a {'database' if kind == 'databases' else 'table'}")
                 if combined
                 else ("No databases" if kind == "databases" else "No tables")
-            )
-            + ("; listing safety limit reached" if limit else ""),
-        )
+            ) + ("; listing safety limit reached" if limit else "")
+        record.state = replace(record.state, state=state, error_text=error, status_text=status)
         if kind == "databases":
             record.state = replace(
                 record.state,
@@ -525,6 +535,7 @@ class GlueComparisonVM:
         *,
         revision: int | None = None,
         route: ResolvedSource | None = None,
+        kept: PaneState | None = None,
     ) -> None:
         record = self._sides[side]
         revision = record.state.revision if revision is None else revision
@@ -545,15 +556,22 @@ class GlueComparisonVM:
         # Source resolution failures intentionally have no route to validate.
         if route is not None and not self._accept(side, revision, route):
             return
+        if kept is not None:
+            # A listing page failed: the fetched definition and its freshness stand.
+            state, status = kept, record.state.status_text
+        else:
+            status = (
+                "Refresh failed; showing previous fetch"
+                if record.state.snapshot
+                else "Fetch failed"
+            )
         record.state = replace(
             record.state,
             state=state,
             error_text=text,
             databases_loading=False,
             tables_loading=False,
-            status_text="Refresh failed; showing previous fetch"
-            if record.state.snapshot
-            else "Fetch failed",
+            status_text=status,
         )
         self._emit_side(side)
 

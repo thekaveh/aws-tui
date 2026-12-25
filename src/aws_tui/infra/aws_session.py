@@ -282,11 +282,16 @@ def _refreshable_from_cache(payload: dict[str, Any], now: datetime) -> bool:
 def _parse_iso8601(value: str) -> datetime:
     """Parse the SSO cache's ISO-8601 timestamp.
 
-    Botocore writes ``YYYY-MM-DDTHH:MM:SSZ``; ``datetime.fromisoformat`` in
-    3.11+ accepts the trailing ``Z`` but earlier versions don't. We
-    normalize to be safe.
+    The SSO token provider writes ``YYYY-MM-DDTHH:MM:SSZ``. botocore's generic
+    ``JSONFileCache`` writes ``strftime("%Y-%m-%dT%H:%M:%S%Z")``, which ends in
+    ``UTC``, and botocore reads both forms. A trailing ``Z``, ``UTC`` or
+    `` UTC`` therefore means ``+00:00``.
     """
-    normalized = value.replace("Z", "+00:00") if value.endswith("Z") else value
+    normalized = value
+    for suffix in (" UTC", "UTC", "Z"):
+        if value.endswith(suffix):
+            normalized = value.removesuffix(suffix) + "+00:00"
+            break
     dt = datetime.fromisoformat(normalized)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)

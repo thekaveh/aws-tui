@@ -168,7 +168,7 @@ async def test_the_shipped_app_installs_the_guard(app_context_factory) -> None: 
 
     ``run_test`` runs headless and therefore never builds the platform driver,
     so the assertion is on the class the app resolved at construction -- which
-    is what ``App._get_driver`` uses on every non-headless run.
+    is what Textual's ``App._build_driver`` uses on every non-headless run.
     """
     app = AwsTuiApp(app_context_factory(fs=await _seed()))
     async with app.run_test(size=(120, 40)) as pilot:

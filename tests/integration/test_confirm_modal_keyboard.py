@@ -1,7 +1,7 @@
-"""Enter in a ConfirmModal must call action_confirm even though the
-App declares ``Binding('enter', 'descend', priority=True)`` to
-navigate the dual-pane. ``_forward_to_modal`` routes Enter to
-``ModalScreen.action_confirm`` when a modal is on top of the stack.
+"""Enter in a ConfirmModal must reach the modal even though the App binds
+Enter to ``pane.descend`` at priority to navigate the dual-pane. When a modal
+is on top of the stack, ``AwsTuiApp.action_descend`` presses the modal's
+focused ``ModalButton``, or else calls the modal's ``action_commit_focused``.
 """
 
 from __future__ import annotations

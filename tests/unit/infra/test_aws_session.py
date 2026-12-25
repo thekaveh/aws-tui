@@ -228,6 +228,49 @@ class TestProbeTokenAws:
         result = session.probe_token(_aws_conn())
         assert result.state is TokenState.EXPIRED
 
+    @pytest.mark.parametrize("form", ["botocore", "UTC", " UTC"])
+    def test_utc_suffixed_expiry_returns_connected(self, tmp_path: Path, form: str) -> None:
+        """botocore's generic ``JSONFileCache`` writes ``expiresAt`` with ``%Z``.
+
+        That form ends in ``UTC``, not ``Z``, and botocore reads it back with
+        dateutil. The probe raised on it, so a working SSO source was reported
+        as errored.
+        """
+        from botocore.utils import JSONFileCache
+        from dateutil.tz import tzutc
+
+        aws_cfg = tmp_path / ".aws" / "config"
+        sso_session = "company-sso"
+        _write_aws_config_with_sso(aws_cfg, profile="dev", sso_session=sso_session)
+        cache_dir = tmp_path / "sso-cache"
+        cache_file = cache_dir / f"{_sha1(sso_session)}.json"
+        expires = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=1)
+        if form == "botocore":
+            JSONFileCache(working_dir=str(cache_dir))[_sha1(sso_session)] = {
+                "accessToken": "fake-access-token",
+                "expiresAt": expires.astimezone(tzutc()),
+            }
+        else:
+            cache_dir.mkdir(parents=True)
+            cache_file.write_text(
+                json.dumps(
+                    {
+                        "accessToken": "fake-access-token",
+                        "expiresAt": expires.strftime("%Y-%m-%dT%H:%M:%S") + form,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        assert cached["expiresAt"].endswith("UTC")
+
+        result = AwsSession(sso_cache_dir=cache_dir, aws_config_path=aws_cfg).probe_token(
+            _aws_conn()
+        )
+
+        assert result.state is TokenState.CONNECTED
+        assert result.expires_at == expires
+
     def test_percent_in_the_start_url_still_resolves_the_cache_key(self, tmp_path: Path) -> None:
         """A percent-encoded ``sso_start_url`` must not break token discovery.
 

@@ -955,7 +955,7 @@ def _column_statistics_error(response: object) -> ProviderError | None:
     so one uncomputed or Lake-Formation-denied column discarded every other
     column's statistics *and* every remaining batch. The caller now keeps what
     succeeded and raises only when nothing did, matching the degrade-to-warning
-    shape ``_get_crawler_detail`` already uses for partial failures.
+    shape ``_get_crawler_operation`` already uses for partial failures.
     """
     errors = _response_items(response, "Errors")
     if not errors:

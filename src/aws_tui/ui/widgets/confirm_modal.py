@@ -7,9 +7,14 @@ the Textual default Button ships with heavy built-in CSS (ansi colors,
 labels overflow on narrow widths. Static + a small CSS class gives us
 predictable layout + clean theme adoption.
 
-Enter accepts (confirm), Esc cancels. The App-level priority bindings
-for arrows + enter are forwarded to ``action_confirm`` / ``action_cancel``
-from ``AwsTuiApp`` (see ``_forward_to_modal``).
+Enter commits the focused button and Esc cancels. ``AwsTuiApp`` binds Enter,
+Up, Down, Tab and Backspace at priority, so it routes those keys:
+``action_descend`` presses the focused ``ModalButton`` (the press arrives here
+as a ``Click``) or else calls ``action_commit_focused``; Tab and Shift+Tab call
+``focus_next`` / ``focus_previous``; Backspace cancels; and
+``AwsTuiApp._consumed_by_modal`` swallows a key that the modal has no handler
+for, such as Up and Down. Left, Right and Esc reach this screen's own bindings:
+``action_focus_prev`` / ``action_focus_next`` and ``action_cancel``.
 """
 
 from __future__ import annotations

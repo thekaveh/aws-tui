@@ -349,6 +349,101 @@ async def test_disabled_cleanup_failure_offers_retry_without_enable(tmp_path, mo
         hub.dispose()
 
 
+async def test_drafts_keyboard_toggle_keeps_the_focus_on_the_toggle_button(tmp_path):
+    """Enter enables drafts and Enter again disables them, without the mouse.
+
+    The pressed button is disabled while the change runs, and Textual drops the
+    focus from it. Before, the focus did not come back, so the second Enter did
+    nothing and Tab started again from the first control on the screen.
+    """
+    from textual.widgets import Button
+
+    from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+    from aws_tui.ui.widgets.settings.athena_drafts_panel import AthenaDraftsPanel
+    from tests.athena_drafts_helpers import runtime_at
+    from tests.helpers import drain_workers
+
+    drafts, _ = runtime_at(tmp_path, enabled=False)
+    panel = AthenaDraftsPanel(vm=drafts, hub=new_hub())
+
+    class Host(App[None]):
+        def compose(self):
+            yield panel
+
+    app = Host()
+    try:
+        async with app.run_test() as pilot:
+            toggle = panel.query_one("#athena-drafts-toggle", Button)
+            await wait_until(lambda: not toggle.disabled, what="drafts toggle ready")
+            await focus_and_settle(toggle, require_focusable=True)
+            await pilot.press("enter")
+            await wait_until(lambda: drafts.enabled and not panel._pending, what="drafts enabled")
+            await wait_until(lambda: toggle.has_focus, what="focus back on the drafts toggle")
+
+            # Textual ignores Enter on a button during its 0.2 s press animation.
+            await wait_until(lambda: not toggle.has_class("-active"), what="press animation over")
+            await pilot.press("enter")
+            await wait_until(
+                lambda: isinstance(app.screen, ConfirmModal), what="disable confirmation open"
+            )
+            await pilot.press("right", "enter")
+            await wait_until(
+                lambda: not drafts.enabled and not panel._pending, what="drafts disabled"
+            )
+            await wait_until(
+                lambda: toggle.has_focus, what="focus back on the toggle after the confirmation"
+            )
+            await drain_workers(app)
+    finally:
+        await drafts.shutdown()
+        drafts.dispose()
+
+
+async def test_drafts_cleanup_retry_moves_the_focus_to_the_toggle_when_it_hides(
+    tmp_path, monkeypatch
+):
+    """A successful cleanup retry hides its button, so the focus goes to the toggle."""
+    from textual.widgets import Button
+
+    from aws_tui.infra.athena_draft_store import DraftStoreResult
+    from aws_tui.ui.widgets.settings.athena_drafts_panel import AthenaDraftsPanel
+    from tests.athena_drafts_helpers import runtime_at
+    from tests.helpers import drain_workers
+
+    drafts, store = runtime_at(tmp_path)
+    original = store.set_enabled
+    monkeypatch.setattr(
+        store, "set_enabled", lambda enabled: DraftStoreResult(code="io", enabled=False)
+    )
+    assert not await drafts.set_enabled(False)
+    assert drafts.cleanup_required
+    panel = AthenaDraftsPanel(vm=drafts, hub=new_hub())
+
+    class Host(App[None]):
+        def compose(self):
+            yield panel
+
+    app = Host()
+    try:
+        async with app.run_test() as pilot:
+            cleanup = panel.query_one("#athena-drafts-cleanup", Button)
+            toggle = panel.query_one("#athena-drafts-toggle", Button)
+            await wait_until(lambda: cleanup.display, what="cleanup retry shown")
+            monkeypatch.setattr(store, "set_enabled", original)
+            await focus_and_settle(cleanup, require_focusable=True)
+            await pilot.press("enter")
+            await wait_until(
+                lambda: not drafts.cleanup_required and not panel._pending,
+                what="cleanup finished",
+            )
+            await wait_until(lambda: not cleanup.display, what="cleanup retry hidden")
+            await wait_until(lambda: toggle.has_focus, what="focus on the drafts toggle")
+            await drain_workers(app)
+    finally:
+        await drafts.shutdown()
+        drafts.dispose()
+
+
 @pytest.mark.parametrize(
     "removed_id",
     [

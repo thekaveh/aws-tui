@@ -6,10 +6,12 @@ Round-3 directive §9.bis.11: the form's validation state is owned
 by :class:`S3ConnectionFormVM` (composes
 :class:`vmx.FormVM[S3CompatForm]`), not by a private View-side
 helper. The widget consumes the VM's
-``can_submit`` / ``errors`` / ``model`` surface and routes
+``has_errors`` / ``errors`` / ``model`` surface and routes
 ``Input.Changed`` through ``form_vm.set_field`` so the
 validators (field-presence + name-format + URL-format +
 endpoint-IFF-force-path-style cross-field) live in one place.
+The VM's persister is a no-op and its ``submit_command`` is unused:
+the parent panel persists the submitted model.
 """
 
 from __future__ import annotations
@@ -71,8 +73,8 @@ def _validate_endpoint_url(form: S3CompatForm) -> str | None:
 async def _noop_persister(_m: S3CompatForm) -> None:
     """The widget's S3ConnectionFormVM persister is a no-op — the
     actual persistence (config-store write + hub publish) is the
-    parent panel's job. We only use the VM for its validation +
-    can_submit surface."""
+    parent panel's job. We only use the VM for its validation
+    surface."""
     pass
 
 
@@ -129,7 +131,7 @@ class ConnectionFormInline(Widget):
     publicly; consumers see the same ``ConnectionFormSubmitted`` /
     ``ConnectionFormCancelled`` message surface as before. Each
     ``Input.Changed`` calls ``form_vm.set_field``; the save button is
-    gated on ``form_vm.can_submit``.
+    gated on ``form_vm.has_errors``.
     """
 
     DEFAULT_CSS = """
@@ -396,7 +398,7 @@ class ConnectionFormInline(Widget):
         if event.value != event.input.value:
             return
         # Drive the form VM — re-runs all validators and updates
-        # ``errors`` / ``can_submit`` reactively.
+        # ``errors`` / ``has_errors`` reactively.
         self._form_vm.set_field(field, event.value)
         # Per-field error class still applied directly because the
         # focus event for THIS input may have already fired
@@ -463,11 +465,10 @@ class ConnectionFormInline(Widget):
                 break
         if save_btn is None:
             return
-        # The VM's ``can_submit`` reflects "all validators pass" —
-        # under non-strict mode (this widget's choice) the form does
-        # NOT also require is_dirty. Pristine-but-valid stays
-        # enabled, preserving the prior "save always available when
-        # all fields valid" semantics the form had pre-round-3.
+        # Save follows ``has_errors`` alone, so the form does NOT also
+        # require is_dirty. Pristine-but-valid stays enabled,
+        # preserving the prior "save always available when all
+        # fields valid" semantics the form had pre-round-3.
         save_btn.disabled = self._submitting or self._form_vm.has_errors
         for button in self.query(ModalButton):
             if button.button_id == "form-cancel-btn":

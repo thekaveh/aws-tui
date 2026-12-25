@@ -10,8 +10,11 @@ the field invariants the S3-connection edit flow needs:
   Cloudflare R2 use custom endpoints with virtual-hosted addressing.
 
 The inner :class:`vmx.FormVM` is NOT exposed publicly. Consumers (view
-widgets, tests) bind to the ``model``, ``errors``, ``can_submit``,
-``set_field``, and ``submit_command`` facade surface.
+widgets, tests) bind to the facade surface: ``model``, ``errors``,
+``has_errors``, ``can_submit``, ``set_field`` and ``submit_command``.
+``ConnectionFormInline`` gates Save on ``has_errors``, not ``can_submit``.
+It passes a no-op persister and ``strict=False`` and never runs
+``submit_command``: its parent panel persists the submitted model.
 """
 
 from __future__ import annotations
@@ -63,8 +66,10 @@ class S3ConnectionFormVM:
         Initial :class:`S3CompatForm`. Used for both the working model
         AND the snapshot the form's deny path falls back to.
     persister:
-        Async callable invoked when the user approves the form.
-        Raises propagate to ``submit()`` awaiters.
+        Async callable that ``submit_command`` invokes. The command is
+        fire-and-forget, so a persister error does not reach the caller;
+        the inner :class:`vmx.FormVM` sends it on its ``approve_errors``
+        stream, which this facade does not expose.
     strict:
         When True (default), the submit command requires
         ``is_dirty AND not has_errors``. Pass False to allow submitting

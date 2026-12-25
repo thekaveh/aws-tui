@@ -1010,10 +1010,10 @@ async def test_copy_selected_path_is_none_when_the_listing_is_empty() -> None:
 async def test_summary_count_excludes_the_synthetic_parent_link() -> None:
     """``..`` is navigation chrome, not an object in the listing.
 
-    ``_marked_entries`` already filters ``is_parent_link``, so counting it in
-    the object total made the two halves of the same summary line disagree: a
-    three-file subdirectory rendered "4 obj", and an empty subdirectory
-    rendered "1 obj" rather than "empty".
+    ``marked_entries`` (through ``_actionable_entries``) already filters
+    ``is_parent_link``, so counting it in the object total made the two halves
+    of the same summary line disagree: a three-file subdirectory rendered
+    "4 obj", and an empty subdirectory rendered "1 obj" rather than "empty".
     """
     pane = await _make_pane(await _seed_fs())
     try:

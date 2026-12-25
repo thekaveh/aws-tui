@@ -65,7 +65,7 @@ def _build_vm() -> tuple[NavMenuVM, MessageHub[Message]]:
             source="snapshot",
         )
     )
-    # Drive ``selected_id`` to ``"s3"`` so ``_rebuild_options``
+    # Drive ``selected_id`` to ``"s3"`` so ``_rebuild_rows``
     # paints the ``▌`` ribbon on that row — pins the indicator code
     # path.
     vm.switch_service_command.execute("s3")

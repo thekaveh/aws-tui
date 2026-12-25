@@ -5,11 +5,16 @@ from __future__ import annotations
 import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import pytest
-from textual.widgets import OptionList
+from textual.containers import Container
+from textual.widgets import DataTable, OptionList
+from vmx import NULL_DISPATCHER
 
 from aws_tui.app import AwsTuiApp
+from aws_tui.domain.data_catalog import TableFormat
+from aws_tui.infra.connection_resolver import Connection
 from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.services.glue.service import GlueService
 from aws_tui.ui.widgets.context_picker import ContextPicker
@@ -19,6 +24,7 @@ from aws_tui.vm.glue.page_vm import GluePageVM
 from tests.helpers import drain_workers, focus_and_settle, wait_until
 from tests.integration.test_glue_athena_navigation import _wait_for_service_setup
 from tests.unit.vm.glue._fake_glue import InMemoryGlue, seeded_glue
+from tests.unit.vm.glue.test_iceberg_vm import RecordingInspector, _snapshot
 
 
 @asynccontextmanager
@@ -294,3 +300,80 @@ async def test_production_router_honors_glue_view_rebindings_without_old_default
             what="rebound crawler shortcut to activate crawlers",
         )
         assert vm.active_view == "crawlers"
+
+
+@pytest.mark.asyncio
+async def test_arrow_keys_move_the_cursor_of_an_overflowing_iceberg_table(
+    app_context_factory,
+) -> None:  # type: ignore[no-untyped-def]
+    """Up/Down select another snapshot when the metadata table scrolls.
+
+    The App's priority Up/Down binding routes through ``GluePage.move_focused``.
+    A focused DataTable that took the generic scroll branch scrolled its
+    viewport instead of moving its row cursor once the rows overflowed, so the
+    keyboard could not select another snapshot.
+    """
+    ctx = app_context_factory()
+    fake = seeded_glue()
+    ref = fake.tables["analytics"][0].ref
+    fake.table_details[ref] = replace(fake.table_details[ref], table_format=TableFormat.ICEBERG)
+    source = RecordingInspector()
+    source.snapshots = tuple(_snapshot(100 + index, age=index) for index in range(40))
+    vm = GluePageVM(
+        client=fake,
+        iceberg_inspector=source,
+        connection=Connection(
+            name="dev", kind="aws", region="us-east-1", source="test", profile="dev"
+        ),
+        hub=ctx.hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+    await vm.setup()
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await ctx.root_vm.content_host.set_content(vm, service_id="glue", already_prepared=True)
+            host = app.query_one("#content-host", Container)
+            await host.remove_children()
+            await host.mount(
+                GluePage(
+                    vm, hub=ctx.hub, focus_coordinator=ctx.focus_coordinator, id="content-glue-page"
+                )
+            )
+            ctx.root_vm.chrome.hint_legend.set_current_service("glue")
+            await pilot.pause()
+            await pilot.click("#glue-iceberg-tab-snapshots")
+            await drain_workers(app)
+            table = app.query_one("#glue-iceberg-table", DataTable)
+            await wait_until(
+                lambda: table.row_count == 40 and table.max_scroll_y > 0,
+                what="the snapshot table to fill and overflow its viewport",
+            )
+            await focus_and_settle(table)
+            iceberg = vm.catalog.iceberg
+            start = table.cursor_row
+            first = iceberg.snapshots[start].snapshot_id
+            await wait_until(
+                lambda: iceberg.selected_snapshot_id == first,
+                what="the cursor row's snapshot to be selected",
+            )
+
+            await pilot.press("down")
+            await wait_until(
+                lambda: table.cursor_row == start + 1,
+                what="Down to move the snapshot table cursor",
+            )
+            assert iceberg.selected_snapshot_id == iceberg.snapshots[start + 1].snapshot_id
+            assert table.scroll_y == 0
+
+            await pilot.press("up")
+            await wait_until(
+                lambda: table.cursor_row == start,
+                what="Up to move the snapshot table cursor back",
+            )
+            assert iceberg.selected_snapshot_id == first
+    finally:
+        await vm.shutdown()
+        vm.dispose()

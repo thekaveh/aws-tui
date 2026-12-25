@@ -9,6 +9,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.drafts_modal import ask_draft_confirmation
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
@@ -98,15 +99,21 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
         ):
             return
         event.stop()
+        # Disabling the button during the change drops the focus from it.
+        # Remember it, so the keyboard user can press Enter again afterwards.
+        refocus = event.button.id if event.button.has_focus else None
         self._pending = True
         self._refresh()
         cleanup_only = event.button.id == "athena-drafts-cleanup"
         retry_enable = event.button.id == "athena-drafts-retry-enable"
         self._run_lifecycle_worker(
-            lambda: self._toggle(cleanup_only, retry_enable), group="athena-drafts-setting"
+            lambda: self._toggle(cleanup_only, retry_enable, refocus=refocus),
+            group="athena-drafts-setting",
         )
 
-    async def _toggle(self, cleanup_only: bool, retry_enable: bool = False) -> None:
+    async def _toggle(
+        self, cleanup_only: bool, retry_enable: bool = False, *, refocus: str | None = None
+    ) -> None:
         try:
             if retry_enable:
                 await self._vm.set_enabled(True)
@@ -132,3 +139,21 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
             self._pending = False
             if self.is_mounted:
                 self._refresh()
+                self._restore_focus(refocus)
+
+    def _restore_focus(self, button_id: str | None) -> None:
+        # Only when the change dropped the focus: a user who moved it elsewhere,
+        # or opened a dialog over Settings, keeps it there. A successful cleanup
+        # or retry hides its button, so the focus then goes to the toggle.
+        if (
+            button_id is None
+            or not self.is_running
+            or not is_on_active_screen(self)
+            or self.app.focused is not None
+        ):
+            return
+        buttons = [*self.query(f"#{button_id}").results(Button)]
+        if not buttons or not buttons[0].display:
+            buttons = [*self.query("#athena-drafts-toggle").results(Button)]
+        for button in buttons:
+            button.focus()
