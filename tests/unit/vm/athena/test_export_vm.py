@@ -607,6 +607,26 @@ async def test_modal_dismissal_preserves_completed_receipt_and_status(tmp_path):
     assert vm.status_message == "Export saved"
 
 
+async def test_clear_status_forgets_an_earlier_outcome(tmp_path):
+    vm, _, _ = make_vm()
+    vm.cancel()
+    assert vm.status_message == "Export cancelled before publication"
+    changes = []
+    subscription = vm.on_property_changed.subscribe(changes.append)
+    try:
+        vm.clear_status()
+        assert vm.status_message == ""
+        assert changes == ["status_message"]
+        vm.clear_status()
+        assert changes == ["status_message"]
+        review = await vm.prepare(scope="loaded", format="csv", path=tmp_path / "result")
+        assert await vm.run(review) is not None
+        vm.clear_status()
+        assert vm.status_message == ""
+    finally:
+        subscription.dispose()
+
+
 @pytest.mark.parametrize("scope", ["loaded", "complete"])
 @pytest.mark.parametrize("format", ["csv", "json"])
 async def test_normalized_writes_remain_bounded_with_larger_configured_chunks(

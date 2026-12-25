@@ -249,6 +249,20 @@ async def test_the_dialog_opens_with_export_disabled_and_no_replacement_switch(t
         await pilot.press("escape")
 
 
+async def test_a_reopened_dialog_does_not_show_the_earlier_dialogs_status(tmp_path):
+    """The export VM lives with the page, so its last status outlives a dialog."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        await pilot.press("escape")
+        await wait_until(lambda: app.screen is not modal, what="the first dialog to close")
+        assert page.exports.status_message == "Export cancelled before publication"
+        modal = await open_export(app, page, pilot)
+        status = modal.query_one("#athena-export-status", Static)
+        assert page.exports.status_message == ""
+        assert str(status.render()) == ""
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("route", ["enter-in-the-field", "click-review"])
 @pytest.mark.parametrize("destination", ["empty", "missing-parent"])
 async def test_a_refused_review_gives_the_focus_back_to_the_path_field(

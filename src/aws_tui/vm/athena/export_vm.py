@@ -160,6 +160,18 @@ class AthenaExportVM(IsolatedComponentVM):
         self._status_message = message
         self._changed("status_message")
 
+    def clear_status(self) -> None:
+        """Forget the status of an earlier export when a new export starts.
+
+        This VM lives with the page, so without this call the next dialog opens
+        with the last outcome, such as "Export saved" or "Export cancelled before
+        publication", as if it were about the new export. A running export keeps
+        its status.
+        """
+        if self.busy or not self._status_message:
+            return
+        self._set_status_message("")
+
     def _changed(self, *names: str) -> None:
         # A UI observer cannot unwind resource ownership or hide an actual save.
         if not self._closed:

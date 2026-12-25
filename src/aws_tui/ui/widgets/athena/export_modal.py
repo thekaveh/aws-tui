@@ -98,6 +98,8 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                     yield button
 
     def on_mount(self) -> None:
+        # The export VM outlives this dialog; its last status is about an earlier one.
+        self._vm.clear_status()
         self._sub = self._page.on_property_changed.subscribe(self._on_page_changed)
         self._export_sub = self._vm.on_property_changed.subscribe(self._on_page_changed)
         # Not _refresh: Textual reports the dialog as mounted only after on_mount
