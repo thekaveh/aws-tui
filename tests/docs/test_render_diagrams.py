@@ -20,9 +20,14 @@ from scripts.docs.render_diagrams import (
 )
 
 _SVG_NS = "http://www.w3.org/2000/svg"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Relative to a repository root, so a test can rebuild the layout under tmp_path.
 _FONT_DIR = Path("assets") / "fonts" / "fira-code"
 _REGULAR_FONT = _FONT_DIR / "FiraCode-Regular.ttf"
 _BOLD_FONT = _FONT_DIR / "FiraCode-Bold.ttf"
+# The vendored fonts themselves, independent of the working directory.
+_REPO_REGULAR_FONT = REPO_ROOT / _REGULAR_FONT
+_REPO_BOLD_FONT = REPO_ROOT / _BOLD_FONT
 
 
 def _png_bytes(image: Image.Image) -> bytes:
@@ -359,7 +364,7 @@ def test_architecture_diagram_is_landscape_and_current():
 
 
 def test_operations_flow_assigns_transfer_journal_to_dual_pane() -> None:
-    master = Path("docs/diagrams/operations-flow.html").read_text(encoding="utf-8")
+    master = (REPO_ROOT / "docs/diagrams/operations-flow.html").read_text(encoding="utf-8")
 
     assert 'data-owner="DualPaneVM" data-target="TransferJournal"' in master
     assert 'd="M180 215V270H1230V215"' in master
@@ -369,7 +374,7 @@ def test_operations_flow_assigns_transfer_journal_to_dual_pane() -> None:
 @pytest.mark.parametrize("diagram", ["architecture", "operations-flow"])
 def test_provider_routes_are_visible_and_explain_optional_peek(diagram: str) -> None:
     """A hidden SVG description alone cannot repair the incomplete figures."""
-    master = Path(f"docs/diagrams/{diagram}.html").read_text(encoding="utf-8")
+    master = (REPO_ROOT / f"docs/diagrams/{diagram}.html").read_text(encoding="utf-8")
     root = ET.fromstring(extract_svg(master))
     namespace = "{http://www.w3.org/2000/svg}"
     visible = " ".join(" ".join(node.itertext()) for node in root.iter(f"{namespace}text"))
@@ -386,7 +391,9 @@ def test_provider_routes_are_visible_and_explain_optional_peek(diagram: str) -> 
 
 def _outline(body: str) -> ET.Element:
     svg = f"<svg xmlns='{_SVG_NS}' viewBox='0 0 400 100'>{body}</svg>"
-    return ET.fromstring(outline_text(svg, regular_font=_REGULAR_FONT, bold_font=_BOLD_FONT))
+    return ET.fromstring(
+        outline_text(svg, regular_font=_REPO_REGULAR_FONT, bold_font=_REPO_BOLD_FONT)
+    )
 
 
 def _outline_paths(body: str) -> list[str]:
@@ -411,7 +418,7 @@ def test_outline_text_replaces_text_with_glyph_paths_that_keep_inherited_paint()
 def test_outline_text_places_glyphs_by_text_anchor() -> None:
     from fontTools.ttLib import TTFont
 
-    font = TTFont(_REGULAR_FONT)
+    font = TTFont(_REPO_REGULAR_FONT)
     cmap = font.getBestCmap()
     advance_total = sum(font["hmtx"].metrics[cmap[ord(character)]][0] for character in "Hello")
     width = advance_total * (10 / font["head"].unitsPerEm)
@@ -440,8 +447,8 @@ def test_outline_text_inherits_text_properties_from_groups() -> None:
     from_root = outline_text(
         f"<svg xmlns='{_SVG_NS}' font-size='20' font-weight='700' text-anchor='middle'>"
         "<text x='50' y='40'>Ab</text></svg>",
-        regular_font=_REGULAR_FONT,
-        bold_font=_BOLD_FONT,
+        regular_font=_REPO_REGULAR_FONT,
+        bold_font=_REPO_BOLD_FONT,
     )
     assert [
         path.attrib["d"] for path in ET.fromstring(from_root).iter(f"{{{_SVG_NS}}}path")
@@ -490,7 +497,7 @@ def test_outline_text_refuses_text_it_cannot_reproduce(body: str, message: str) 
 
 
 def test_every_diagram_outlines_all_of_its_text() -> None:
-    root = Path.cwd()
+    root = REPO_ROOT
     manifest = load_manifest(root / "docs" / "manifest.yaml", root)
     assert manifest.diagrams
     for diagram in manifest.diagrams:
@@ -531,7 +538,7 @@ def test_rendered_png_never_asks_the_system_for_a_font(tmp_path, monkeypatch) ->
     font_dir = tmp_path / _FONT_DIR
     font_dir.mkdir(parents=True)
     for font in (_REGULAR_FONT, _BOLD_FONT):
-        (font_dir / font.name).write_bytes((Path.cwd() / font).read_bytes())
+        (font_dir / font.name).write_bytes((REPO_ROOT / font).read_bytes())
     (tmp_path / "docs" / "diagrams").mkdir(parents=True)
     (tmp_path / "docs" / "diagrams" / "d.html").write_text(master, encoding="utf-8")
     manifest = parse_manifest(

@@ -16,13 +16,15 @@ pytestmark = pytest.mark.skipif(
     reason="cut-changelog.sh is a POSIX bash script; not applicable on Windows",
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
 
 def _repo_with_changelog(tmp_path: Path, lines: list[str]) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     (repo / "scripts").mkdir()
-    shutil.copy2("scripts/cut-changelog.sh", repo / "scripts" / "cut-changelog.sh")
+    shutil.copy2(REPO_ROOT / "scripts" / "cut-changelog.sh", repo / "scripts" / "cut-changelog.sh")
     (repo / "CHANGELOG.md").write_text("\n".join(lines), encoding="utf-8")
     return repo
 

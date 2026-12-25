@@ -8,6 +8,8 @@ def _dispose(ctx: AppContext) -> None:
     ctx.table_clipboard_vm.dispose()
     ctx.focus_coordinator.dispose()
     ctx.root_vm.dispose()
+    # The sink captures the stdlib ``aws_tui`` logger until it is closed.
+    ctx.log_sink.close()
 
 
 def test_build_app_context_wires_a_native_clipboard(tmp_path) -> None:

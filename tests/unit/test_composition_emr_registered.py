@@ -14,3 +14,4 @@ def test_all_builtin_services_are_registered_in_navigation_order(tmp_path: Path)
         assert ids == ["s3", "emr-serverless", "glue", "athena"]
     finally:
         ctx.root_vm.dispose()
+        ctx.log_sink.close()

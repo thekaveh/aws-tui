@@ -166,13 +166,6 @@ def test_athena_all_theme_narrow_snapshot(
     )
 
 
-def test_athena_query_narrow_snapshot(snap_compare) -> None:
-    assert snap_compare(
-        AthenaPageApp(theme="carbon", fixture="empty-query"),
-        terminal_size=NARROW,
-    )
-
-
 def test_athena_open_context_picker_snapshot(snap_compare) -> None:
     app = AthenaPageApp(
         theme="carbon",
@@ -255,14 +248,6 @@ def test_athena_picker_and_legend_snapshot_content_guards() -> None:
     assert "quit" in narrow
 
 
-def test_athena_query_narrow_snapshot_content_guard() -> None:
-    raw = _named_snapshot("test_athena_query_narrow_snapshot")
-    assert "AWS&#160;context" not in raw
-    assert "query&#160;controls" in raw
-    assert "query&#160;editor" in raw
-    assert raw.index("query&#160;controls") < raw.index("query&#160;editor")
-
-
 @pytest.mark.parametrize("theme", THEMES)
 def test_athena_narrow_snapshot_content_guards(theme: str) -> None:
     empty = _narrow_snapshot("empty-query", theme)
@@ -271,6 +256,7 @@ def test_athena_narrow_snapshot_content_guards(theme: str) -> None:
     missing = _narrow_snapshot("missing-result-config", theme)
 
     assert "analytics-prod·us-west-2" in empty
+    assert "AWS&#160;context" not in empty
     assert "query&#160;controls" in empty
     assert "query&#160;editor" in empty
     assert empty.index("query&#160;controls") < empty.index("query&#160;editor")

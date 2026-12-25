@@ -15,9 +15,11 @@ from aws_tui.vm.settings.s3_connections_vm import S3ConnectionsVM
 from aws_tui.vm.settings.settings_vm import SettingsVM
 from tests.helpers import focus_and_settle, new_hub, wait_for_queued_callbacks, wait_until
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def test_settings_view_does_not_import_textual_private_widgets() -> None:
-    source = Path("src/aws_tui/ui/widgets/settings_view.py").read_text(encoding="utf-8")
+    source = (REPO_ROOT / "src/aws_tui/ui/widgets/settings_view.py").read_text(encoding="utf-8")
 
     assert "textual.widgets._collapsible" not in source
 

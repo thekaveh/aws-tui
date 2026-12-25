@@ -18,10 +18,12 @@ def test_app_context_unreachable_connections_defaults_empty(tmp_path) -> None:
         ctx.unreachable_connections.discard(("s3-compatible", "minio-local"))
         assert ctx.unreachable_connections == set()
     finally:
-        # Best-effort teardown — AppContext doesn't own dispose, but
-        # we tear down the VMs we know about to avoid leaked subscriptions.
+        # Best-effort teardown: tear down the VMs we know about to avoid
+        # leaked subscriptions, and close the sink so the stdlib ``aws_tui``
+        # logger is released for later tests.
         ctx.transfers_vm.dispose()
         ctx.confirm_vm.dispose()
         ctx.quick_look_vm.dispose()
         ctx.command_palette_vm.dispose()
         ctx.root_vm.dispose()
+        ctx.log_sink.close()

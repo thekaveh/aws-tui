@@ -18,6 +18,7 @@ def test_build_app_context_constructs_app_lifetime_table_clipboard(tmp_path) -> 
         ctx.table_clipboard_vm.dispose()
         ctx.focus_coordinator.dispose()
         ctx.root_vm.dispose()
+        ctx.log_sink.close()
 
 
 def test_direct_app_context_fallback_constructs_table_clipboard(tmp_path) -> None:
@@ -53,3 +54,4 @@ def test_direct_app_context_fallback_constructs_table_clipboard(tmp_path) -> Non
         built.table_clipboard_vm.dispose()
         built.focus_coordinator.dispose()
         built.root_vm.dispose()
+        built.log_sink.close()
