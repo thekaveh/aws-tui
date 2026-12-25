@@ -19,7 +19,7 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.theme_picker_modal import ThemePickerModal
 from aws_tui.vm.messages import ThemeChangedMessage
-from tests.helpers import wait_for_queued_callbacks, wait_until
+from tests.helpers import drain_workers, wait_for_queued_callbacks, wait_until
 from tests.integration.conftest import AppContextBuilder
 
 
@@ -254,6 +254,73 @@ async def test_invalid_custom_theme_keeps_previous_theme_and_app_usable(
             assert ctx.initial_theme == ThemeStore.BUILTIN_NAMES[0]
     finally:
         subscription.dispose()
+
+
+@pytest.mark.asyncio
+async def test_custom_theme_with_an_invalid_palette_value_is_refused_and_new_folder_opens(
+    app_context_factory: AppContextBuilder,
+    tmp_path: Path,
+) -> None:
+    """A custom theme that gives ``$border`` an invalid value fails its preview.
+
+    The theme's own rules parse, but the ``DEFAULT_CSS`` of a widget that mounts
+    later (the Input of the New folder dialog) takes the invalid value. The
+    preview must be refused before that CSS reaches a mount.
+    """
+    from aws_tui.ui.widgets.file_operation_modals import FileNameModal
+
+    user_themes = tmp_path / "themes"
+    user_themes.mkdir()
+    (user_themes / "broken.tcss").write_text(
+        ThemeStore().load_builtin(ThemeStore.DEFAULT_NAME) + "\n$border: c26-not-a-colour;\n",
+        encoding="utf-8",
+    )
+    ctx = app_context_factory()
+    ctx.theme_store = ThemeStore(
+        user_themes_dir=user_themes,
+        user_overlay=tmp_path / "theme.tcss",
+    )
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("t")
+        await wait_until(
+            lambda: isinstance(app.screen, ThemePickerModal),
+            what="t to open the theme picker",
+        )
+        last_builtin = len(ThemeStore.BUILTIN_NAMES) - 1
+        for _ in range(last_builtin):
+            await pilot.press("down")
+        await wait_until(
+            lambda: ctx.initial_theme == ThemeStore.BUILTIN_NAMES[-1],
+            what="the cursor to preview the last built-in theme",
+        )
+        previous_source = app.stylesheet.source[app._THEME_SOURCE_KEY].content
+
+        await pilot.press("down")
+        await wait_until(
+            lambda: any(
+                toast.model.id == "theme-switch-failed-broken"
+                for toast in ctx.root_vm.chrome.toast_stack.toasts
+            ),
+            what="the preview of the custom theme to be refused",
+        )
+        assert ctx.initial_theme == ThemeStore.BUILTIN_NAMES[-1]
+        assert app.stylesheet.source[app._THEME_SOURCE_KEY].content == previous_source
+
+        await pilot.press("escape")
+        await wait_until(
+            lambda: not isinstance(app.screen, ThemePickerModal),
+            what="Escape to close the picker",
+        )
+        await drain_workers(app)
+        await pilot.press("n")
+        await wait_until(
+            lambda: isinstance(app.screen, FileNameModal),
+            what="n to open the New folder dialog",
+        )
+        assert app.return_code is None
+        assert app._crash_report is None
 
 
 @pytest.mark.asyncio

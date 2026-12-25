@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property, partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import reactivex as rx
@@ -41,8 +42,10 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingsMap, BindingType
 from textual.containers import Container, Horizontal
 from textual.css.errors import StylesheetError
-from textual.css.stylesheet import StylesheetParseError
+from textual.css.stylesheet import Stylesheet, StylesheetParseError
 from textual.css.tokenizer import TokenError
+from textual.css.types import CSSLocation
+from textual.dom import DOMNode
 from textual.driver import Driver
 from textual.screen import Screen
 from textual.widget import Widget
@@ -309,6 +312,61 @@ class _S3HandoffStageError(Exception):
 class _ThemeApplyFailure:
     stage: str
     error: Exception
+
+
+_DefaultCssSource = tuple[CSSLocation, str, int, str]
+_WIDGET_DEFAULT_CSS: weakref.WeakKeyDictionary[type[Widget], tuple[_DefaultCssSource, ...]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _widget_default_css(widget_class: type[Widget]) -> tuple[_DefaultCssSource, ...]:
+    """Return the ``DEFAULT_CSS`` sources that Textual adds when the class mounts.
+
+    ``DOMNode._get_default_css`` reads only ``_node_bases``, so it runs here
+    without an instance and gives each source Textual's location, tie breaker
+    and scope. A class's sources do not change, so they are read once.
+    """
+    sources = _WIDGET_DEFAULT_CSS.get(widget_class)
+    if sources is None:
+        node = SimpleNamespace(_node_bases=widget_class._css_bases(widget_class))
+        sources = tuple(DOMNode._get_default_css(cast(DOMNode, node)))
+        _WIDGET_DEFAULT_CSS[widget_class] = sources
+    return sources
+
+
+def _parse_with_widget_default_css(candidate: Stylesheet) -> None:
+    """Parse ``candidate`` together with the default CSS of every loaded widget.
+
+    Textual parses a widget class's ``DEFAULT_CSS`` only when the class first
+    mounts, and that CSS takes a theme's value of a Textual palette name such
+    as ``$border``. A throwaway copy holds the candidate's sources in their
+    order and then that CSS, as a later mount adds it. So this parse also
+    checks the candidate, and a loaded class cannot fail at a later mount on a
+    value that it accepted. The candidate keeps its own sources.
+
+    Raises:
+        StylesheetError: If the candidate or a widget's default CSS is invalid.
+        TokenError: If the CSS cannot be tokenized.
+    """
+    probe = candidate.copy()
+    pending: list[type[Widget]] = [Widget]
+    seen: set[type[Widget]] = set()
+    while pending:
+        widget_class = pending.pop()
+        if widget_class in seen:
+            continue
+        seen.add(widget_class)
+        pending.extend(widget_class.__subclasses__())
+        for read_from, css, tie_breaker, scope in _widget_default_css(widget_class):
+            probe.add_source(
+                css,
+                read_from=read_from,
+                is_default_css=True,
+                tie_breaker=tie_breaker,
+                scope=scope,
+            )
+    probe.parse()
 
 
 _SOURCE_SERVICE_IDS = frozenset({"s3", "emr-serverless", "glue", "athena"})
@@ -7999,7 +8057,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         candidate.set_variables(self.get_css_variables())
         candidate.add_source(theme_css, read_from=self._THEME_SOURCE_KEY)
         try:
-            candidate.parse()
+            _parse_with_widget_default_css(candidate)
         except (StylesheetError, TokenError) as exc:
             return _ThemeApplyFailure("validate", exc)
 
@@ -10105,8 +10163,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         Textual 8.2.8 panics with an unhandled exception that has ``__rich__``
         and prints that rendering, which can hold secrets. Textual's stylesheet
         errors keep their own report: it holds packaged stylesheet source and
-        the reason, and user themes are parsed and refused before they reach
-        the live stylesheet.
+        the invalid CSS values. A value can come from a custom theme or the
+        ``theme.tcss`` overlay, which is CSS that the user writes, not
+        credentials.
         """
         super().panic(
             *(

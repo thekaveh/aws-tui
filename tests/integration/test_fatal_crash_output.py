@@ -71,8 +71,9 @@ async def test_a_packaged_css_error_still_prints_textuals_stylesheet_report(
     app_context_factory: AppContextBuilder,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # Stylesheet errors carry stylesheet source, not user data; user themes and
-    # the overlay are parsed and refused before they reach the live stylesheet.
+    # The report holds packaged stylesheet source and the invalid CSS values. A
+    # value can come from a custom theme or the overlay: CSS that the user
+    # writes, not credentials. So the report prints without redaction.
     app = _BrokenCssApp(app_context_factory())
     with contextlib.suppress(Exception):
         async with app.run_test(size=(80, 24)):
