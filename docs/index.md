@@ -58,3 +58,9 @@ Use [Configuration](configuration.md) for settings and file locations,
 For implementation and extension, read [Architecture](architecture.md) and
 [Adding a service](adding-a-service.md). The [Contract ledger](contract-ledger.md)
 records the external API and dependency contracts used by the project.
+
+## 5. Get help
+
+Report bugs and request features in the issue tracker of the thekaveh/aws-tui
+GitHub repository. Report a vulnerability privately, as the
+[Security policy](../SECURITY.md) describes, not in a public issue.

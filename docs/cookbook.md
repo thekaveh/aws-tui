@@ -363,7 +363,8 @@ stylesheet instantly without a restart:
 
 - Press `t` to open the theme picker modal, arrow to the theme you
   want, hit Enter.
-- Press `Shift+T` (`T`) to cycle straight to the next theme without the modal. This is handy when you just want to flip carbon ↔ voidline.
+- Press `Shift+T` (`T`) to cycle straight to the next theme without the modal. Each press moves to the next of the ten built-in themes, in the order in
+  [Selecting a theme](theming.md#2-selecting-a-theme), and wraps from `gruvbox-dark` back to `carbon`. Custom themes are not in the cycle; open them with `t`.
 
 The command palette has two working global theme commands. `:` then **Theme picker** opens the same picker as `t`. `:` then **Cycle theme** has the same effect as `Shift+T`. Per-theme dynamic entries such as
 `theme switch ▸ voidline` remain deferred and are not registered, so use
@@ -865,6 +866,11 @@ A standalone `VALUES` root is
 rejected; it becomes allowed only below a `SELECT` or a root set operation. Nested DDL, DML, commands, `INTO`, locks, analysis, execution, or transaction
 nodes are rejected.
 
+A table function in `FROM` or `JOIN` is rejected, for example `TABLE(...)`,
+`sequence(1, 3)` or `explode(...)`. The policy cannot check the text that such
+a function runs. `UNNEST` stays allowed. A `LATERAL` target must be a subquery
+or `UNNEST`; every other `LATERAL` target is rejected.
+
 **SHOW**
 
 These are the complete accepted forms. A `catalog`, `database`, and `table` may
@@ -947,6 +953,7 @@ Rejected examples (one statement per line):
 ```sql
 VALUES (1), (2)
 SELECT 1; SELECT 2
+SELECT * FROM TABLE(sequence(1, 3))
 SHOW CREATE TABLE analytics.orders
 SHOW COLUMNS
 SHOW TABLES IN analytics LIKE 'orders*'
@@ -1017,8 +1024,11 @@ and result-access-denied history scenarios, plus one named query and one prepare
 statement. The successful `q-dev-succeeded` artifact opens at
 `s3://athena-results/dev/q-dev-succeeded.csv`. `demo-prod` has different
 workgroup, catalog, database, history, saved SQL, and a result artifact under
-`s3://athena-results/prod/`; `demo-shared` returns a scoped Athena access-denied
-state. All of this is in-memory and resets on launch.
+`s3://athena-results/prod/`. `demo-shared` lists a DISABLED `shared-retired`
+workgroup, where Run fails closed, and an enabled `shared-insights` workgroup,
+where queries run. Press `Shift+W` and choose `shared-insights`. The demo-shared
+access-denied state is in Glue Crawlers, not in Athena. All of this is
+in-memory and resets on launch.
 
 - **Athena access is forbidden.** Verify the selected AWS profile, the Athena
   actions above, and the Lake Formation grants. The failure stays scoped to
@@ -1215,8 +1225,9 @@ Launch `aws-tui --demo` and follow this no-network path:
    execution.
 4. Press `Ctrl+Enter`, inspect the two profile-specific result rows, then open
    the generated CSV in S3.
-5. Use `Shift+S` to compare the disjoint `demo-prod` data and the scoped
-   `demo-shared` access state.
+5. Use `Shift+S` to compare the disjoint `demo-prod` data. On `demo-shared`,
+   Glue Crawlers (`3`) shows a scoped access-denied state, and Athena queries
+   run on the `shared-insights` workgroup.
 
 Current scope is read-only operational visibility. aws-tui does not create, alter, optimize, expire, rollback, branch, tag, or delete Iceberg resources. It does not create/edit/delete Glue or Athena resources or infer a write workflow from metadata. Large metadata tables remain bounded by the
 limits above, so the UI is an operational inspection surface rather than a

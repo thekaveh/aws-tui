@@ -418,9 +418,15 @@ The setup actions, form, and rail choices are reachable by keyboard at 120×40. 
 
 ## 8. Transfer history and interrupted journals
 aws-tui writes a durable JSONL `begin` record under
-`<cache-dir>/transfers/<id>.jsonl` while each transfer is active. Terminal
-operations save a durable history summary before removing their active journal.
-Startup scans current-schema interrupted journals in a background worker and shows their outcomes as unknown in Recovery. Legacy diagnostic streams are excluded from History and Recovery. Automatic replay and multipart resume,
+`<cache-dir>/transfers/<id>.jsonl` while each transfer is active. A copy, move,
+delete or History retry with verified connections saves a durable history
+summary before it removes its active journal. Startup scans the current-schema
+interrupted journals of these operations in a background worker and shows their
+outcomes as unknown in Recovery. Historical-version transfers, folder uploads
+and syncs keep only the diagnostic journal. They save no summary and do not
+appear in History or Recovery; see
+[What gets saved](cookbook.md#41-what-gets-saved).
+Legacy diagnostic streams are excluded from History and Recovery. Automatic replay and multipart resume,
 including persisted upload IDs, remain unsupported; see the
 [cookbook](cookbook.md#4-inspect-transfer-history-and-recovery-after-a-restart) for
 inspection and cleanup.

@@ -138,7 +138,9 @@ newlines. **buffer capped** identifies discarded loaded data. Existing S3
 limits remain 100 MiB compressed, 5,000 matched lines, and five cached reads.
 
 `Ctrl+Alt+L` or the pane's **Start follow** control explicitly starts follow for
-CloudWatch. **Stop follow** remains available during a pending read. Follow
+CloudWatch. `Ctrl+Alt+L` needs a terminal that reports it; see
+[Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+The **Start follow** control works in every terminal. **Stop follow** remains available during a pending read. Follow
 waits two seconds after each completed read, with no overlapping polls. Each
 poll rereads the last 60 seconds of event time. Every 15th poll also rereads
 the last five minutes, for events that CloudWatch stores some time after their
@@ -178,6 +180,9 @@ Select a run from a Spark or Hive application. Press `U` (`Shift+U`) for
 **Open EMR dashboard**, or `Alt+U` for **Copy EMR dashboard link**.
 Both actions open the same review dialog, with the requested action focused.
 Help and the command palette show these actions and their configured shortcuts.
+On macOS, `Alt+U` needs the Option key to send Meta; see
+[Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+The command palette works in every terminal.
 They are remappable as `emr.dashboard.open` and `emr.dashboard.copy`.
 
 Review the connection, profile, region, application and run before delivery.

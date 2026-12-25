@@ -115,6 +115,19 @@ needs a `construct → destruct → dispose` surface.
       this source; reopen it to retry."
     - `AwsTuiApp.focus_active_service_pane` in `app.py`. Without a branch,
       Enter on the service's rail row does not focus the page's default pane.
+    - The key and focus routes in `app.py`. Up, Down, Enter, Tab, Shift+Tab
+      and Backspace are App priority bindings, so the page's widgets never
+      receive these keys. `AwsTuiApp` forwards them by page type to the
+      Glue, Athena or EMR page, or to the dual pane. A page outside these
+      types needs a branch in `_move_cursor` (Up and Down), `action_descend`
+      (Enter) and `_cycle_focus` (Tab and Shift+Tab). If the page adds focus
+      slots, it also needs a branch in `_project_focus_slot`.
+    - Optional, when the page uses these keys: `action_ascend` (Backspace),
+      `action_refresh` (`r`), and `action_modal_left_or_ascend` and
+      `action_modal_right` (Left and Right). The palette and hint routes
+      `_readiness_disabled`, `_discovery_can_descend`,
+      `_discovery_origin_owned` and `on_descendant_focus` also match pages by
+      type; add a branch when the page has its own action readiness.
     - Optional: `_prepare` in `overview_navigation.py`, for a service with
       scoped-overview entries. Without a branch, its entries are unavailable.
 

@@ -47,8 +47,12 @@ That state remains visible after refresh or navigation rollback.
 ## 2. Author SQL and use local files
 
 The **SQL** menu on Query provides completion, formatting, local files, and local snippets.
-Press `Alt+E` to open it, or use the command palette.
+Press `Alt+E` or choose the **SQL** button to open it, or use the command palette.
 These actions edit SQL without submitting a query. Run still applies the read-only policy before execution.
+
+`Ctrl+Space`, the `Ctrl+Alt` shortcuts and, on macOS, `Alt+E` need a terminal
+that reports them; see [Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+The **SQL** button and the command palette work in every terminal.
 
 <a id="81-complete-and-format-sql" name="81-complete-and-format-sql"></a>
 
@@ -74,7 +78,7 @@ Completion, formatting, and snippet insertion support editor undo.
 
 Use `Ctrl+Alt+O` to open a local UTF-8 `.sql` file.
 Use `Ctrl+Alt+S` to save it, or `Ctrl+Alt+Shift+S` to choose another path.
-The SQL menu provides the same commands when your terminal does not transmit these shortcuts.
+The SQL menu provides the same commands when your terminal does not report these shortcuts.
 Files must be regular files, at most 1 MiB; symbolic links are refused.
 
 The editor shows the filename or **Untitled**, plus a modified marker.
@@ -117,11 +121,12 @@ The limit remains visible after refresh or navigation rollback.
 
 ## 3. Read-only execution policy
 
-`Ctrl+Enter` dispatches exactly one statement only after the local SQLGlot
+`Ctrl+Enter` or the Run button (`▶`) dispatches exactly one statement only after the local SQLGlot
 Athena-dialect policy accepts it. The allowlist covers bounded read forms such
 as `SELECT`, approved set operations, selected `SHOW` and `DESCRIBE` forms, and
-safe `EXPLAIN`. DDL, DML, unload, call, transaction, analysis, and multiple
-statements fail closed before `StartQueryExecution`.
+safe `EXPLAIN`. DDL, DML, unload, call, transaction, analysis, table functions
+in `FROM`, `JOIN` or `LATERAL`, and multiple statements fail closed before
+`StartQueryExecution`.
 
 The complete grammar and examples are maintained in the
 [Cookbook](../cookbook.md#63-exact-read-only-sql-grammar). IAM, Lake
@@ -199,7 +204,8 @@ or options starts a new intent. Explicit cancellation retires that intent.
 On Results, arrow keys select individual cells. Press Enter or click the current cell to select it. This includes the first cell or a result containing only one cell.
 
 `Alt+Enter` opens the complete
-original value in a read-only, scrollable inspector. Escape or Close returns
+original value in a read-only, scrollable inspector. If your terminal sends
+`Alt+Enter` as `Enter`, choose **Inspect Athena cell** in the command palette. Escape or Close returns
 to the same original row and column when that execution and cell remain
 available. Null and empty strings have explicit status. Enter in the inspector
 does not execute SQL.
@@ -357,5 +363,6 @@ It also describes parsing, paging and execution ownership.
 The [Contract ledger](../contract-ledger.md) records locked SDK request shapes and SQL policy compatibility.
 Contributors can use the [testing guide](../architecture.md#5-testing-pyramid) for verification workflows.
 
-Demo mode supplies synthetic workgroups, query states, results, saved SQL, managed output, customer-S3 artifacts and scoped denial.
+Demo mode supplies synthetic workgroups, query states, results, saved SQL and customer-S3 artifacts.
+Its scoped denial is the result-access-denied execution `q-dev-access-denied` on `demo-dev`.
 It sends no AWS requests. Local SQL file and snippet actions still use your filesystem.

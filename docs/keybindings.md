@@ -4,9 +4,14 @@ Use the default shortcuts below or customize them in
 `<config-dir>/config.toml`. Only actions with registered handlers receive live
 bindings.
 
-The cross-platform defaults avoid F-keys and terminal-specific command
-modifiers. They are letter-driven, with the command palette (`:` or `Ctrl+K`)
-as the universal escape hatch.
+Letters and named keys work in every terminal. Some shortcuts combine Ctrl or
+Alt with Enter, Space or a second modifier, for example `Ctrl+Enter`,
+`Ctrl+Space`, `Alt+Enter` and `Ctrl+Alt+F`. They need a terminal that reports
+them through the kitty keyboard protocol. On macOS, `Alt` shortcuts also need
+the Option key to send Meta. See
+[Keyboard shortcuts and terminal input](platforms.md#11-keyboard-shortcuts-and-terminal-input).
+Every action stays available from the command palette (`:` or `Ctrl+K`). For
+SQL, the **SQL** menu and the Run button (`▶`) also work.
 
 ## 1. Default bindings
 
@@ -64,8 +69,8 @@ explicit meaning.
 | Fuzzy find | `Ctrl+P` | Find and select a loaded entry |
 | Filter pane | `/` | Edit the loaded name filter live |
 | Command palette | `:` / `Ctrl+K` | Opens the fuzzy app-command palette |
-| Workspaces and bookmarks | Unbound | Choose from the command palette; Up/Down move the list highlight, also from the name field; Tab selects Save/Open/Rename/Delete, Enter applies, Esc closes |
-| Scoped overview | Unbound | Watch selected jobs, queries, crawlers and session transfers; refresh manually and open an existing detail view |
+| Workspaces and bookmarks | `:` / `Ctrl+K`, then **Workspaces and bookmarks** | `app.workspaces` is palette only and cannot have a key ([§3](#3-action-ids)). Up/Down move the list highlight, also from the name field; Tab selects Save/Open/Rename/Delete, Enter applies, Esc closes |
+| Scoped overview | `:` / `Ctrl+K`, then **Scoped overview** | `app.overview` is palette only and cannot have a key ([§3](#3-action-ids)). Watch selected jobs, queries, crawlers and session transfers; refresh manually and open an existing detail view |
 | Theme picker (modal) | `t` | |
 | Cycle to next theme (no modal) | `Shift+T` (`T`) | |
 | Help overlay | `?` | |
@@ -148,7 +153,10 @@ first.
 | Scroll log lines up / down | `↑` `↓` (also `k` / `j`) | Navigate the loaded log line view (when RIGHT-logs pane is focused). |
 
 Both dashboard actions appear in Help and the command palette with their resolved
-shortcuts. See [dashboard review and delivery](services/emr-serverless.md#23-open-or-copy-a-dashboard-link)
+shortcuts. `Alt+U` and `Ctrl+Alt+L` need terminal support; see
+[Keyboard shortcuts and terminal input](platforms.md#11-keyboard-shortcuts-and-terminal-input).
+In every terminal, the command palette gives both dashboard actions, and the
+logs pane's **Start follow** control starts follow. See [dashboard review and delivery](services/emr-serverless.md#23-open-or-copy-a-dashboard-link)
 for attempts, system profile logs, expiry, permissions and clipboard outcomes.
 
 > **Right-pane refresh note:** `r` refreshes the currently focused
@@ -259,7 +267,11 @@ command palette. See [loaded result semantics](services/athena.md#5-inspect-and-
 for JSON encoding, paging scope, reset behavior, and clipboard limitations.
 
 SQL authoring actions also appear in Help and the command palette with configured keys.
-Use the SQL menu if your terminal cannot distinguish a shortcut.
+`Ctrl+Enter`, `Ctrl+Space`, `Alt+Enter`, the `Ctrl+Alt` shortcuts and, on
+macOS, the `Alt` shortcuts need terminal support; see
+[Keyboard shortcuts and terminal input](platforms.md#11-keyboard-shortcuts-and-terminal-input).
+If your terminal does not report a shortcut, use the **SQL** menu, the Run
+button (`▶`) or the command palette.
 See [SQL authoring](services/athena.md#2-author-sql-and-use-local-files) for file, completion, snippet, and undo behavior.
 
 Bare printable bindings, including `i`, `W`, `C`, and `D`, are deliberately

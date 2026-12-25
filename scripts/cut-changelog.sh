@@ -133,4 +133,4 @@ chmod 644 "$TMP"
 mv "$TMP" "$CHANGELOG"
 
 echo "cut [$VERSION] - $TODAY in $CHANGELOG"
-echo "next: bump src/aws_tui/version.py, update README status line, open PR."
+echo "next: follow docs/RELEASING.md section 1, steps 2 to 5, then open the release PR."

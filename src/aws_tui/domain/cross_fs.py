@@ -22,7 +22,7 @@ and requires unsupported new-tree publication under ``RENAME``.
 An existing-directory merge is not whole-tree atomic: later failures,
 cancellation or races can leave earlier children published. Known ``ERROR``
 conflicts and unsupported directory topology are checked before payload starts.
-See ``docs/services/s3.md`` §2.
+See ``docs/services/s3.md`` §5.
 
 Conflict resolution is configurable per call:
 

@@ -16,6 +16,22 @@ capabilities also differ by platform.
 
 The legacy `~/.config/aws-tui` location is preferred when it already exists on disk (macOS / Linux upgrade path). Thus, an existing install is never silently abandoned for the new platform-native slot.
 
+### 1.1. Keyboard shortcuts and terminal input
+
+Letters and named keys work in every terminal. Some shortcuts combine
+modifiers: `Ctrl+Enter`, `Ctrl+Space`, `Alt+Enter`, `Ctrl+Alt` with a letter,
+and `Ctrl+Alt+Shift+S`. aws-tui receives these only when the terminal reports
+them through the kitty keyboard protocol, which aws-tui requests at startup.
+Other terminals send some of them as another key. For example, `Ctrl+Enter`
+arrives as `Enter`, and `Ctrl+Alt+F` arrives as `Ctrl+F`.
+
+On macOS, `Alt` shortcuts such as `Alt+E` and `Alt+U` also need the Option
+key to send Meta (in some terminals, "Esc+"). Otherwise Option types a
+character, for example `ç` for Option+C.
+
+Every action stays available from the command palette (`:` or `Ctrl+K`). In
+Athena, the **SQL** menu and the Run button (`▶`) also give the SQL actions.
+
 ## 2. Windows — the supported launch path
 
 The two things to get right on Windows are the **terminal host** and the
@@ -75,9 +91,14 @@ Configuration Reference.
 
 ## 3. macOS
 
-Any modern terminal works: Terminal.app, iTerm2, Warp, kitty, Alacritty.
-The default SF Mono font has the full box-drawing range; Fira Code or
-JetBrains Mono are popular alternatives.
+Any modern terminal displays aws-tui: Terminal.app, iTerm2, Warp, kitty,
+Alacritty. The default SF Mono font has the full box-drawing range; Fira Code
+or JetBrains Mono are popular alternatives.
+
+Some shortcuts need more than display support. `Alt` shortcuts need the
+Option key to send Meta, and shortcuts such as `Ctrl+Enter` need the kitty
+keyboard protocol. See
+[Keyboard shortcuts and terminal input](#11-keyboard-shortcuts-and-terminal-input).
 
 ### 3.1. Window resize
 
@@ -138,8 +159,9 @@ them through `platformdirs` on fresh installs. One upgrade caveat: an existing l
 
 ## 6. Reporting a rendering bug
 
-If the banner gradient or box-drawing chars look wrong on your stack,
-please file an issue with:
+If the banner gradient or box-drawing chars look wrong on your stack, file
+an issue in the issue tracker of the thekaveh/aws-tui GitHub repository.
+Include:
 
 - OS + version
 - Terminal emulator + version

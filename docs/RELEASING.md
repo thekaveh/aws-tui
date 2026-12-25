@@ -46,7 +46,8 @@ sed -i.bak 's/__version__ = "[^"]*"/__version__ = "X.Y.Z"/' \
     src/aws_tui/version.py && rm src/aws_tui/version.py.bak
 
 # 3. Review installation and release availability in README.md section 3,
-#    docs/install.md section 5, and docs/package-readme.md.
+#    docs/install.md section 5, and docs/package-readme.md. Update the
+#    supported-versions table in SECURITY.md section 1 for the new tag.
 #    Keep Git-only guidance until the first package publication is confirmed.
 #    Regenerate PYPI.md with make docs-package after changing its source.
 
@@ -60,7 +61,7 @@ uv run pytest tests/snapshot --snapshot-update
 #    with "stale generated hero" until this runs and the PNG is committed.
 make docs-hero
 
-git add CHANGELOG.md src/aws_tui/version.py README.md \
+git add CHANGELOG.md src/aws_tui/version.py README.md SECURITY.md \
         docs/install.md docs/package-readme.md PYPI.md \
         tests/snapshot/__snapshots__ assets/screenshots/aws-tui-running.png
 git commit -m "chore(release): cut vX.Y.Z"

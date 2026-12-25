@@ -485,6 +485,7 @@ def test_athena_sql_grammar_matches_policy_tests() -> None:
     expected_rejected = (
         "VALUES (1), (2)",
         "SELECT 1; SELECT 2",
+        "SELECT * FROM TABLE(sequence(1, 3))",
         "SHOW CREATE TABLE analytics.orders",
         "SHOW COLUMNS",
         "SHOW TABLES IN analytics LIKE 'orders*'",
