@@ -23,9 +23,11 @@ from scripts.docs.manifest import Manifest, Section
 # indented under a list item) up to a closing fence of the same character that
 # is at least as long, or to the end of the page; or an inline code span (a run
 # of backticks up to the next run of the same length, inside one paragraph).
+# A backtick fence opener may not have a backtick in the rest of its line
+# (CommonMark), so a line that starts with ```x``` is an inline span.
 # Then [text](target) but NOT ![alt](target) images: negative lookbehind on '!'.
 _LINK_RE = re.compile(
-    r"(?P<code>^[ \t]*(?P<fence>(?P<fc>[`~])(?P=fc){2,}).*?"
+    r"(?P<code>^[ \t]*(?P<fence>(?P<fc>[`~])(?P=fc){2,})(?!(?<=`)[^\n]*`).*?"
     r"(?:\n[ \t]*(?P=fence)(?P=fc)*[ \t]*$|\Z)"
     r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
     r"|(?<!!)\[(?P<text>[^\]]*)\]\(\s*(?P<target>[^)\s]+)\s*\)",
