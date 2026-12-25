@@ -51,15 +51,26 @@ class GlueCatalogView(DeferredWorkerMixin, Widget):
         grid-rows: 1fr;
         grid-gutter: 0;
     }
+    /* At 80x24 the region has 13 rows, too few for both panes. Then the
+       region scrolls and no pane is taller than the region, so the user can
+       scroll all of the Iceberg view, with its plan, into view. The scrollbar
+       has no column: one more column makes the footer too narrow for the
+       plan, and the plan gate refuses the read. */
     GlueCatalogView > #glue-table-detail-region {
         width: 1fr;
         height: 1fr;
         layout: vertical;
+        overflow-y: auto;
+        scrollbar-size-vertical: 0;
     }
     GlueCatalogView > #glue-table-detail-region > #glue-table-detail-pane {
         width: 1fr;
         height: 2fr;
         min-height: 6;
+        max-height: 100%;
+    }
+    GlueCatalogView > #glue-table-detail-region > #glue-iceberg-view {
+        max-height: 100%;
     }
     """
 

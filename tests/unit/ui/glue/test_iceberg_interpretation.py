@@ -385,7 +385,49 @@ async def test_info_control_label_is_painted_in_full_on_narrow_screen():
         vm.dispose()
 
 
-@pytest.mark.parametrize("collection", ["snapshots", "manifests", "files", "partitions"])
+_ALL_VIEWS = ["snapshots", "history", "manifests", "files", "partitions", "refs"]
+
+
+async def _open_real_iceberg_table(ctx, app, pilot):
+    from aws_tui.vm.glue.page_vm import GluePageVM
+    from tests.integration.test_glue_athena_navigation import _open_service
+
+    glue = await _open_service(ctx, app, pilot, "glue")
+    assert isinstance(glue, GluePageVM)
+    await wait_until(lambda: glue.catalog.table_detail is not None, what="first table")
+    await glue.select_table("dev_events_iceberg")
+    view = app.query_one(GlueIcebergView)
+    await wait_until(
+        lambda: view.display and view.region.height > 0, what="the Iceberg view laid out"
+    )
+    return glue
+
+
+async def _wheel_iceberg_view_into_detail_region(ctx, app, pilot):
+    from textual import events
+
+    from aws_tui.ui.widgets.toast import Toast
+
+    region = app.query_one("#glue-table-detail-region")
+    view = app.query_one(GlueIcebergView)
+    if region.region.contains_region(view.region):
+        return
+    # The startup source toast lies over the detail region at 80x24.
+    stack = ctx.root_vm.chrome.toast_stack
+    for toast in tuple(stack.toasts):
+        stack.dismiss(toast.model.id)
+    await wait_until(lambda: not app.query(Toast), what="the toasts dismissed")
+    # Pilot 8.2 has no public wheel helper (see test_transfer_viewport). The
+    # region's right column is a pane border, which passes the wheel up to it.
+    point = (region.region.right - 1, region.region.y + 1)
+    await pilot._post_mouse_events([events.MouseScrollDown], offset=point, times=20)
+    await wait_until(
+        lambda: region.region.contains_region(view.region),
+        what="the wheel to bring the whole Iceberg view into the detail region",
+    )
+
+
+@pytest.mark.parametrize("collection", _ALL_VIEWS)
 async def test_real_app_at_80_columns_reads_metadata_after_showing_its_plan(tmp_path, collection):
     """At 80 columns the plan's longest line was wider than the footer.
 
@@ -397,16 +439,11 @@ async def test_real_app_at_80_columns_reads_metadata_after_showing_its_plan(tmp_
     from aws_tui.app import AwsTuiApp
     from aws_tui.composition import build_app_context
     from aws_tui.vm.file_manager.pane_vm import PaneState
-    from aws_tui.vm.glue.page_vm import GluePageVM
-    from tests.integration.test_glue_athena_navigation import _open_service
 
     ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(80, 40)) as pilot:
-        glue = await _open_service(ctx, app, pilot, "glue")
-        assert isinstance(glue, GluePageVM)
-        await wait_until(lambda: glue.catalog.table_detail is not None, what="first table")
-        await glue.select_table("dev_events_iceberg")
+        glue = await _open_real_iceberg_table(ctx, app, pilot)
         view = app.query_one(GlueIcebergView)
         tab = app.query_one(f"#glue-iceberg-tab-{collection}")
         await wait_until(
@@ -423,3 +460,88 @@ async def test_real_app_at_80_columns_reads_metadata_after_showing_its_plan(tmp_
             ),
             what=f"the {collection} rows read after the plan was shown",
         )
+
+
+@pytest.mark.parametrize("size", [(80, 40), (80, 24)])
+async def test_real_app_at_80_columns_reads_files_again_after_a_truncated_read(tmp_path, size):
+    """The widest plan line is "Keep 1000, coverage truncated": 29 cells.
+
+    It shows only when files are read again after a read that hit the row cap.
+    The footer has 29 cells at 80 columns, so one cell less room or one cell
+    more text refuses that read.
+    """
+    from dataclasses import replace
+
+    from rich.cells import cell_len
+    from textual.widgets import Static
+
+    from aws_tui.app import AwsTuiApp
+    from aws_tui.composition import build_app_context
+    from aws_tui.domain.iceberg import IcebergCoverage, IcebergInspection
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=size) as pilot:
+        glue = await _open_real_iceberg_table(ctx, app, pilot)
+        await _wheel_iceberg_view_into_detail_region(ctx, app, pilot)
+        footer = app.query_one("#glue-iceberg-footer", Static)
+        iceberg = glue.catalog.iceberg
+        inspector = iceberg._inspector
+        original = inspector.list_files
+        plans: list[list[str]] = []
+
+        async def capped_files(ref):
+            plans.append(str(footer.render()).splitlines())
+            first = (await original(ref)).rows[0]
+            rows = tuple(replace(first, file_path=f"{first.file_path}-{i}") for i in range(1000))
+            return IcebergInspection(rows, IcebergCoverage("truncated", 1000, "files", ref))
+
+        inspector.list_files = capped_files
+        await pilot.click("#glue-iceberg-tab-files")
+        await wait_until(
+            lambda: (
+                iceberg.state_for("files") is PaneState.IDLE
+                and iceberg.coverage_for("files") is not None
+                and iceberg.coverage_for("files").status == "truncated"
+            ),
+            what="a files read that hit the row cap",
+        )
+        assert await iceberg.retry(), "the files read after a capped one was refused"
+        assert not iceberg.plan_refused_for("files")
+        assert len(plans) == 2
+        assert plans[1][1] == "Keep 1000, coverage truncated"
+        assert max(map(cell_len, plans[1])) == 29 <= footer.content_region.width
+
+
+@pytest.mark.parametrize("collection", _ALL_VIEWS)
+async def test_real_app_at_80x24_reads_metadata_once_the_wheel_shows_the_iceberg_view(
+    tmp_path, collection
+):
+    """At 80x24 the Iceberg view sat below the table detail, out of reach.
+
+    The detail region is 13 rows there and cut off what did not fit, so the
+    wheel could not bring the view up and every read was refused.
+    """
+    from aws_tui.app import AwsTuiApp
+    from aws_tui.composition import build_app_context
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(80, 24)) as pilot:
+        glue = await _open_real_iceberg_table(ctx, app, pilot)
+        iceberg = glue.catalog.iceberg
+        # Below the fold, the plan cannot be seen, so the read stays refused.
+        assert not await iceberg.select_view(collection)
+        assert iceberg.plan_refused_for(collection)
+        await _wheel_iceberg_view_into_detail_region(ctx, app, pilot)
+        await pilot.click("#glue-iceberg-retry")
+        await wait_until(
+            lambda: (
+                iceberg.state_for(collection) is PaneState.IDLE
+                and bool(getattr(iceberg, collection))
+            ),
+            what=f"the {collection} rows read after the wheel showed the plan",
+        )
+        assert not iceberg.plan_refused_for(collection)
