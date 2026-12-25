@@ -322,6 +322,12 @@ class ConnectionFormInline(Widget):
         """Whether the existing validation model currently rejects submission."""
         return self._form_vm.has_errors
 
+    @property
+    def editing_name(self) -> str | None:
+        """The connection that the open Edit form changes, or ``None``."""
+        ctx = self._ctx
+        return ctx.original_name if ctx is not None and ctx.mode == "edit" else None
+
     def open_for_add(self) -> None:
         """Show the form in Add mode (all fields empty, name unlocked)."""
         self._intent_revision += 1
@@ -413,20 +419,27 @@ class ConnectionFormInline(Widget):
     def _reset_form_vm(self, model: S3CompatForm) -> None:
         """Dispose the prior form VM and build a fresh one with
         ``model`` as both the working and snapshot values, then
-        re-install validators + the errors subscription."""
+        re-install validators + the errors subscription.
+
+        Edit locks the name, so the Add name pattern does not apply to it: a
+        connection in config.toml can have a name that the pattern refuses.
+        """
         if self._errors_sub is not None:
             self._errors_sub.dispose()
             self._errors_sub = None
         self._form_vm.dispose()
+        validators = {
+            "name": _validate_name,
+            "endpoint_url": _validate_endpoint_url,
+            "region": _validate_region,
+        }
+        if self._ctx is not None and self._ctx.mode == "edit":
+            del validators["name"]
         self._form_vm = S3ConnectionFormVM(
             initial=model,
             persister=_noop_persister,
             strict=False,
-            validators={
-                "name": _validate_name,
-                "endpoint_url": _validate_endpoint_url,
-                "region": _validate_region,
-            },
+            validators=validators,
         )
         self._errors_sub = self._form_vm.on_errors_changed.subscribe(
             on_next=self._on_errors_changed

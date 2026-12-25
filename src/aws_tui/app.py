@@ -8311,6 +8311,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """Walk both panes; rebind any pane bound to a connection in ``names``."""
         dual = self._dual_pane()
         if dual is None:
+            if not deleted:
+                await self._apply_edit_to_unmounted_source(names)
+            else:
+                self._drop_deleted_unmounted_source(names)
             return
         for pane in (dual.left, dual.right):
             key = pane.current_connection_key
@@ -8355,6 +8359,65 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 else:
                     if self._dual_pane() is dual and pane.current_connection_key == key:
                         await self._rebind_edited_pane(pane, conn)
+
+    def _drop_deleted_unmounted_source(self, names: tuple[str, ...]) -> None:
+        """Forget a deleted active source while no file panes show, so S3 cannot reopen it."""
+        root = self._app_ctx.root_vm
+        active = root.active_connection
+        if active is not None and active.kind == "s3-compatible" and active.name in names:
+            root.clear_connection_state()
+        failed = self._chain_initial_conn
+        if failed is not None and failed.kind == "s3-compatible" and failed.name in names:
+            self._chain_initial_conn = None
+
+    async def _apply_edit_to_unmounted_source(self, names: tuple[str, ...]) -> None:
+        """Carry a Settings edit into the active source while no file panes show.
+
+        Settings replaces the file panes, so no pane rebinds after an edit there. The next
+        S3 view builds from the active source, and the retry after a local fallback builds
+        from the source that failed. Both must carry the edit.
+        """
+        root = self._app_ctx.root_vm
+        active = root.active_connection
+        auth_state = root.active_auth_state
+        failed = self._chain_initial_conn
+        edited = [
+            source
+            for source in (active, failed)
+            if source is not None and source.kind == "s3-compatible" and source.name in names
+        ]
+        if not edited:
+            return
+        name = edited[0].name
+        try:
+            # A keychain read can wait for the user to unlock it, so it runs off the loop.
+            conn = await asyncio.to_thread(self._app_ctx.connection_resolver.resolve, name)
+        except ConnectionNotFound:
+            # The connection was deleted after the edit; its own message follows.
+            return
+        except Exception as exc:
+            self._app_ctx.log_sink.error(
+                "connection.refresh.resolve_failed",
+                connection=name,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            notifications.error(
+                root.chrome.toast_stack,
+                subject="Connection",
+                message=f"could not read connection '{name}'",
+                toast_id=f"pane-rebind-{name}",
+            )
+            return
+        if failed in edited and self._chain_initial_conn is failed:
+            self._chain_initial_conn = conn
+        if (
+            active in edited
+            and auth_state is not None
+            and root.active_connection is active
+            and self._dual_pane() is None
+        ):
+            root.refresh_connection_state(conn, auth_state)
 
     async def _rebind_edited_pane(self, pane: PaneVM, conn: Connection) -> None:
         """Rebind one pane after its connection changed, keeping its source on failure.
@@ -9727,9 +9790,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def _on_nav_selection_changed(self, msg: object) -> None:
         """Hub subscriber: route NavMenuVM selected_id changes to the content host.
 
-        When "settings" is selected, calls ``ContentHostVM.set_content`` with
-        ``settings_vm`` and mounts ``SettingsView`` in the content host.
-        For any other service id, rebuilds the DualPane-based S3 view.
+        A new choice starts a ``content-mount`` worker. "settings" mounts a new
+        ``SettingsView``. Any other service id mounts the view of that service,
+        or the setup screen when no source is active.
         """
         ctx = self._app_ctx
         selected = ctx.root_vm.services_menu.selected_id
@@ -9744,12 +9807,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if self.service_navigation.consume_selection(selected, msg):
             return
         generation = self._supersede_table_navigation()
-        # Skip the seed selected_id change that on_mount fires while
-        # priming the initial service. on_mount drives that mount
-        # synchronously via _mount_initial_service_view; if we ALSO
-        # spawn a mount worker here, the two race against the same
-        # #content-host and one silently clobbers the other → blank
-        # screen at startup.
+        # While the first mount is in flight, the startup worker owns
+        # #content-host (_default_mount_worker, or _explicit_mount_worker for
+        # a launch target). Skip the selection that the startup worker sets:
+        # a second mount worker races it for #content-host, and one silently
+        # replaces the other (a blank screen at startup). A different choice
+        # cancels the startup mount and mounts that choice. While
+        # _boot_resolving is set, the startup worker reads the choice when it
+        # has set the first source.
         if self._boot_in_flight:
             launch = getattr(ctx, "launch", None)
             if launch is not None:

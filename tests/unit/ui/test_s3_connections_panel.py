@@ -10,6 +10,7 @@ from vmx import NULL_DISPATCHER
 
 from aws_tui.infra.config_store import ConfigStore, ConnectionEntry
 from aws_tui.infra.connection_resolver import ConnectionResolver
+from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.settings.connection_form import (
     ConnectionFormInline,
     ConnectionFormSubmitted,
@@ -796,3 +797,167 @@ async def test_settings_names_the_config_key_that_is_wrong(tmp_path: Path) -> No
             assert "[connections.prod] has an unknown key 'protectd'" in rendered
     finally:
         s3_vm.dispose()
+
+
+def _panel_with(tmp_path: Path, *names: str) -> tuple[S3ConnectionsPanel, S3ConnectionsVM]:
+    hub = new_hub()
+    store = ConfigStore(path=tmp_path / "config.toml")
+    for name in names:
+        store.add_connection(_entry(name))
+    resolver = ConnectionResolver(config_store=store)
+    s3_vm = S3ConnectionsVM(
+        resolver=resolver, config_store=store, hub=hub, dispatcher=NULL_DISPATCHER
+    )
+    s3_vm.construct()
+    return S3ConnectionsPanel(vm=s3_vm, hub=hub), s3_vm
+
+
+@pytest.mark.parametrize("closer", ["escape", "cancel"])
+@pytest.mark.parametrize("opener", ["edit-0", "add-populated"])
+@pytest.mark.asyncio
+async def test_closing_the_form_returns_focus_to_the_control_that_opened_it(
+    tmp_path: Path, opener: str, closer: str
+) -> None:
+    """Esc left focus on a hidden form field, and Cancel left focus nowhere.
+
+    The next key then typed into the hidden form, or Tab started from no control.
+    """
+    from textual.widgets import Button
+
+    from aws_tui.ui.widgets.modal_button import ModalButton
+    from tests.helpers import wait_until
+
+    panel, s3_vm = _panel_with(tmp_path, "alpha")
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            form = panel.query_one(ConnectionFormInline)
+            chip = panel.query_one(f"#{opener}", Button)
+            chip.focus()
+            await wait_until(lambda: pilot.app.focused is chip, what="focus on the opener")
+            await pilot.press("enter")
+            await wait_until(
+                lambda: (
+                    form.has_class("-open")
+                    and pilot.app.focused is not None
+                    and form in pilot.app.focused.ancestors
+                ),
+                what="the form to open with focus in it",
+            )
+            if closer == "cancel":
+                cancel = next(
+                    b for b in form.query(ModalButton) if b.button_id == "form-cancel-btn"
+                )
+                cancel.focus()
+                await wait_until(lambda: pilot.app.focused is cancel, what="focus on Cancel")
+            await pilot.press("enter" if closer == "cancel" else "escape")
+            await wait_until(lambda: not form.has_class("-open"), what="the form to close")
+            await wait_until(
+                lambda: pilot.app.focused is panel.query_one(f"#{opener}", Button),
+                what="focus back on the control that opened the form",
+            )
+    finally:
+        s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_connection_open_in_edit_closes_the_form(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The Edit form stayed open after its connection was deleted.
+
+    Save then failed with "Could not save 'alpha': 'alpha'".
+    """
+    from textual.widgets import Button
+
+    from aws_tui.ui.widgets.settings import s3_connections_panel as panel_module
+    from tests.helpers import wait_until
+
+    async def confirmed(*_args, **_kwargs) -> bool:
+        return True
+
+    monkeypatch.setattr(panel_module, "ask_with_scratch_confirmation", confirmed)
+    panel, s3_vm = _panel_with(tmp_path, "alpha", "beta")
+    try:
+        async with _PanelHost(panel).run_test():
+            form = panel.query_one(ConnectionFormInline)
+            panel._on_edit_clicked("alpha")
+            await wait_until(
+                lambda: form.has_class("-open") and form._form_vm.model.name == "alpha",
+                what="the Edit form for alpha to open",
+            )
+            panel.query_one("#delete-0", Button).press()
+            await wait_until(
+                lambda: [c.name for c in s3_vm.connection_metadata] == ["beta"],
+                what="alpha to be deleted",
+            )
+            await wait_until(lambda: not form.has_class("-open"), what="the Edit form to close")
+    finally:
+        s3_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_deleting_another_connection_leaves_the_edit_form_open(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Only a delete of the connection being edited closes the Edit form."""
+    from textual.widgets import Button
+
+    from aws_tui.ui.widgets.settings import s3_connections_panel as panel_module
+    from tests.helpers import wait_until
+
+    async def confirmed(*_args, **_kwargs) -> bool:
+        return True
+
+    monkeypatch.setattr(panel_module, "ask_with_scratch_confirmation", confirmed)
+    panel, s3_vm = _panel_with(tmp_path, "alpha", "beta")
+    try:
+        async with _PanelHost(panel).run_test() as pilot:
+            form = panel.query_one(ConnectionFormInline)
+            panel._on_edit_clicked("alpha")
+            await wait_until(
+                lambda: form.has_class("-open") and form._form_vm.model.name == "alpha",
+                what="the Edit form for alpha to open",
+            )
+            panel.query_one("#delete-1", Button).press()
+            await wait_until(
+                lambda: [c.name for c in s3_vm.connection_metadata] == ["alpha"],
+                what="beta to be deleted",
+            )
+            await wait_until(
+                lambda: (
+                    not any(
+                        w.group == "s3-connections-delete" and not w.is_finished
+                        for w in pilot.app.workers
+                    )
+                ),
+                what="the delete worker to finish",
+            )
+            assert form.has_class("-open")
+    finally:
+        s3_vm.dispose()
+
+
+@pytest.mark.parametrize(("chip", "glyph"), [("edit-0", "✎"), ("delete-0", "✕")])
+@pytest.mark.parametrize("theme", ThemeStore.BUILTIN_NAMES)
+@pytest.mark.asyncio
+async def test_a_focused_row_chip_still_shows_its_glyph(theme: str, chip: str, glyph: str) -> None:
+    """The themes gave a focused chip a tall border, and the chip is one row high.
+
+    The border filled that row, so the focused Edit or Delete chip showed no glyph.
+    """
+    from textual.widgets import Button
+
+    from tests.helpers import wait_until
+    from tests.snapshot.apps.settings_view import SettingsViewPopulatedApp
+
+    app = SettingsViewPopulatedApp(theme=theme)
+    async with app.run_test(size=(90, 40)):
+        button = app.query_one(f"#{chip}", Button)
+        button.focus()
+        await wait_until(
+            lambda: app.focused is button and button.styles.text_style.reverse,
+            what="the focus style on the chip",
+        )
+        region = button.region
+        row = app.screen._compositor.render_strips()[region.y]
+        assert glyph in row.crop(region.x, region.x + region.width).text

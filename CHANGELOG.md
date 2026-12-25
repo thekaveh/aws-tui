@@ -387,6 +387,12 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A click on a file pane's header or border also moves keyboard focus to that pane. Before, Space and `c` acted on the other pane.
 - A refused historical download or recovery gives its reason in the version browser. Before, only a toast hidden behind the browser gave it.
 - Open S3 location and Iceberg info are available only on the Glue Catalog view. Before, on Jobs or Crawlers, they acted on the hidden catalog table.
+- An edit to the active S3-compatible connection in Settings applies when you return to S3, also on the retry after a local fallback. Before, S3 opened the connection as it was before the edit.
+- Deleting the active S3-compatible connection in Settings stops S3 from opening it. Before, S3 rebuilt its panes from the deleted connection.
+- Edit saves a connection whose name in config.toml has a space, a dot or another character that Add refuses. Before, the locked name failed validation and Save stayed disabled.
+- Esc or Cancel on the Settings connection form returns focus to the Edit or Add control that opened it. Before, focus stayed on a hidden form field or went nowhere.
+- A focused Edit or Delete chip in Settings shows its glyph. Before, a border filled the one-row chip and hid the glyph.
+- Deleting the connection that is open in the Edit form closes the form. Before, the form stayed open and Save failed with "Could not save 'name': 'name'".
 
 
 ## [0.9.0] - 2026-11-12

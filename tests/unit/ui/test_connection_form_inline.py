@@ -384,3 +384,51 @@ async def test_a_failed_save_returns_focus_to_the_save_button() -> None:
         save = await _submit_from_save(form, pilot)
         form.clear_submitting()
         await wait_until(lambda: pilot.app.focused is save, what="focus back on Save")
+
+
+@pytest.mark.asyncio
+async def test_edit_saves_a_connection_whose_locked_name_breaks_the_add_pattern() -> None:
+    """Edit locks the name, but still validated it against the Add pattern.
+
+    A connection named in config.toml with a space or a dot had a disabled Save
+    in Edit, so the user could never save a change to it.
+    """
+    from textual.app import App, ComposeResult
+    from textual.widgets import Input
+
+    from aws_tui.ui.widgets.modal_button import ModalButton
+    from aws_tui.ui.widgets.settings.connection_form import ConnectionFormSubmitted
+    from aws_tui.vm.settings.s3_compat_form import S3CompatForm
+    from tests.helpers import wait_until
+
+    submissions: list[ConnectionFormSubmitted] = []
+    form = ConnectionFormInline(submit_label="Save")
+
+    class Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield form
+
+        def on_connection_form_submitted(self, event: ConnectionFormSubmitted) -> None:
+            submissions.append(event)
+
+    async with Host().run_test() as pilot:
+        defaults = S3CompatForm(
+            name="my minio",
+            endpoint_url="http://localhost:9000",
+            region="us-east-1",
+            access_key_id="K",
+            secret_access_key="S",
+            force_path_style=True,
+            verify_tls=True,
+        )
+        form.open_for_edit(name="my minio", defaults=defaults)
+        save = next(b for b in form.query(ModalButton) if b.button_id == "form-save-btn")
+        endpoint = form.query_one("#form-endpoint_url", Input)
+        await wait_until(lambda: pilot.app.focused is endpoint, what="the Edit form's first focus")
+        assert not form.has_errors
+        assert not save.disabled
+        save.focus()
+        await wait_until(lambda: pilot.app.focused is save, what="focus on Save")
+        await pilot.press("enter")
+        await wait_until(lambda: len(submissions) == 1, what="the Edit form to submit")
+        assert submissions[0].form.name == "my minio"

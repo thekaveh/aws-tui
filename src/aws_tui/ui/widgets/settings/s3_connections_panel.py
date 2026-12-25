@@ -93,6 +93,9 @@ class S3ConnectionsPanel(Widget):
         # against it; Delete and list refreshes do not reopen the form, so they must not strand a save.
         self._intent_generation = 0
         self._edit_form_revision: int | None = None
+        # The connection whose Edit chip opened the form, or None for the Add button.
+        # Focus goes back to that control when the user cancels the form.
+        self._form_opener: str | None = None
 
     @property
     def vm(self) -> S3ConnectionsVM:
@@ -224,6 +227,7 @@ class S3ConnectionsPanel(Widget):
     def _on_add_clicked(self) -> None:
         self._edit_generation += 1
         self._intent_generation += 1
+        self._form_opener = None
         self._set_read_status("")
         form = self.query_one(ConnectionFormInline)
         form.open_for_add()
@@ -251,6 +255,7 @@ class S3ConnectionsPanel(Widget):
             return
         self._edit_generation += 1
         self._intent_generation += 1
+        self._form_opener = name
         form = self.query_one(ConnectionFormInline)
         self._edit_form_revision = form.intent_revision
         self._set_read_status("Loading connection. Unlock the keychain if prompted.")
@@ -361,6 +366,10 @@ class S3ConnectionsPanel(Widget):
                 toast_id=f"delete-error-{name}",
             )
             return
+        form = self.query_one(ConnectionFormInline)
+        if form.editing_name == name:
+            # A Save of the deleted connection can only fail, so the Edit form closes.
+            form.close()
         await self.refresh_rows()
 
     def _surface_error_toast(self, text: str, toast_id: str) -> None:
@@ -500,6 +509,21 @@ class S3ConnectionsPanel(Widget):
             return
         self._edit_generation += 1
         self._set_read_status("")
+        focused = self.app.focused
+        if focused is None or form in focused.ancestors_with_self:
+            # The closed form hides the focused control, or Textual dropped focus.
+            self._focus_form_opener()
+
+    def _focus_form_opener(self) -> None:
+        """Focus the Edit chip or the Add button that opened the form."""
+        slug = next(
+            (slug for slug, name in self._id_to_name.items() if name == self._form_opener),
+            None,
+        )
+        selector = "#add-populated, #add-empty" if slug is None else f"#edit-{slug}"
+        for target in self.query(selector):
+            target.focus()
+            return
 
 
 __all__ = ["S3ConnectionsPanel"]

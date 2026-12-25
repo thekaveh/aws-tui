@@ -207,6 +207,11 @@ class RootVM(ComponentVM):
         self._set_connection_state(connection, auth_state)
         self._hub.send(ConnectionChangedMessage(connection=connection, auth_state=auth_state))
 
+    def clear_connection_state(self) -> None:
+        """Drop the active source (it was deleted) without rebuilding hosted content."""
+        self._set_connection_state(None, TokenState.MISSING)
+        self._hub.send(ConnectionChangedMessage(connection=None, auth_state=TokenState.MISSING))
+
     async def switch_connection_and_service(
         self,
         connection: Connection,

@@ -1878,3 +1878,172 @@ async def test_boot_chain_narrates_failure_then_local_fallback(tmp_path: Path) -
     finally:
         with _contextlib.suppress(Exception):
             _dispose(ctx)
+
+
+_ACTIVE_MINIO_TOML = (
+    "[defaults]\n"
+    'connection = "minio"\n\n'
+    "[connections.minio]\n"
+    'kind = "s3-compatible"\n'
+    'endpoint_url = "http://127.0.0.1:9"\n'
+    'region = "us-east-1"\n'
+    'credentials = "env:SETTINGS_FLOW_MINIO_"\n'
+)
+
+
+def _active_minio_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, unreachable: str | None = None
+) -> tuple[AwsTuiApp, object, list[str | None]]:
+    """An app whose default source is ``minio``, with in-memory S3 storage.
+
+    The returned list records the endpoint of every S3 provider the app builds.
+    A provider for the ``unreachable`` endpoint fails every listing.
+    """
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.domain.filesystem import ProviderUnreachableError
+    from aws_tui.infra.aws_session import TokenProbeResult
+
+    class _Unreachable(InMemoryFS):
+        async def list(self, path: object) -> object:
+            raise ProviderUnreachableError("controlled unreachable endpoint")
+
+    monkeypatch.setenv("SETTINGS_FLOW_MINIO_ACCESS_KEY_ID", "AKIATEST")
+    monkeypatch.setenv("SETTINGS_FLOW_MINIO_SECRET_ACCESS_KEY", "SECRETTEST")
+    config_dir = _prep(tmp_path, _ACTIVE_MINIO_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    ctx.aws_session.probe_token = lambda _c: TokenProbeResult(  # type: ignore[assignment,method-assign]
+        state=TokenState.CONNECTED
+    )
+    endpoints: list[str | None] = []
+
+    def _provider(connection: object) -> InMemoryFS:
+        endpoint = getattr(connection, "endpoint_url", None)
+        endpoints.append(endpoint)
+        return _Unreachable() if endpoint == unreachable else InMemoryFS()
+
+    service = ctx.registry.get("s3")
+    service._s3_fs_factory = _provider  # type: ignore[attr-defined]
+    local = tmp_path / "local"
+    local.mkdir()
+    service._local_root = local  # type: ignore[attr-defined]
+    return AwsTuiApp(ctx), ctx, endpoints
+
+
+@pytest.mark.asyncio
+async def test_editing_the_active_connection_in_settings_applies_to_the_next_s3_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings replaces the file panes, so no pane rebinds after an edit there.
+
+    The edit reached config.toml, but S3 rebuilt its panes from the connection
+    that was active before the edit, so a new endpoint never took effect.
+    """
+    from dataclasses import replace
+
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert ctx.root_vm.active_connection.endpoint_url == "http://127.0.0.1:9"
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            entry = ctx.config_store.load().connections["minio"]
+            await ctx.s3_connections_vm.update_async(
+                "minio", replace(entry, endpoint_url="http://127.0.0.1:7777")
+            )
+            # The change message starts the reload worker before the save returns.
+            await drain_workers(app)
+
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                ),
+                what="S3 to show the file panes again",
+            )
+            assert endpoints == ["http://127.0.0.1:7777"]
+            assert ctx.root_vm.active_connection.endpoint_url == "http://127.0.0.1:7777"
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_active_connection_in_settings_stops_s3_from_opening_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Settings delete of the active source must not leave S3 opening the deleted one."""
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert ctx.root_vm.active_connection.name == "minio"
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            await ctx.s3_connections_vm.remove_async("minio")
+            await drain_workers(app)
+
+            await wait_until(
+                lambda: ctx.root_vm.active_connection is None,
+                what="the deleted connection to stop being the active source",
+            )
+            endpoints.clear()
+            # With no source left, S3 must not rebuild its panes from the deleted connection.
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await drain_workers(app)
+            assert "http://127.0.0.1:9" not in endpoints
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_fix_to_an_unreachable_default_source_applies_to_the_s3_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a local fallback, S3 retries the source that failed at startup.
+
+    The retry used the source as it was before the edit in Settings, so a
+    corrected endpoint failed again and the panes stayed local.
+    """
+    from dataclasses import replace
+
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch, unreachable="http://127.0.0.1:9")
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert app.service_navigation.local_fallback
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            entry = ctx.config_store.load().connections["minio"]
+            await ctx.s3_connections_vm.update_async(
+                "minio", replace(entry, endpoint_url="http://127.0.0.1:7777")
+            )
+            # The change message starts the reload worker before the save returns.
+            await drain_workers(app)
+
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                ),
+                what="S3 to show the file panes again",
+            )
+            await drain_workers(app)
+            assert endpoints == ["http://127.0.0.1:7777"]
+            assert not app.service_navigation.local_fallback
+    finally:
+        _dispose(ctx)

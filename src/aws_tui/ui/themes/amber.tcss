@@ -880,7 +880,6 @@ HintLegend .hint-label.-disabled {
 
 S3ConnectionsPanel .row-chip-edit:focus,
 S3ConnectionsPanel .row-chip-delete:focus {
-    border: tall $accent;
     text-style: bold reverse;
 }
 

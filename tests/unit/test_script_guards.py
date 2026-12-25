@@ -581,3 +581,38 @@ def test_check_layers_accepts_a_sibling_whose_name_only_starts_like_a_banned_one
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from aws_tui.services.s3.service import S3Service\n",
+        "from ..services import s3\n",
+    ],
+)
+def test_check_layers_rejects_a_view_that_imports_a_service(tmp_path: Path, source: str) -> None:
+    """docs/architecture.md forbids View -> Service plugins, but the script let it pass."""
+    repo = tmp_path / "repo"
+    scripts = repo / "scripts"
+    package = repo / "src" / "aws_tui" / "ui"
+    scripts.mkdir(parents=True)
+    package.mkdir(parents=True)
+    (scripts / "check-layers.sh").write_bytes(
+        (REPO_ROOT / "scripts" / "check-layers.sh").read_bytes()
+    )
+    (package / "view.py").write_text(source, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+
+    result = subprocess.run(
+        ["/bin/bash", str(scripts / "check-layers.sh")],
+        cwd=repo,
+        env={**os.environ, "PATH": f"{bin_dir}:{BASE_PATH}"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "View layer rule violation in ui: must not import aws_tui.services" in result.stdout
