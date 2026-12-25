@@ -170,6 +170,28 @@ async def test_enter_in_clone_input_opens_review_before_submission() -> None:
         assert not isinstance(pilot.app.screen, JobRunCloneModal)
 
 
+async def test_the_open_form_focuses_the_name_field_so_typing_lands_there() -> None:
+    """The form opened with focus on its scroll container, so typed text went nowhere."""
+    vm = _make_vm()
+    hub: MessageHub[Message] = MessageHub()
+
+    async with _CloneModalHostApp(vm, hub).run_test() as pilot:
+        await wait_until(
+            lambda: (
+                isinstance(pilot.app.screen, JobRunCloneModal) and pilot.app.focused is not None
+            ),
+            what="clone form focus",
+        )
+        modal = pilot.app.screen
+        assert isinstance(modal, JobRunCloneModal)
+        name = modal.query_one("#clone-name", Input)
+        assert pilot.app.focused is name
+
+        await pilot.press("x")
+
+        await wait_until(lambda: "x" in name.value, what="typed text in the name field")
+
+
 class _EnterForwardingCloneHostApp(_CloneModalHostApp):
     """Routes Enter as ``AwsTuiApp.action_descend`` does for a modal.
 

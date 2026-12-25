@@ -72,6 +72,8 @@ async def _hold_until_settled(submission: asyncio.Future[str]) -> None:
 class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     """Edit first, then review a fixed intent before starting a new run."""
 
+    # Without it the first focusable widget, the edit scroll, takes focus and typing is lost.
+    AUTO_FOCUS = "#clone-name"
     DEFAULT_CSS: ClassVar[str] = """
     JobRunCloneModal > Container {
         width: 100;

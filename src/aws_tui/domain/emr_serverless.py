@@ -116,7 +116,7 @@ class ApplicationSummary:
     id: str
     name: str
     state: ApplicationState
-    type: str  # Service-reported application type, currently SPARK or HIVE.
+    type: str  # Service application type, upper-cased: currently SPARK or HIVE.
     created_at: datetime
 
 
@@ -485,7 +485,8 @@ class EmrServerlessClient:
                         id=a["id"],
                         name=a.get("name", a["id"]),
                         state=ApplicationState(a["state"]),
-                        type=a.get("type", "SPARK"),
+                        # The service reports "Spark" or "Hive"; the VMs gate on upper case.
+                        type=str(a.get("type") or "SPARK").upper(),
                         created_at=a["createdAt"],
                     )
                     for a in items

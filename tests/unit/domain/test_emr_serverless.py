@@ -348,6 +348,36 @@ async def test_list_applications_maps_response_to_records() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [("Spark", "SPARK"), ("Hive", "HIVE"), ("SPARK", "SPARK"), (None, "SPARK")],
+)
+async def test_list_applications_normalizes_the_service_application_type(
+    reported: str | None, expected: str
+) -> None:
+    """The service reports ``"Spark"`` for an application created as ``SPARK``.
+
+    The page and dashboard view models gate on ``"SPARK"`` and ``"HIVE"``,
+    so the domain record carries the upper-case type.
+    """
+    app: dict[str, object] = {
+        "id": "00abc",
+        "name": "etl",
+        "state": "STARTED",
+        "createdAt": datetime(2026, 6, 25, tzinfo=UTC),
+    }
+    if reported is not None:
+        app["type"] = reported
+    stub = _StubClient()
+    stub.list_applications.return_value = _fake_app_response([app])
+    client = EmrServerlessClient(session=_StubSession(stub))  # type: ignore[arg-type]
+
+    apps = await client.list_applications()
+
+    assert apps[0].type == expected
+
+
+@pytest.mark.asyncio
 async def test_list_applications_rejects_repeated_pagination_token() -> None:
     stub = _StubClient()
     stub.list_applications.return_value = {"applications": [], "nextToken": "same"}

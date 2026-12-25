@@ -364,6 +364,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - The Settings connection form refuses an endpoint host or a region that the AWS SDK refuses, such as `minio_local` or `us east 1`, and says why. Before, Save kept the connection, and every S3 call then failed with "Invalid endpoint" or an invalid-region error.
 - In the Glue comparison, **More DBs** keeps the status of the chosen database's table listing, including a failed listing and its error. Before, the side went back to "Choose a database".
 - In the Glue comparison, a successful retry after a failed **More DBs** page shows the table listing's own status again, or no error if it had none. Before, the failed page's error stayed, and a real table-listing error such as access denied was lost.
+- New Spark job and the EMR Serverless dashboard work for real applications. Before, the service reported the type as "Spark" or "Hive", and both stayed disabled because they expected "SPARK" or "HIVE".
+- An EMR Serverless job-run list no longer shows a page twice when a poll follows an interrupted page load. Before, the next load read that page again and listed its runs twice.
+- The EMR Serverless New Spark job and Clone forms open with focus in the Name field. Before, focus went to the form's scroll area and typed text was lost.
 
 
 ## [0.9.0] - 2026-11-12

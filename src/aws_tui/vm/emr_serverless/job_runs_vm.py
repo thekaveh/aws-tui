@@ -445,6 +445,11 @@ class JobRunsVM(IsolatedComponentVM):
     ) -> bool:
         if self._pager_refresh_existing_count != len(fresh):
             return False
+        # A load_more cancelled after its page landed leaves the pager longer than
+        # the rows. Equal pages keep the pager's runs with the first page's token,
+        # so the next load_more would read that page again.
+        if len(self._pager.items) != len(fresh):
+            return False
         return list(fresh) == list(current_prefix)
 
     async def _fetch_page(self, token: str | None) -> tuple[tuple[JobRunSummary, ...], str | None]:

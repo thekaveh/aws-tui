@@ -968,6 +968,56 @@ async def test_poll_cancelled_during_its_page_reread_keeps_the_pages_for_the_nex
 
 
 @pytest.mark.asyncio
+async def test_load_more_cancelled_after_its_page_landed_is_not_read_twice(monkeypatch) -> None:
+    """A load_more cancelled after the pager appended its page left the pager ahead of the rows.
+
+    The next poll kept that page with the first page's token, so the next
+    load_more read the second page again and listed its runs twice.
+    """
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(6):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.SUCCESS)
+    vm.set_application("a1")
+    await vm.refresh()
+    first_page = [run.job_run_id for run in vm.runs]
+    original_list = fake.list_job_runs_page
+    armed = True
+    task: asyncio.Task[None] | None = None
+
+    async def cancel_after_the_page(*args, **kwargs):
+        nonlocal armed
+        result = await original_list(*args, **kwargs)
+        if armed and kwargs.get("start_token") is not None:
+            armed = False
+            # The page lands in the pager; the caller is cancelled before it
+            # reconciles the rows.
+            assert task is not None
+            asyncio.get_running_loop().call_soon(task.cancel)
+        return result
+
+    monkeypatch.setattr(fake, "list_job_runs_page", cancel_after_the_page)
+    task = asyncio.create_task(vm.load_more())
+    try:
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+        assert [run.job_run_id for run in vm._reconciled_items] == first_page
+        assert len(vm._pager.items) > len(first_page)
+
+        await vm.refresh()
+        await vm.load_more()
+        await vm.load_more()
+
+        assert [run.job_run_id for run in vm.runs] == [f"r{index}" for index in range(6)]
+        assert vm.has_more is False
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
 async def test_poll_reads_at_most_one_page_past_the_loaded_list_for_a_lost_selection() -> None:
     """A selection that new runs pushed far down must not make every poll page the whole list.
 
