@@ -273,6 +273,41 @@ async def test_file_overwrite_rejects_existing_directory() -> None:
         )
 
 
+async def test_file_overwrite_rejects_directory_that_replaces_target_during_staging() -> None:
+    target = PathRef.from_posix("/target")
+    precious = PathRef.from_posix("/target/precious.csv")
+
+    class _PublishingFS(InMemoryFS):
+        atomic_write_replaces = False
+
+    dst = _PublishingFS()
+
+    class _SwappingSourceFS(InMemoryFS):
+        async def read_stream(
+            self, path: PathRef, *, chunk_size: int = 8 * 1024 * 1024
+        ) -> AsyncIterator[bytes]:
+            # After the conflict check, a folder takes the target file's name.
+            await dst.delete(target)
+            await dst.mkdir(target)
+            await _put_file(dst, precious, b"keep")
+            return await super().read_stream(path, chunk_size=chunk_size)
+
+    src = _SwappingSourceFS()
+    await _put_file(src, PathRef.from_posix("/source"), b"source")
+    await _put_file(dst, target, b"original")
+
+    with pytest.raises(ConflictError, match="non-file destination"):
+        await CrossFsCopy(source=src, destination=dst).copy(
+            PathRef.from_posix("/source"),
+            target,
+            on_conflict=ConflictResolution.OVERWRITE,
+        )
+
+    assert (await dst.stat(target)).kind is EntryKind.DIRECTORY
+    assert await _read_file(dst, precious) == b"keep"
+    assert {entry.name for entry in await dst.list(PathRef(()))} == {"target"}
+
+
 async def test_committed_overwrite_surfaces_backup_cleanup_failure() -> None:
     class _CleanupFailingFS(InMemoryFS):
         atomic_write_replaces = False

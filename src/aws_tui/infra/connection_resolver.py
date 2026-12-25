@@ -433,7 +433,11 @@ class ConnectionResolver:
             ):
                 invalid_sources.add("aws-credentials")
             for section in creds_parser.sections():
-                profiles.setdefault(section, None)
+                # botocore merges a credentials section over the config profile.
+                if creds_parser.has_option(section, "region"):
+                    profiles[section] = creds_parser.get(section, "region")
+                else:
+                    profiles.setdefault(section, None)
 
         return profiles
 

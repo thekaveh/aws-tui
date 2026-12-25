@@ -1111,6 +1111,17 @@ class S3FS:
                             "S3 returned a truncated delete listing without a new continuation token"
                         )
                     objects = resp.get("Contents") or []
+                    # list, copy and move refuse a key with an empty component;
+                    # the pane shows no row for it, so delete refuses it too.
+                    if any(
+                        rel.startswith("/") or "//" in rel
+                        for rel in (o["Key"][len(prefix) :] for o in objects)
+                    ):
+                        raise ProviderError(
+                            "S3 delete found an empty or unsupported path component after "
+                            f"deleting {deleted_count} object(s); inspect the literal keys "
+                            "with the AWS console / CLI"
+                        )
                     if objects:
                         if deleted_count + len(objects) > _MAX_LISTING_ENTRIES:
                             raise ProviderError(

@@ -371,6 +371,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - In the Glue table comparison, a failed More databases or More tables page keeps its error next to the side's own error until that listing loads a page. Before, a later page of either listing erased or replaced the error, and a failed page hid a failed fetch's error.
 - Glue keeps a picker or control you focus while a Jobs or Crawlers tab loads for the first time. Before, the switch moved the focus back when the load finished and closed an open picker.
 - The Iceberg Files tab no longer asks Athena for a `partition` column, which unpartitioned tables do not have in Athena's `$files` table. The column was never shown.
+- Deleting an S3 folder refuses when a key below it has an empty path component, such as `daily//child`, as list, copy and move already do. Before, the delete removed keys that the pane never showed.
+- Overwriting a file refuses when a folder replaced the destination file during the copy. Before, the copy backed up the folder and then deleted it.
+- Historical S3 versions open on MinIO and Ceph. Before, millisecond listing times never matched the whole-second HEAD header, so every historical version was refused as changed.
+- An AWS profile whose `region` is set in `~/.aws/credentials` shows and uses that region, as the AWS CLI and boto3 do. Before, aws-tui used only the config file region or the default region.
 
 
 ## [0.9.0] - 2026-11-12

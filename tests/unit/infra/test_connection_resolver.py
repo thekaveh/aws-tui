@@ -261,6 +261,47 @@ class TestList:
         names = {c.name for c in resolver.list()}
         assert names == {"only-here"}
 
+    def test_credentials_file_region_overrides_config_region_as_botocore_does(
+        self, tmp_path: Path, store: ConfigStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """botocore merges a credentials section over the config profile of the same name."""
+        import botocore.session
+
+        for name in ("AWS_DEFAULT_REGION", "AWS_REGION", "AWS_PROFILE"):
+            monkeypatch.delenv(name, raising=False)
+        cfg, creds = _write_aws_files(
+            tmp_path,
+            config_body=(
+                "[profile both]\nregion = eu-west-1\n"
+                "[profile config-only]\nregion = eu-west-2\n"
+                "[profile no-config-region]\noutput = json\n"
+            ),
+            credentials_body=(
+                "[both]\naws_access_key_id = AKIA\nregion = ap-south-1\n"
+                "[config-only]\naws_access_key_id = AKIA\n"
+                "[no-config-region]\naws_access_key_id = AKIA\nregion = ca-central-1\n"
+                "[credentials-only]\naws_access_key_id = AKIA\nregion = sa-east-1\n"
+            ),
+        )
+        resolver = ConnectionResolver(
+            config_store=store,
+            aws_config_path=cfg,
+            aws_credentials_path=creds,
+        )
+        regions = {c.name: c.region for c in resolver.list()}
+        assert regions == {
+            "both": "ap-south-1",
+            "config-only": "eu-west-2",
+            "no-config-region": "ca-central-1",
+            "credentials-only": "sa-east-1",
+        }
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(cfg))
+        monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(creds))
+        assert regions == {
+            name: botocore.session.Session(profile=name).get_config_variable("region")
+            for name in regions
+        }
+
     def test_explicit_config_wins_on_name_collision(
         self, tmp_path: Path, store: ConfigStore
     ) -> None:

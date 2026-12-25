@@ -425,6 +425,21 @@ async def test_changed_null_observation_cannot_be_retrieved_as_the_chosen_versio
     assert [op for op, _ in session.calls] == ["head_object"]
 
 
+async def test_millisecond_listing_time_matches_whole_second_head_header() -> None:
+    # MinIO and Ceph list LastModified with milliseconds; the HEAD header has whole seconds.
+    listed = selected("v1", modified=MODIFIED.replace(microsecond=250_000))
+    body = BytesBody()
+    session = ReadVersionSession(
+        ("head_object", head("v1")),
+        ("head_object", head("v1")),
+        ("get_object", head("v1", Body=body)),
+    )
+    source = fs(session).version_source(listed)
+    assert (await source.stat(PATH)).size == 7
+    stream = await source.read_stream(PATH, chunk_size=3)
+    assert b"".join([chunk async for chunk in stream]) == b"payload"
+
+
 async def test_get_response_identity_is_checked_and_body_closed_on_rejection() -> None:
     body = BytesBody()
     session = ReadVersionSession(

@@ -859,6 +859,20 @@ class CrossFsCopy:
                 )
                 return
 
+            if staged.kind == EntryKind.FILE and destination_entry.kind != EntryKind.FILE:
+                # A folder took the target's name after the conflict check.
+                cleanup = await self._cleanup_owned_stage(staged)
+                _finish_durable(
+                    ConflictError(
+                        "cannot overwrite non-file destination with a file: "
+                        f"{destination.as_posix()}"
+                    ),
+                    context="overwrite stage cleanup",
+                    outcomes=[cleanup],
+                    ignore_not_found=True,
+                )
+                return
+
             if not publisher.supports_atomic_publish(destination_entry.kind):
                 cleanup = await self._cleanup_owned_stage(staged)
                 failure = ProviderError(
