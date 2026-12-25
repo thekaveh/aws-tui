@@ -1005,7 +1005,8 @@ class S3FS:
         bucket, key = self._resolve(path)
         key = f"{key}/"
         try:
-            async with self._client() as s3:
+            # One attempt: a retry of a marker stored with its reply lost gets 412.
+            async with self._upload_client() as s3:
                 await s3.put_object(Bucket=bucket, Key=key, Body=b"", IfNoneMatch="*")
         except _AUTH_FAILURE_EXCEPTIONS as exc:
             raise _auth_error(exc) from exc

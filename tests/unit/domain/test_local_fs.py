@@ -1971,6 +1971,28 @@ async def test_unrooted_claimed_stage_directory_is_owner_only(tmp_path: Path) ->
     assert mode == 0o700, f"stage container is {mode:o}, not owner-only"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX folder modes")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_a_public_claim_follows_the_umask_and_a_private_claim_stays_owner_only(
+    tmp_path: Path, rooted: bool
+) -> None:
+    """A claimed folder that is published must get the mode of a new folder."""
+    fs = LocalFS(root=tmp_path) if rooted else LocalFS()
+
+    def ref(name: str) -> PathRef:
+        return PathRef((name,)) if rooted else PathRef.from_posix(str(tmp_path / name))
+
+    previous = os.umask(0o027)
+    try:
+        await fs.claim_directory(ref("private"))
+        await fs.claim_directory(ref("public"), private=False)
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE((tmp_path / "private").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "public").stat().st_mode) == 0o750
+
+
 @pytest.mark.skipif(os.name == "nt", reason="native POSIX directory permission failure")
 async def test_rooted_delete_restores_claim_on_permission_failure(tmp_path: Path) -> None:
     directory = tmp_path / "payload"

@@ -155,7 +155,8 @@ class InMemoryFS:
         self._tree[path] = None
         self._touch(path)
 
-    async def claim_directory(self, path: PathRef) -> str:
+    async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
+        # The demo tree has no permissions, so ``private`` changes nothing.
         await asyncio.sleep(_DEMO_LATENCY_SEC)
         if path.is_root or path in self._tree:
             raise ConflictError(path.as_posix())

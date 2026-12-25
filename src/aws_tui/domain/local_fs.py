@@ -349,10 +349,11 @@ class LocalFS:
         except OSError as exc:
             raise _map_os_error(exc, host.as_posix()) from exc
 
-    async def claim_directory(self, path: PathRef) -> str:
+    async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
         if path.is_root:
             raise ConflictError(path.as_posix())
         if _WINDOWS:
+            # Windows has no POSIX mode: each claim inherits the parent folder's permissions.
             try:
                 return await anyio.to_thread.run_sync(
                     _windows_claim_directory,
@@ -373,6 +374,7 @@ class LocalFS:
                     _rooted_claim_directory,
                     self._root,
                     path,
+                    private,
                 )
             except FileExistsError as exc:
                 raise ConflictError(path.as_posix()) from exc
@@ -387,6 +389,7 @@ class LocalFS:
             return await anyio.to_thread.run_sync(
                 _unrooted_claim_directory,
                 host.as_posix(),
+                private,
             )
         except FileExistsError as exc:
             raise ConflictError(host.as_posix()) from exc
@@ -2421,9 +2424,15 @@ def _rooted_mkdir(root: Path, path: PathRef) -> None:
         os.close(current)
 
 
-def _rooted_claim_directory(root: Path, path: PathRef) -> str:
+def _claim_mode(private: bool) -> int:
+    # The umask reduces 0o777, as for mkdir. The mode is set at creation, never by a later
+    # chmod: the ownership revision includes st_ctime_ns.
+    return 0o700 if private else 0o777
+
+
+def _rooted_claim_directory(root: Path, path: PathRef, private: bool = True) -> str:
     with _rooted_parent(root, path) as (parent_fd, name):
-        os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        os.mkdir(name, mode=_claim_mode(private), dir_fd=parent_fd)
         created = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         return _local_etag(created)
 
@@ -2779,9 +2788,9 @@ def _unrooted_sync_stage_directories(path: Path) -> None:
         os.close(directory_fd)
 
 
-def _unrooted_claim_directory(path: str) -> str:
+def _unrooted_claim_directory(path: str, private: bool = True) -> str:
     host = Path(path)
-    host.mkdir(mode=0o700)
+    host.mkdir(mode=_claim_mode(private))
     created = host.lstat()
     return _local_etag(created)
 

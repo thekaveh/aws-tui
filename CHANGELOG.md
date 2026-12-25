@@ -307,6 +307,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - A provider switch whose listing is cancelled no longer keeps the previous provider's rows under the new provider.
 - Saving through a symlinked config file no longer changes the mode of the directory the link points into.
 - Stale SQL and export staging files are swept only when their names match the app's own staging names.
+- A folder that you copy, move or download to a local disk now gets the normal folder permissions (0777 minus your umask) at every level. Before, every folder in the copied tree was owner-only (0700), so other users and groups lost access that the source folder gave them.
+- Creating an S3 folder now sends one request, so a lost reply no longer shows a conflict for the folder that was just made. Before, the automatic retry got 412 Precondition Failed and the app reported a conflict.
 
 
 ## [0.9.0] - 2026-11-12

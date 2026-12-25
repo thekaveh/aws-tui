@@ -1284,7 +1284,8 @@ class CrossFsCopy:
         depth: int,
     ) -> None:
         budget.enter(src, depth=depth)
-        claimed = await _durably_run(claimer.claim_directory(dst))
+        # Only the stage container stays owner-only; this folder is published as is.
+        claimed = await _durably_run(claimer.claim_directory(dst, private=False))
         if claimed.error is not None:
             _raise_durable(claimed, context="directory child claim")
         revision = claimed.value

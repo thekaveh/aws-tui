@@ -32,7 +32,7 @@ async def test_marker_creation_uses_no_replace_condition(monkeypatch, race):
     async def context():
         yield client
 
-    monkeypatch.setattr(fs, "_client", context)
+    monkeypatch.setattr(fs, "_upload_client", context)
     if race:
         with pytest.raises(ConflictError):
             await fs.mkdir(PathRef(("folder",)))
@@ -57,7 +57,7 @@ async def test_unsupported_marker_condition_is_not_retried_unconditionally(monke
     async def context():
         yield client
 
-    monkeypatch.setattr(fs, "_client", context)
+    monkeypatch.setattr(fs, "_upload_client", context)
     with pytest.raises(ProviderError):
         await fs.mkdir(PathRef(("folder",)))
     client.put_object.assert_awaited_once_with(
@@ -74,3 +74,27 @@ async def test_bucket_creation_refuses_before_opening_client():
     with pytest.raises(ProviderError, match="cannot mkdir a bucket"):
         await fs.mkdir(PathRef(("new-bucket",)))
     session.client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_marker_creation_makes_one_attempt_so_a_lost_reply_is_not_a_conflict():
+    """A retry of a stored marker whose reply was lost got 412: a conflict for a new folder."""
+    client = MagicMock()
+    client.put_object = AsyncMock(return_value={})
+
+    @asynccontextmanager
+    async def context():
+        yield client
+
+    session = MagicMock()
+    session.client.side_effect = lambda *args, **kwargs: context()
+    fs = S3FS(session=session, bucket="synthetic")
+
+    await fs.mkdir(PathRef(("folder",)))
+
+    (service,), options = session.client.call_args
+    assert service == "s3"
+    assert options["config"].retries == {"total_max_attempts": 1, "mode": "standard"}
+    client.put_object.assert_awaited_once_with(
+        Bucket="synthetic", Key="folder/", Body=b"", IfNoneMatch="*"
+    )

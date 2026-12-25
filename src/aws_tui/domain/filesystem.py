@@ -268,8 +268,12 @@ class AtomicDirectoryPublisher(Protocol):
 class ExclusiveDirectoryClaimer(Protocol):
     """Provider capability for claiming one exact directory path exclusively."""
 
-    async def claim_directory(self, path: PathRef) -> str:
-        """Create only ``path`` and return its opaque ownership revision."""
+    async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
+        """Create only ``path`` and return its opaque ownership revision.
+
+        ``private`` creates it owner-only. A folder that is published gets
+        ``private=False``: the mode of a new folder, set at creation.
+        """
         ...
 
 
