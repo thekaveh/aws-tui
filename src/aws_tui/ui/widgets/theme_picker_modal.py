@@ -214,8 +214,8 @@ class ThemePickerModal(ModalScreen[None]):
 
     def _sync_help_line(self) -> None:
         # The picker dims the failure toast behind it, so show the failure here too.
-        if not self.is_mounted:
-            return
+        # Called from on_mount and from the VM subscription, which lives from
+        # on_mount to on_unmount, so the help line always exists here.
         failure = self._picker.preview_failure
         help_line = self.query_one("#picker-help", Static)
         help_line.update(failure or _HELP_TEXT)
