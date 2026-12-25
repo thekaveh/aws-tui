@@ -372,11 +372,13 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
         """Enter from the app's priority binding, which runs before the focused field.
 
         Enter in a single-line field opens the review, as it does in a host without
-        that binding; anywhere else it keeps the submit path.
+        that binding. While the review is open, Enter that is not on a button does
+        nothing, so only the Submit button submits: the review opens with focus on
+        its text, and a second Enter from a field must not start a job.
         """
         if isinstance(self.app.focused, Input) and not self.reviewing:
             self.action_review()
-        else:
+        elif not self.reviewing:
             self.action_submit()
 
     @on(Input.Submitted)

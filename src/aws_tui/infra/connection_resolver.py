@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
+from aws_tui.infra.aws_config_sections import config_profile_name
 from aws_tui.infra.config_store import Config, ConfigError, ConfigStore, ConnectionEntry
 from aws_tui.infra.keychain import KeychainBackend
 from aws_tui.infra.redaction import safe_endpoint_display
@@ -403,7 +404,9 @@ class ConnectionResolver:
 
         Honours the AWS CLI convention that profiles in ``~/.aws/config``
         are named ``[profile <name>]`` except for ``[default]``, while
-        ``~/.aws/credentials`` uses plain ``[<name>]`` everywhere.
+        ``~/.aws/credentials`` uses plain ``[<name>]`` everywhere. Config
+        headers are parsed as botocore parses them (see
+        :mod:`aws_tui.infra.aws_config_sections`), so every listed profile opens.
         """
         profiles: dict[str, str | None] = {}
 
@@ -415,11 +418,8 @@ class ConnectionResolver:
             ):
                 invalid_sources.add("aws-config")
             for section in cfg_parser.sections():
-                if section == "default":
-                    name = "default"
-                elif section.startswith("profile "):
-                    name = section[len("profile ") :].strip()
-                else:
+                name = config_profile_name(section)
+                if name is None:
                     # Skip [sso-session ...] and other non-profile sections.
                     continue
                 region = cfg_parser.get(section, "region", fallback=None)

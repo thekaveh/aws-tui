@@ -15,10 +15,12 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Container
 from textual.widgets import Input, Static, TextArea
 from vmx import NULL_DISPATCHER, Message, MessageHub, PropertyChangedMessage
@@ -27,11 +29,13 @@ from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import JobRunDetail, JobRunState
 from aws_tui.domain.filesystem import AuthRequiredError, ProviderError
 from aws_tui.ui.widgets.emr_serverless.clone_modal import JobRunCloneModal
+from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 from tests.helpers import (
     DATA_CONTROL_SEQUENCES,
     assert_no_data_control_sequences,
+    drain_workers,
     focus_and_settle,
     terminal_frame,
     wait_until,
@@ -164,6 +168,59 @@ async def test_enter_in_clone_input_opens_review_before_submission() -> None:
 
         vm.submit.assert_awaited_once()
         assert not isinstance(pilot.app.screen, JobRunCloneModal)
+
+
+class _EnterForwardingCloneHostApp(_CloneModalHostApp):
+    """Routes Enter as ``AwsTuiApp.action_descend`` does for a modal.
+
+    A focused modal button is pressed. Any other focus calls the modal's
+    ``action_commit_focused``.
+    """
+
+    BINDINGS: ClassVar[list[Binding]] = [Binding("enter", "modal_commit", priority=True)]
+
+    enters_handled = 0
+
+    def action_modal_commit(self) -> None:
+        self.enters_handled += 1
+        focused = self.focused
+        if isinstance(focused, ModalButton):
+            focused.press()
+            return
+        screen = self.screen
+        assert isinstance(screen, JobRunCloneModal)
+        screen.action_commit_focused()
+
+
+async def test_enter_on_the_review_text_does_not_submit_the_job() -> None:
+    """Two Enters from a field started a job: the second hit the focused review text."""
+    vm = _make_vm()
+    vm.submit = AsyncMock(return_value="r-new")  # type: ignore[method-assign]
+    try:
+        app = _EnterForwardingCloneHostApp(vm, MessageHub())
+        async with app.run_test() as pilot:
+            modal = pilot.app.screen
+            assert isinstance(modal, JobRunCloneModal)
+            await focus_and_settle(modal.query_one("#clone-name", Input))
+            await pilot.press("enter")
+            await wait_until(lambda: modal.reviewing, what="Enter in a field opened the review")
+            scroll = modal.query_one("#clone-review-scroll")
+            await wait_until(lambda: scroll.has_focus, what="review text focused")
+            await pilot.press("enter")
+            await wait_until(lambda: app.enters_handled == 2, what="Enter on the review handled")
+            await drain_workers(app)
+            vm.submit.assert_not_awaited()
+            assert pilot.app.screen is modal
+            assert modal.reviewing
+            await focus_and_settle(modal.query_one("#clone-submit"))
+            await pilot.press("enter")
+            await wait_until(
+                lambda: not isinstance(pilot.app.screen, JobRunCloneModal),
+                what="the Submit button submitted the reviewed job",
+            )
+            vm.submit.assert_awaited_once()
+    finally:
+        vm.dispose()
 
 
 async def test_second_submit_while_the_first_is_in_flight_launches_one_job() -> None:

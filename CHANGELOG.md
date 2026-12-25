@@ -352,6 +352,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - After an Athena export review is ready, the focus moves to Replace (existing file) or Edit. Before, no control had the focus, or Close had it, so Enter did nothing or closed the dialog.
 - The palette and Help call Shift+Up and Shift+Down "Toggle mark and move up/down". Before, they said "Extend selection".
 - In the Glue table comparison, Ctrl+R refreshes the side that has focus also after quick key presses. Before, a late focus event from a control that focus had already left could set the other side, so after Tab Tab, or Tab then Ctrl+2, the other table was refreshed.
+- Enter on the EMR Serverless clone or New Spark job review text no longer submits; only the Submit button starts the job. Before, two Enters from a form field called StartJobRun.
+- Saving an Athena SQL draft succeeds on file systems that refuse a folder flush. Before, the save reported a storage error, though the draft was on disk.
+- S3 version history opens for a key that has many prefix neighbours, such as `a` beside `a0` to `a9999`. Before, the listing paged through the neighbours and failed with the bounded-entry error.
+- AWS profiles with quoted or tab-separated names, such as `[profile "dev team"]`, are listed, checked by `doctor` and probed for SSO tokens as the AWS SDK reads them. Before, aws-tui listed names that would not open, missed valid ones and reported SSO sessions as missing.
 
 
 ## [0.9.0] - 2026-11-12

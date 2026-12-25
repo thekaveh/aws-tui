@@ -132,6 +132,34 @@ async def test_interleaved_pages_use_both_markers_without_losing_entries() -> No
     assert reads[1] == {**reads[0], "KeyMarker": "prefix/object", "VersionIdMarker": "v3"}
 
 
+async def test_listing_stops_once_the_marker_passes_the_exact_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key sorts before every longer key it prefixes, so a marker past it ends its history.
+
+    Paging on through the prefix neighbours counted them against the entry bound, and a key
+    with many neighbours (``a`` beside ``a0`` to ``a9999``) failed with no history shown.
+    """
+    import aws_tui.domain.s3_fs as module
+
+    monkeypatch.setattr(module, "_MAX_LISTING_ENTRIES", 3)
+    session = VersionSession(
+        {
+            "Versions": [row("v2"), row("v1"), row("n1", key="prefix/object0")],
+            "IsTruncated": True,
+            "NextKeyMarker": "prefix/object0",
+            "NextVersionIdMarker": "n1",
+        },
+        {
+            "Versions": [row("n2", key="prefix/object1"), row("n3", key="prefix/object2")],
+            "IsTruncated": False,
+        },
+    )
+    listing = await fs(session).list_versions(PATH)
+    assert {v.version_id for v in listing.versions} == {"v1", "v2"}
+    assert sum(op == "list_object_versions" for op, _ in session.calls) == 1
+
+
 @pytest.mark.parametrize(
     "markers",
     [

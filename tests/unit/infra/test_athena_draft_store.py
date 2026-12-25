@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -412,6 +413,35 @@ def test_failed_replace_preserves_original_and_cleans_temp(tmp_path, monkeypatch
     assert store.save(record(sql="SELECT 2"), permit=DraftPermit()).code == "io"
     assert _path(tmp_path).read_bytes() == before
     assert store.list().records == (record(),)
+    assert not tuple((tmp_path / "athena-drafts").glob(".draft-*.tmp"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="directory fsync is POSIX only")
+def test_a_refused_folder_flush_after_the_replace_still_reports_the_save(tmp_path, monkeypatch):
+    """The record is on disk once the replace returns, so a refused folder flush is ignored."""
+    store = _enabled(tmp_path)
+    real_fsync, real_close = os.fsync, os.close
+    refused: list[int] = []
+    closed: list[int] = []
+
+    def refuse_folder_flush(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            refused.append(fd)
+            raise OSError(errno.EINVAL, "directory fsync is not supported")
+        real_fsync(fd)
+
+    def close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(os, "fsync", refuse_folder_flush)
+    monkeypatch.setattr(os, "close", close)
+    result = store.save(record(sql="SELECT 2"), permit=DraftPermit())
+    assert result.code is None
+    assert result.records == (record(sql="SELECT 2"),)
+    [descriptor] = refused
+    assert descriptor in closed
+    assert store.list().records == (record(sql="SELECT 2"),)
     assert not tuple((tmp_path / "athena-drafts").glob(".draft-*.tmp"))
 
 

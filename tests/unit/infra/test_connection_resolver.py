@@ -213,6 +213,39 @@ class TestList:
             "prod": "eu-west-1",
         }
 
+    def test_profile_headers_are_parsed_as_botocore_parses_them(
+        self, tmp_path: Path, store: ConfigStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every discovered profile is one boto3 can open, and none boto3 can open is missed."""
+        import botocore.session
+
+        cfg, creds = _write_aws_files(
+            tmp_path,
+            config_body=(
+                "[default]\nregion = us-east-1\n"
+                '[profile "dev team"]\nregion = eu-west-1\n'
+                "[profile a b]\nregion = us-west-2\n"
+                "[profile   spaced]\nregion = ap-south-1\n"
+                "[profile\ttabbed]\nregion = ca-central-1\n"
+                "[profile x # note]\nregion = sa-east-1\n"
+                "[profile 'unterminated]\nregion = us-east-2\n"
+                '[sso-session "corp sso"]\nsso_region = us-east-1\n'
+            ),
+            credentials_body="[plain name]\naws_access_key_id = AKIA\n",
+        )
+        resolver = ConnectionResolver(
+            config_store=store,
+            aws_config_path=cfg,
+            aws_credentials_path=creds,
+        )
+        regions = {c.name: c.region for c in resolver.list()}
+        assert set(regions) == {"default", "dev team", "spaced", "tabbed", "plain name"}
+        assert regions["dev team"] == "eu-west-1"
+        assert regions["tabbed"] == "ca-central-1"
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(cfg))
+        monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(creds))
+        assert set(regions) == set(botocore.session.Session().available_profiles)
+
     def test_auto_discovers_from_credentials_only(self, tmp_path: Path, store: ConfigStore) -> None:
         cfg, creds = _write_aws_files(
             tmp_path,

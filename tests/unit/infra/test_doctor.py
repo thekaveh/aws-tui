@@ -232,6 +232,27 @@ def test_valid_modern_and_legacy_sso_reuses_token_probe(paths, modern, monkeypat
     assert probe.call_count == 1
 
 
+def test_quoted_profile_and_sso_session_headers_are_read_as_botocore_reads_them(paths):
+    """``[sso-session "corp sso"]`` defines ``corp sso``; the quotes were kept and the session missed."""
+    _aws(
+        paths,
+        '[profile "dev team"]\nsso_session = corp sso\nsso_account_id = 123456789012\n'
+        "sso_role_name = synthetic-role\n"
+        '[sso-session "corp sso"]\nsso_start_url = https://example.invalid/start\n'
+        "sso_region = us-east-1\n",
+    )
+    cache = paths.sso_cache_dir / (hashlib.sha1(b"corp sso").hexdigest() + ".json")
+    expires = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    cache.write_text(
+        json.dumps({"accessToken": "synthetic-access-token", "expiresAt": expires}),
+        encoding="utf-8",
+    )
+    session = botocore.session.Session()
+    session.set_config_variable("config_file", str(paths.aws_config_file))
+    assert session.available_profiles == ["dev team"]
+    assert [check.result for check in _auth(collect_local_diagnostics(paths))] == ["ok"]
+
+
 @pytest.mark.parametrize(
     "state",
     [

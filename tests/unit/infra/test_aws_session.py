@@ -174,6 +174,27 @@ class TestProbeTokenAws:
         result = session.probe_token(_aws_conn())
         assert result.state is TokenState.EXPIRED
 
+    def test_a_quoted_profile_header_finds_its_sso_cache_entry(self, tmp_path: Path) -> None:
+        """``[profile "dev team"]`` defines ``dev team``, as botocore reads the header.
+
+        The lookup searched for the literal section ``profile dev team``, found no SSO
+        configuration, and reported an expired token as connected.
+        """
+        aws_cfg = tmp_path / ".aws" / "config"
+        aws_cfg.parent.mkdir(parents=True)
+        aws_cfg.write_text(
+            '[profile "dev team"]\nsso_session = corp\n'
+            "[sso-session corp]\nsso_start_url = https://example.awsapps.com/start\n",
+            encoding="utf-8",
+        )
+        cache_dir = tmp_path / "sso-cache"
+        expires = datetime.now(UTC) - timedelta(hours=1)
+        _write_cache_entry(cache_dir, cache_key=_sha1("corp"), expires_at=expires)
+
+        session = AwsSession(sso_cache_dir=cache_dir, aws_config_path=aws_cfg)
+        result = session.probe_token(_aws_conn("dev team"))
+        assert result.state is TokenState.EXPIRED
+
     def test_missing_cache_file_returns_missing(self, tmp_path: Path) -> None:
         aws_cfg = tmp_path / ".aws" / "config"
         _write_aws_config_with_sso(aws_cfg, profile="dev", sso_session="company-sso")

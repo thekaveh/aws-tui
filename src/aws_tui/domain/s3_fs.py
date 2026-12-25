@@ -726,6 +726,10 @@ class S3FS:
                     ):
                         raise ProviderError("invalid or repeated S3 version pagination marker pair")
                     seen_markers.add((next_key, next_version))
+                    # A key sorts before every longer key it prefixes, so a marker past it
+                    # means the next pages hold only neighbours: the history is complete.
+                    if next_key != key:
+                        break
                     request.update(KeyMarker=next_key, VersionIdMarker=next_version)
                 else:
                     raise ProviderError(

@@ -31,6 +31,7 @@ from typing import Any, Final
 import aioboto3
 from botocore.config import Config as BotoConfig
 
+from aws_tui.infra.aws_config_sections import config_profile_name
 from aws_tui.infra.connection_resolver import Connection, _default_aws_config_path
 from aws_tui.version import __version__
 
@@ -183,11 +184,13 @@ class AwsSession:
             )
             return None
 
+        # Find the section by the name botocore parses from each header, so
+        # ``[profile "dev team"]`` defines ``dev team``. As in botocore, a later
+        # section for the same profile replaces an earlier one.
         section: str | None = None
-        if parser.has_section(f"profile {profile}"):
-            section = f"profile {profile}"
-        elif profile == "default" and parser.has_section("default"):
-            section = "default"
+        for candidate in parser.sections():
+            if config_profile_name(candidate) == profile:
+                section = candidate
         if section is None:
             return None
 

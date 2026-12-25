@@ -242,13 +242,16 @@ def _atomic_record(directory: Path, name: str, payload: bytes, permit: DraftPerm
             return False
         # Cancellation cannot roll back a physical replace once entered.
         temporary.replace(directory / name)
+        # The record is on disk now. The folder flush only narrows the crash window, and some
+        # file systems refuse it every time, so a failure must not report the save as failed.
         if os.name == "posix":
-            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-            directory_fd = os.open(directory, flags)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            with contextlib.suppress(OSError):
+                flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                directory_fd = os.open(directory, flags)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         return True
     finally:
         with contextlib.suppress(FileNotFoundError):

@@ -23,6 +23,7 @@ from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlsplit, urlunsplit
 
+from aws_tui.infra.aws_config_sections import config_profile_name, config_section_name
 from aws_tui.infra.aws_session import (
     _SKEW_BUFFER,
     AwsSession,
@@ -207,19 +208,16 @@ def _profile_metadata(
             invalid.add(source)
             continue
         for section in parser.sections():
-            if is_config and section.startswith("sso-session "):
-                name = section[len("sso-session ") :].strip()
-                sso_sessions[name] = dict(parser.items(section))
+            # Config headers are parsed as botocore parses them; credentials
+            # sections are profile names as written.
+            if is_config and section.startswith("sso-session"):
+                session_name = config_section_name(section, "sso-session")
+                if session_name is not None:
+                    sso_sessions[session_name] = dict(parser.items(section))
                 continue
-            if is_config:
-                if section == "default":
-                    name = section
-                elif section.startswith("profile "):
-                    name = section[len("profile ") :].strip()
-                else:
-                    continue
-            else:
-                name = section
+            name = config_profile_name(section) if is_config else section
+            if name is None:
+                continue
             fields = (
                 "sso_session",
                 "sso_start_url",
