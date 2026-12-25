@@ -407,8 +407,8 @@ class S3ConnectionsVM(ComponentVM):
     def _ensure_credential_service_available(self, entry: ConnectionEntry, service: str) -> None:
         if self._writes_keychain(entry) and self._service_is_still_referenced(service):
             raise ConfigError(
-                "credential service is referenced by another connection; "
-                "use an unshared credential reference"
+                "another connection uses this keychain entry; "
+                "give this connection its own entry for credentials"
             )
 
     def _ensure_writable(self) -> None:

@@ -1253,10 +1253,7 @@ class S3FS:
                     raise _map_client_error(exc, src_key) from exc
                 response_revision = _copy_response_revision(copy_response, size=source_entry.size)
                 if response_revision is None:
-                    message = _manual_cleanup_message(
-                        dst_key,
-                        "the copy response ETag ownership token was missing",
-                    )
+                    message = _manual_cleanup_message(dst_key, _COPY_RESPONSE_WITHOUT_ETAG)
                     if copy_cancelled:
                         cancellation = asyncio.CancelledError()
                         cancellation.add_note(message)
@@ -2323,6 +2320,11 @@ def _cleanup_revision_args(bucket: str, key: str, token: str) -> dict[str, Any]:
     return {"Bucket": bucket, "Key": key, "VersionId": revision.version_id}
 
 
+# Without an ETag in the copy response, a rename cannot prove that it wrote the
+# destination revision, so it leaves that revision for manual cleanup.
+_COPY_RESPONSE_WITHOUT_ETAG = "the copy response had no ETag to prove ownership"
+
+
 def _manual_cleanup_message(key: str, detail: str) -> str:
     return f"S3 rename could not safely remove {key}; manual cleanup required: {detail}"
 
@@ -2620,7 +2622,7 @@ _AUTH_HINT: str = (
     "  - `aws sso login --profile <name>` to refresh SSO\n"
     "  - check ~/.aws/config for `credential_process` / `source_profile`\n"
     "  - export AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and, for temporary "
-    "credentials, AWS_SESSION_TOKEN explicitly"
+    "credentials, AWS_SESSION_TOKEN"
 )
 
 
@@ -2629,7 +2631,9 @@ def _auth_error(exc: BaseException) -> AuthRequiredError:
     the project's canonical recovery hint. Used by every auth catch
     site in :class:`S3FS` so the hint stays in one place."""
     if isinstance(exc, CredentialRetrievalError):
-        return AuthRequiredError(f"AWS auth: credential process failed.\n{_AUTH_HINT}")
+        return AuthRequiredError(
+            f"AWS auth: could not get credentials; check credential_process.\n{_AUTH_HINT}"
+        )
     return AuthRequiredError(f"AWS auth: {exc}.\n{_AUTH_HINT}")
 
 

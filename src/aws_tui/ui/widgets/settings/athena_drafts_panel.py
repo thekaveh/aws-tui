@@ -143,14 +143,24 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
                 self._refresh()
                 self._restore_focus(refocus, after_dialog=after_dialog)
 
+    def _settings_default(self) -> Widget | None:
+        # The Settings page hosts this panel; ask it where its default focus goes.
+        for node in self.ancestors:
+            target = getattr(node, "focus_default_target", None)
+            if callable(target):
+                result = target()
+                return result if isinstance(result, Widget) else None
+        return None
+
     def _restore_focus(self, button_id: str | None, *, after_dialog: bool = False) -> None:
         # Only when the change dropped the focus: a user who moved it elsewhere,
         # or opened a dialog over Settings, keeps it there. A successful cleanup
         # or retry hides its button, so the focus then goes to the toggle. When
         # this change asked for confirmation, Settings puts the focus on its first
-        # section as the dialog closes; the user confirmed through this button.
+        # section as the dialog closes; the user confirmed through this button, so
+        # the focus comes back from there, but not from a place the user chose.
         focused = self.app.focused if self.is_running else None
-        moved = focused is not None and not (after_dialog and focused not in self.walk_children())
+        moved = focused is not None and not (after_dialog and focused is self._settings_default())
         if button_id is None or not self.is_running or not is_on_active_screen(self) or moved:
             return
         buttons = [*self.query(f"#{button_id}").results(Button)]

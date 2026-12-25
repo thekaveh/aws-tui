@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from contextlib import asynccontextmanager
 from html import unescape
@@ -18,6 +19,7 @@ from aws_tui.infra.config_store import ConfigStore
 from aws_tui.ui.widgets.athena.drafts_modal import AthenaDraftsModal
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+from aws_tui.ui.widgets.settings.athena_drafts_panel import AthenaDraftsPanel
 from aws_tui.ui.widgets.settings_view import SettingsView
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
@@ -403,6 +405,52 @@ async def test_disabling_drafts_through_the_dialog_gives_the_focus_back_to_the_t
             lambda: app.focused is not None and app.focused.id == "athena-drafts-toggle",
             what="the focus back on the drafts toggle after the dialog",
         )
+
+
+async def test_a_focus_move_during_the_confirmed_change_is_kept(tmp_path, monkeypatch):
+    """The panel takes the focus back only from the place Settings chose after the dialog."""
+    async with mounted_draft_app(tmp_path, monkeypatch, size=(120, 40)) as (
+        app,
+        _ctx,
+        runtime,
+        _store,
+        _config,
+        _client,
+        pilot,
+    ):
+        app.action_open_settings()
+        await wait_until(lambda: bool(app.query(SettingsView)), what="Settings mounted")
+        await drain_workers(app)
+        app.focus_active_service_pane()
+        await pilot.pause()
+        await pilot.press("enter")  # Collapse Connections to expose the complete draft panel.
+        await pilot.pause()
+        await tab_to(pilot, "athena-drafts-toggle")
+        await pilot.press("enter")
+        await drain_workers(app)
+        assert runtime.enabled
+        panel = app.query_one(AthenaDraftsPanel)
+        release = asyncio.Event()
+        original = panel._vm.set_enabled
+
+        async def held_set_enabled(value):
+            await release.wait()
+            return await original(value)
+
+        monkeypatch.setattr(panel._vm, "set_enabled", held_set_enabled)
+        await tab_to(pilot, "athena-drafts-toggle")
+        await pilot.press("enter")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="disable confirmation")
+        await pilot.press("tab", "enter")
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
+        nav = app.query_one("#nav-menu")
+        nav.focus()
+        await wait_until(lambda: app.focused is nav, what="the user's move to the navigation rail")
+        release.set()
+        await drain_workers(app)
+        assert not runtime.enabled
+        await pilot.pause()
+        assert app.focused is nav
 
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])

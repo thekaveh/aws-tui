@@ -271,7 +271,7 @@ def test_update_refuses_to_reuse_a_revision_shared_by_another_connection(
             update(name, entry)
 
         monkeypatch.setattr(store, "update_connection", record_update)
-        with pytest.raises(ConfigError, match="referenced by another connection"):
+        with pytest.raises(ConfigError, match="another connection uses this keychain entry"):
             vm.update("secure", replace(_entry("secure"), access_key_id="THIRDKEY"))
 
         assert persisted == []
@@ -312,7 +312,7 @@ def test_add_refuses_to_reuse_a_primary_service_shared_by_another_connection(
         vm.remove("secure")
         before_secrets = dict(keychain._store)
 
-        with pytest.raises(ConfigError, match="referenced by another connection"):
+        with pytest.raises(ConfigError, match="another connection uses this keychain entry"):
             vm.add(replace(_entry("secure"), access_key_id="NEWKEY"))
 
         assert "secure" not in store.load().connections

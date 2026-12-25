@@ -158,7 +158,7 @@ _TRANSPORT_EXCEPTIONS = AWS_TRANSPORT_EXCEPTIONS
 def map_glue_error(exc: BaseException) -> ProviderError | None:
     """Map botocore and Glue wire failures to the provider error taxonomy."""
     if isinstance(exc, AWS_CREDENTIAL_EXCEPTIONS):
-        return AuthRequiredError("AWS credentials unavailable")
+        return AuthRequiredError("no usable AWS credentials")
     if isinstance(exc, _TRANSPORT_EXCEPTIONS):
         return ProviderUnreachableError("Glue endpoint unavailable")
     if isinstance(exc, botocore.exceptions.ClientError):
@@ -241,7 +241,7 @@ def _glue_error_message(code: str) -> str:
     if code in _ACCESS_DENIED_CODES:
         return "Glue access denied"
     if code in AWS_AUTH_ERROR_CODES:
-        return "AWS credentials unavailable"
+        return "no usable AWS credentials"
     if code in _NOT_FOUND_CODES:
         return "Glue resource not found"
     if code in _THROTTLED_CODES:

@@ -426,7 +426,7 @@ ERROR_CASES = [
     (
         AuthRequiredError,
         "auth_required",
-        "authentication is required to request cancellation; refresh credentials before a deliberate retry",
+        "authentication is required to request cancellation; before a deliberate retry, refresh credentials",
     ),
     (
         ValidationError,

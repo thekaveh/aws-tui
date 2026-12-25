@@ -2078,37 +2078,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
             return False
 
-        # Recovery-hint toast. Originally sticky so the user could read
-        # the recovery command at their own pace; the user reported the
-        # sticky behavior felt intrusive ("remains there which is not
-        # something I want, I want it to disappear after a count down"),
-        # so switched to a non-sticky toast with a generous 12-second
-        # timeout. That's long enough to read a one-line command,
-        # short enough not to crowd subsequent toasts.
-        profile = initial_conn.profile or initial_conn.name
-        message, action = {
-            "aws-sso-expired": (
-                f"SSO expired for [b]{profile}[/], both panes set to local",
-                f"run [b]aws sso login --profile {profile}[/], then press [b]a[/] to retry",
-            ),
-            "aws-no-creds": (
-                f"no session for [b]{profile}[/], both panes set to local",
-                "repair credentials externally, then press [b]a[/] to retry",
-            ),
-        }.get(
-            reason,
-            (f"{initial_conn.name} unavailable, both panes set to local", None),
-        )
-        # ``chain-exhausted`` callers (``_initial_mount_worker``)
-        # already raised the boot-chain's own local-fallback toast;
-        # don't double-up. Other callers (legacy direct invocation)
-        # still get the per-reason recovery hint.
+        # ``chain-exhausted`` callers (the boot chain and the service mount
+        # fallback) already raised the boot chain's own local-fallback toast;
+        # don't double up. Any other caller gets one short notice.
         if reason != "chain-exhausted":
             notifications.advise(
                 ctx.root_vm.chrome.toast_stack,
                 subject="Auth",
-                message=message,
-                action=action,
+                message=f"{initial_conn.name} unavailable, both panes set to local",
                 toast_id=f"initial-fallback-{reason}-{initial_conn.name}",
             )
         ctx.log_sink.info(
@@ -5486,12 +5463,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     @staticmethod
     def _credential_error_for_state(state: PaneState) -> BaseException:
         if state is PaneState.AUTH_REQUIRED:
-            return AuthRequiredError("credential recovery read requires authentication")
+            return AuthRequiredError("recovery read requires authentication")
         if state is PaneState.FORBIDDEN:
-            return PermissionDeniedError("credential recovery read was denied")
+            return PermissionDeniedError("recovery read was denied")
         if state is PaneState.UNREACHABLE:
-            return ProviderUnreachableError("credential recovery endpoint is unreachable")
-        return RuntimeError("credential recovery read failed")
+            return ProviderUnreachableError("recovery endpoint is unreachable")
+        return RuntimeError("recovery read failed")
 
     def _show_credential_guidance(self, guidance: RecoveryGuidance) -> None:
         notifications.advise(
@@ -5872,7 +5849,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if hosted.cancel_busy:
                 raise ValueError("EMR recovery is unavailable during cancellation")
             return (hosted.export_credential_recovery_snapshot(), hosted.job_run_logs.following)
-        raise TypeError("unsupported credential recovery page")
+        raise TypeError("unsupported recovery page")
 
     async def _discard_staged_service_recovery(self, candidate: object) -> None:
         """Drain and dispose an off-screen candidate that was not adopted."""

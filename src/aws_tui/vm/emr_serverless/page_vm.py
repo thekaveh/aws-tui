@@ -410,7 +410,7 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         if isinstance(error, AuthRequiredError):
             return CancelJobRunResult(
                 "auth_required",
-                "authentication is required to request cancellation; refresh credentials before a deliberate retry",
+                "authentication is required to request cancellation; before a deliberate retry, refresh credentials",
             )
         if isinstance(error, ValidationError):
             return CancelJobRunResult(

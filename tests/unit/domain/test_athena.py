@@ -1712,7 +1712,7 @@ def test_credential_retrieval_failure_never_carries_the_process_output() -> None
     assert isinstance(mapped, AuthRequiredError)
     assert leaked not in str(mapped)
     assert "command output" not in str(mapped)
-    assert str(mapped) == "credential process failed"
+    assert str(mapped) == "could not get credentials; check credential_process"
 
 
 def test_other_credential_failures_still_report_their_reason() -> None:
@@ -1725,7 +1725,7 @@ def test_other_credential_failures_still_report_their_reason() -> None:
 
     assert isinstance(mapped, AuthRequiredError)
     assert str(mapped), "the message was blanked entirely"
-    assert str(mapped) != "credential process failed"
+    assert str(mapped) != "could not get credentials; check credential_process"
 
 
 @pytest.mark.asyncio

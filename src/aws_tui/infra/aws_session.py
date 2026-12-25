@@ -123,9 +123,9 @@ class AwsSession:
             payload = json.loads(cache_file.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             # JSONDecodeError and UnicodeDecodeError are both ValueError.
-            raise TokenLoadError(f"could not read SSO token cache at {cache_file}") from exc
+            raise TokenLoadError(f"could not read SSO cache file {cache_file}") from exc
         if not isinstance(payload, dict):
-            raise TokenLoadError(f"SSO token cache at {cache_file} is not an object")
+            raise TokenLoadError(f"SSO cache file {cache_file} is not an object")
 
         expires_raw = payload.get("expiresAt")
         if not isinstance(expires_raw, str):

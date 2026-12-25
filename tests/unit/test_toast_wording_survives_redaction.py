@@ -1,31 +1,55 @@
-"""App-written toast text reaches the user as it was written.
+"""App-written text reaches the user as it was written.
 
-Every toast message and action goes through ``redact_text``, the rule that
-also cleans logs and crash dumps. That rule reads the word after "credentials",
-"secret", "token" or "password" as a secret value, so the app's own wording was
-shown as "credentials [REDACTED] the command palette" or "SSO token [REDACTED]".
-App wording ends on such a word or puts "," or ";" after it.
+Toast messages and actions, pane and dialog errors, and doctor output all go
+through ``redact_text``, the rule that also cleans logs and crash dumps. That
+rule reads the word after "credentials", "secret", "token" or "password" as a
+secret value, so the app's own wording was shown as "credentials [REDACTED] the
+command palette" or "SSO token [REDACTED]". App wording ends on such a word or
+puts "," or ";" after it.
+
+The static scan at the end is the backstop: every string literal in the modules
+that write this text comes back from ``redact_text`` with its words unchanged.
 """
 
 from __future__ import annotations
 
+import ast
+import os
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from botocore.exceptions import CredentialRetrievalError, NoCredentialsError
 
+import aws_tui
 from aws_tui import app as app_module
+from aws_tui.domain import athena, emr_serverless, glue, overview_client, s3_fs
+from aws_tui.domain.aws_auth import AWS_AUTH_ERROR_CODES
 from aws_tui.domain.filesystem import (
     AuthRequiredError,
+    NotFoundError,
     PermissionDeniedError,
+    ProviderError,
     ProviderUnreachableError,
+    ThrottledError,
+    ValidationError,
 )
+from aws_tui.infra import doctor
 from aws_tui.infra.aws_session import TokenState
+from aws_tui.infra.config_store import ConfigError, ConnectionEntry, _validate_connection_entry
 from aws_tui.infra.connection_resolver import Connection
+from aws_tui.infra.doctor import DoctorPaths, collect_local_diagnostics
 from aws_tui.infra.redaction import redact_text
+from aws_tui.services.s3.service import _aioboto3_session_for
+from aws_tui.ui import notifications
+from aws_tui.vm._errors import visible_error_text
 from aws_tui.vm.chrome.toast_vm import ToastModel
 from aws_tui.vm.credential_recovery import classify_recovery_failure
+from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
+from aws_tui.vm.settings.s3_connections_vm import S3ConnectionsVM
 
 
 class _StubStack:
@@ -190,3 +214,289 @@ async def test_the_recovery_success_toast_is_shown_as_written(
 
     assert [model.id for model in stack.raised] == ["credential-recovery-success"]
     _assert_shown_as_written(stack)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionDeniedError("denied"),
+        NotFoundError("missing"),
+        ThrottledError("throttled"),
+        ProviderUnreachableError("down"),
+        AuthRequiredError("auth"),
+        ValidationError("invalid"),
+        RuntimeError("other"),
+    ],
+)
+def test_each_emr_cancel_failure_toast_is_shown_as_written(error: Exception) -> None:
+    result = EmrServerlessPageVM._cancel_error_result(error)
+    assert result.message
+    stack = _StubStack()
+
+    notifications.advise(stack, subject="Job", message=result.message)  # type: ignore[arg-type]
+
+    _assert_shown_as_written(stack)
+
+
+def _assert_doctor_shows_as_written(check: doctor.DoctorCheck) -> None:
+    assert check._public()["next_step"] == check.next_step
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["ok", "missing_credentials", "expired_sso", "unreadable_sso", "invalid_config", "unverified"],
+)
+def test_each_doctor_authentication_step_is_shown_as_written(result: str) -> None:
+    _assert_doctor_shows_as_written(doctor._auth_check(result, {}))
+
+
+@pytest.fixture
+def offline_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DoctorPaths:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("HOME", str(home))
+    for key in tuple(os.environ):
+        if key.startswith("AWS_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("BOTO_CONFIG", str(home / "absent-boto-config"))
+    paths = DoctorPaths(
+        home / "config.toml",
+        home / "cache",
+        home / "aws-config",
+        home / "aws-credentials",
+        home / "sso",
+    )
+    paths.sso_cache_dir.mkdir()
+    return paths
+
+
+def test_every_doctor_step_without_sources_is_shown_as_written(offline_paths: DoctorPaths) -> None:
+    report = collect_local_diagnostics(offline_paths)
+
+    assert {check.name for check in report.checks} >= {"sources", "offline"}
+    for check in report.checks:
+        _assert_doctor_shows_as_written(check)
+
+
+def test_the_doctor_step_for_an_unparsable_config_is_shown_as_written(
+    offline_paths: DoctorPaths,
+) -> None:
+    offline_paths.config_file.write_text("[connections.broken\n", encoding="utf-8")
+
+    report = collect_local_diagnostics(offline_paths)
+
+    config = next(check for check in report.checks if check.name == "config")
+    assert config.result == "invalid_config"
+    for check in report.checks:
+        _assert_doctor_shows_as_written(check)
+
+
+def _probe_next_steps() -> list[str]:
+    """The constant next step of every ``_check`` and ``_ProbeStop`` in doctor_probe.py."""
+    tree = ast.parse(_source_path("infra/doctor_probe.py").read_text(encoding="utf-8"))
+    steps: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        position = {"_check": 2, "_ProbeStop": 1}.get(node.func.id)
+        if position is None or len(node.args) <= position:
+            continue
+        argument = node.args[position]
+        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+            steps.append(argument.value)
+    return steps
+
+
+def test_every_doctor_probe_step_is_shown_as_written() -> None:
+    steps = _probe_next_steps()
+
+    assert len(steps) >= 10, steps
+    for step in steps:
+        assert doctor._display(step) == step
+
+
+def _credential_process_failure() -> CredentialRetrievalError:
+    return CredentialRetrievalError(provider="process", error_msg="synthetic process output")
+
+
+def _assert_error_shown_as_written(error: BaseException | None) -> None:
+    assert error is not None
+    assert visible_error_text(error) == str(error)
+
+
+@pytest.mark.parametrize(
+    "error", [_credential_process_failure(), NoCredentialsError()], ids=["process", "none"]
+)
+def test_the_s3_authentication_error_is_shown_as_written(error: BaseException) -> None:
+    mapped = s3_fs._auth_error(error)
+
+    _assert_error_shown_as_written(mapped)
+    assert str(mapped).endswith(s3_fs._AUTH_HINT)
+
+
+def test_the_s3_rename_cleanup_error_is_shown_as_written() -> None:
+    message = s3_fs._manual_cleanup_message("destination", s3_fs._COPY_RESPONSE_WITHOUT_ETAG)
+
+    _assert_error_shown_as_written(ProviderError(message))
+
+
+def test_the_s3_compatible_missing_keys_error_is_shown_as_written() -> None:
+    connection = Connection(
+        name="minio-local",
+        kind="s3-compatible",
+        region="us-east-1",
+        source="explicit",
+        endpoint_url="http://localhost:9000",
+    )
+
+    with pytest.raises(AuthRequiredError) as raised:
+        _aioboto3_session_for(connection)
+
+    _assert_error_shown_as_written(raised.value)
+
+
+def test_the_glue_missing_credentials_error_is_shown_as_written() -> None:
+    _assert_error_shown_as_written(glue.map_glue_error(NoCredentialsError()))
+
+
+@pytest.mark.parametrize("code", sorted(AWS_AUTH_ERROR_CODES))
+def test_each_glue_authentication_message_is_shown_as_written(code: str) -> None:
+    message = glue._glue_error_message(code)
+
+    assert redact_text(message) == message
+
+
+def test_the_emr_credential_process_error_is_shown_as_written() -> None:
+    _assert_error_shown_as_written(emr_serverless._map_boto_error(_credential_process_failure()))
+
+
+def test_the_athena_credential_process_error_is_shown_as_written() -> None:
+    _assert_error_shown_as_written(athena.map_athena_error(_credential_process_failure()))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        AuthRequiredError("raw"),
+        PermissionDeniedError("raw"),
+        ThrottledError("raw"),
+        NotFoundError("raw"),
+        ProviderUnreachableError("raw"),
+        ValidationError("raw"),
+        ProviderError("raw"),
+    ],
+)
+def test_each_overview_error_summary_is_shown_as_written(error: ProviderError) -> None:
+    _assert_error_shown_as_written(overview_client._safe_error(error))
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    ["static", "unsupported:reference"],
+)
+def test_each_connection_credentials_error_is_shown_as_written(credentials: str) -> None:
+    entry = ConnectionEntry(
+        name="minio-local",
+        kind="s3-compatible",
+        endpoint_url="https://objects.example.test",
+        credentials=credentials,
+    )
+
+    with pytest.raises(ConfigError) as raised:
+        _validate_connection_entry(entry)
+
+    assert redact_text(str(raised.value)) == str(raised.value)
+
+
+def test_the_shared_keychain_entry_error_is_shown_as_written() -> None:
+    vm: Any = SimpleNamespace(
+        _writes_keychain=lambda _entry: True, _service_is_still_referenced=lambda _service: True
+    )
+
+    with pytest.raises(ConfigError) as raised:
+        S3ConnectionsVM._ensure_credential_service_available(vm, object(), "aws-tui:minio-local")
+
+    assert redact_text(str(raised.value)) == str(raised.value)
+
+
+# Every module that writes text a user can see in a toast, pane, dialog or doctor report.
+_SCANNED_MODULES = (
+    "app.py",
+    "vm/credential_recovery.py",
+    "vm/emr_serverless/page_vm.py",
+    "infra/doctor.py",
+    "infra/doctor_probe.py",
+    "domain/s3_fs.py",
+    "domain/emr_serverless.py",
+    "domain/athena.py",
+    "domain/glue.py",
+    "domain/overview_client.py",
+    "infra/config_store.py",
+    "vm/settings/s3_connections_vm.py",
+    "services/s3/service.py",
+    "infra/keymap_store.py",
+    "infra/aws_session.py",
+    "domain/athena_runner.py",
+)
+_FIELD = "VALUE"
+
+
+def _source_path(relative: str) -> Path:
+    return Path(aws_tui.__file__).parent / relative
+
+
+def _docstrings(tree: ast.Module) -> set[int]:
+    owners = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, owners) and node.body and isinstance(node.body[0], ast.Expr):
+            found.add(id(node.body[0].value))
+    return found
+
+
+def _literal_pieces(node: ast.AST) -> list[str] | None:
+    """The literal text of a string or f-string, split where an f-string inserts a value."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if not isinstance(node, ast.JoinedStr):
+        return None
+    pieces = [""]
+    for value in node.values:
+        if isinstance(value, ast.Constant):
+            pieces[-1] += str(value.value)
+        else:
+            pieces.append("")
+    return pieces
+
+
+def _words_changed_by_redaction(relative: str) -> list[str]:
+    """Literals whose own words ``redact_text`` changes.
+
+    An f-string's inserted values become a neutral word. Redaction may hide such a value, for
+    example ``credentials=...`` in a ``__repr__``, but never the words the code wrote.
+    """
+    tree = ast.parse(_source_path(relative).read_text(encoding="utf-8"))
+    skipped = _docstrings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            skipped.update(id(value) for value in node.values)
+    changed: list[str] = []
+    for node in ast.walk(tree):
+        pieces = None if id(node) in skipped else _literal_pieces(node)
+        if pieces is None:
+            continue
+        text = _FIELD.join(pieces)
+        shown = redact_text(text)
+        kept = rf"(?:{_FIELD}|\[REDACTED\])".join(re.escape(piece) for piece in pieces)
+        if re.fullmatch(kept, shown, re.DOTALL) is None:
+            changed.append(f"{relative}:{getattr(node, 'lineno', '?')}: {text!r} -> {shown!r}")
+    return changed
+
+
+@pytest.mark.parametrize("relative", _SCANNED_MODULES)
+def test_no_app_wording_in_the_module_is_changed_by_redaction(relative: str) -> None:
+    assert _source_path(relative).is_file()
+
+    assert _words_changed_by_redaction(relative) == []

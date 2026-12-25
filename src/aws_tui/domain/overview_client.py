@@ -43,7 +43,7 @@ def _safe_error(error: ProviderError) -> ProviderError:
     # Some shared mappers preserve SDK Message text. The overview needs only
     # the taxonomy; raw exception payloads must not become section summaries.
     for error_type, message in (
-        (AuthRequiredError, "AWS credentials unavailable"),
+        (AuthRequiredError, "no usable AWS credentials"),
         (PermissionDeniedError, "Overview access denied"),
         (ThrottledError, "Overview request throttled"),
         (NotFoundError, "Watched resource unavailable"),

@@ -914,15 +914,15 @@ def _validate_connection_entry(entry: ConnectionEntry) -> None:
     if spec == "static":
         if not (entry.access_key_id or "").strip() or not (entry.secret_access_key or "").strip():
             raise ConfigError(
-                f"connection {entry.name!r} static credentials require nonblank "
-                "access_key_id and secret_access_key"
+                f"connection {entry.name!r} uses static credentials; set nonblank values "
+                "for both of these keys: access_key_id, secret_access_key"
             )
         return
     for prefix in ("keychain:", "env:", "aws-profile:"):
         if spec.startswith(prefix) and spec[len(prefix) :].strip():
             return
     raise ConfigError(
-        f"connection {entry.name!r} credentials must be static or a nonblank "
+        f"connection {entry.name!r} has unsupported credentials; use static or a nonblank "
         "keychain:, env:, or aws-profile: reference"
     )
 

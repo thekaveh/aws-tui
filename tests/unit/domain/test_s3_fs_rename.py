@@ -432,7 +432,7 @@ async def test_rename_requires_manual_cleanup_when_response_omits_etag(
     else:
         client.copy_object.side_effect = None
         client.copy_object.return_value = {}
-    with pytest.raises(ProviderError, match=r"manual cleanup required.*copy response ETag"):
+    with pytest.raises(ProviderError, match=r"manual cleanup required.*copy response had no ETag"):
         await _rename_with_size(monkeypatch, client, size)
 
     assert all(call.kwargs["Key"] != "destination" for call in client.head_object.await_args_list)

@@ -67,7 +67,7 @@ class _ProbeStop(Exception):
 
 class _ReadOnlyTokenCache(JSONFileCache):  # type: ignore[misc]
     def __setitem__(self, cache_key: str, value: Any) -> None:
-        raise RuntimeError("Probe token caches are read-only")
+        raise RuntimeError("Probe caches are read-only")
 
 
 class _ReadOnlySSOTokenProvider(SSOTokenProvider):  # type: ignore[misc]
@@ -108,7 +108,7 @@ class _ReadOnlyProcessProvider(ProcessProvider):  # type: ignore[misc]
         if self._credential_process is not None:
             raise _ProbeStop(
                 "skipped",
-                "This source requires credential_process. Run its authentication tool separately, then use a source with local credentials.",
+                "This source requires credential_process; run its authentication tool separately, then use a source with local credentials.",
             )
 
 
@@ -166,12 +166,13 @@ class _ProbeHTTP(URLLib3Session):  # type: ignore[misc]
             return super().send(request)
         except (ConnectTimeoutError, ReadTimeoutError, TimeoutError):
             raise _ProbeStop(
-                "timed_out", "Check credential-source network connectivity, then rerun doctor."
+                "timed_out",
+                "Check network connectivity to the source of credentials, then rerun doctor.",
             ) from None
         except (EndpointConnectionError, ConnectionClosedError, SSLError, ConnectionError):
             raise _ProbeStop(
                 "unreachable",
-                "Check credential-source network connectivity and TLS settings, then rerun doctor.",
+                "Check network connectivity and TLS settings for the source of credentials, then rerun doctor.",
             ) from None
 
 
@@ -312,7 +313,7 @@ def probe_source(name: str, paths: DoctorPaths | None = None) -> DoctorCheck:
                 return _check(
                     "missing_credentials",
                     context,
-                    "Add credentials for the selected source in Settings or its configured credential store.",
+                    "The selected source has no credentials; add them in Settings or in its configured store.",
                 )
         with ExitStack() as cleanup:
             session = _ProbeSession(cleanup)
@@ -354,7 +355,7 @@ def probe_source(name: str, paths: DoctorPaths | None = None) -> DoctorCheck:
         return _check(
             "missing_credentials",
             context,
-            "Configure credentials for the selected source or authenticate separately, then rerun doctor.",
+            "For the selected source, configure credentials, or authenticate separately, then rerun doctor.",
         )
     except UnauthorizedSSOTokenError:
         return _check(
@@ -414,7 +415,7 @@ def probe_source(name: str, paths: DoctorPaths | None = None) -> DoctorCheck:
             return _check(
                 "denied",
                 context,
-                "Check credentials and permission for the selected read-only operation, then rerun doctor.",
+                "For the selected read-only operation, check permission and credentials, then rerun doctor.",
             )
         return _check(
             "unverified",

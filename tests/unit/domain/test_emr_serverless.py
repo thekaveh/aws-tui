@@ -200,7 +200,7 @@ def test_credential_retrieval_error_is_auth_required_without_raw_stderr() -> Non
 
     assert isinstance(mapped, AuthRequiredError)
     msg = str(mapped)
-    assert "credential process failed" in msg
+    assert "could not get credentials; check credential_process" in msg
     assert "SECRET_TOKEN" not in msg
     assert "leaked" not in msg
 
@@ -311,7 +311,7 @@ async def test_list_applications_maps_client_context_auth_failure() -> None:
         await client.list_applications()
 
     msg = str(exc_info.value)
-    assert "credential process failed" in msg
+    assert "could not get credentials; check credential_process" in msg
     assert "SECRET_TOKEN" not in msg
     assert "leaked" not in msg
 
@@ -1303,7 +1303,9 @@ async def test_cancel_job_run_maps_errors_once_and_closes_context(raised, expect
 @pytest.mark.asyncio
 async def test_cancel_job_run_maps_context_entry_credentials_failure() -> None:
     client = EmrServerlessClient(session=_ContextFailureSession())
-    with pytest.raises(AuthRequiredError, match="credential process failed"):
+    with pytest.raises(
+        AuthRequiredError, match="could not get credentials; check credential_process"
+    ):
         await client.cancel_job_run("a1", "r1")
 
 

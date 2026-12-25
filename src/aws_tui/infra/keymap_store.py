@@ -93,7 +93,7 @@ def _validate_overlay_keys(action: str, keys: tuple[str, ...]) -> None:
         if not key or any(character.isspace() for character in key) or "," in key:
             raise InvalidKeybinding(
                 f"invalid keybinding {key!r} for {action!r}; "
-                "use one non-empty Textual key token per list item"
+                "use one non-empty Textual key per list item"
             )
 
 

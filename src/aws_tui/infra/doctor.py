@@ -246,12 +246,12 @@ def _has_keys(access: str | None, secret: str | None) -> bool:
 
 def _auth_check(result: str, context: Mapping[str, str]) -> DoctorCheck:
     guidance = {
-        "ok": "Local credentials are present; permissions remain unverified. Use a named probe to check access.",
-        "missing_credentials": "Add credentials in Settings or configure the AWS profile; for SSO, run aws sso login for that profile.",
+        "ok": "Found local credentials; permissions remain unverified. Use a named probe to check access.",
+        "missing_credentials": "In Settings, add credentials, or configure the AWS profile; for SSO, run aws sso login for that profile.",
         "expired_sso": "Run aws sso login for the affected profile, then rerun doctor.",
         "unreadable_sso": "Repair the affected SSO cache or run aws sso login for that profile, then rerun doctor.",
         "invalid_config": "Repair the AWS profile configuration, including SSO fields and source_profile chains; remove cycles and reference an existing profile.",
-        "unverified": "Offline checks cannot verify this credential provider. Use a named probe to check access.",
+        "unverified": "Offline checks cannot verify this source's provider of credentials; use a named probe to check access.",
     }
     return DoctorCheck(
         "auth", result, context, guidance[result], result not in {"ok", "unverified"}
@@ -465,7 +465,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
                 "config",
                 "invalid_config",
                 {"path": str(paths.config_file)},
-                "Repair config.toml syntax, unknown or misspelled keys, and connection fields, including required static credential keys, and ensure it is readable. Settings in the app names the entry.",
+                "Repair config.toml syntax, unknown or misspelled keys, and connection fields, including the required key fields for static credentials, and ensure it is readable. Settings in the app names the entry.",
                 True,
             )
         )
@@ -527,7 +527,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
             {"count": str(len(connections))},
             "Inspect local authentication checks; source discovery does not verify permissions."
             if connections
-            else "Add a connection in Settings or add an AWS profile to the shared AWS config/credentials files.",
+            else "Add a connection in Settings, or add an AWS profile to the shared AWS files (config and credentials).",
             not connections,
         )
     )
@@ -557,7 +557,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
             "offline",
             "unverified",
             {},
-            "Offline checks inspect local presence and SSO freshness only. Permissions and dynamic credential providers require a named probe.",
+            "Offline checks inspect local presence and SSO freshness only. A named probe checks permissions and dynamic providers of credentials.",
         )
     )
     checks.append(

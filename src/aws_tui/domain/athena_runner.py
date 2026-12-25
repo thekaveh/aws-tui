@@ -392,7 +392,7 @@ class AthenaQueryRunner:
             if next_token in seen_tokens:
                 raise _PreparedRunError(
                     AthenaResultShapeError,
-                    "Athena result pagination token repeated",
+                    "Athena result pagination repeated a page marker",
                 )
             seen_tokens.add(next_token)
             token = next_token

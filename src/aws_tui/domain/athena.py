@@ -157,7 +157,7 @@ def _map_athena_error(
 ) -> ProviderError | None:
     if isinstance(exc, AWS_CREDENTIAL_EXCEPTIONS):
         if isinstance(exc, botocore.exceptions.CredentialRetrievalError):
-            return AuthRequiredError("credential process failed")
+            return AuthRequiredError("could not get credentials; check credential_process")
         return AuthRequiredError(
             _sanitize_message(str(exc) or "no AWS credentials", sensitive_values)
         )
@@ -1169,7 +1169,7 @@ def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -
             exc if isinstance(exc, ProviderError) else _map_athena_error(exc, sensitive_values=())
         )
     if isinstance(mapped, AuthRequiredError):
-        raise AuthRequiredError("Refresh AWS credentials before exporting results") from None
+        raise AuthRequiredError("Sign in again before exporting results") from None
     if isinstance(mapped, PermissionDeniedError):
         raise ResultArtifactAccessError(service) from None
     if isinstance(mapped, NotFoundError):

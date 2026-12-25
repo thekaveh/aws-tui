@@ -324,7 +324,7 @@ def _map_boto_error(exc: BaseException) -> ProviderError | None:
     typed domain error instead of a crash modal."""
     if isinstance(exc, AWS_CREDENTIAL_EXCEPTIONS):
         if isinstance(exc, botocore.exceptions.CredentialRetrievalError):
-            return AuthRequiredError("credential process failed")
+            return AuthRequiredError("could not get credentials; check credential_process")
         return AuthRequiredError(str(exc) or "no AWS credentials")
     if isinstance(exc, _TRANSPORT_FAILURE_EXCEPTIONS):
         return ProviderUnreachableError(str(exc) or "endpoint unreachable")

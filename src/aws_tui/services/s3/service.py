@@ -77,7 +77,7 @@ def _aioboto3_session_for(connection: Connection) -> aioboto3.Session:
     if connection.kind == "s3-compatible":
         if not connection.access_key_id or not connection.secret_access_key:
             raise AuthRequiredError(
-                f"S3-compatible connection {connection.name!r} requires an access key and secret key"
+                f"S3-compatible connection {connection.name!r} requires both an access key and its secret"
             )
         return aioboto3.Session(
             aws_access_key_id=connection.access_key_id,
