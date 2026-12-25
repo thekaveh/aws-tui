@@ -20,6 +20,8 @@ from aws_tui.domain.athena import (
     AthenaCatalogSummary,
     AthenaWorkgroupDetail,
     AthenaWorkgroupSummary,
+    ResultArtifactChangedError,
+    ResultArtifactLimitError,
     ResultConfigurationRequiredError,
 )
 from aws_tui.domain.data_catalog import (
@@ -779,22 +781,26 @@ class InMemoryAthena:
             raise ValidationError("Original demo CSV is unavailable or export settings changed")
         path = PathRef((location.bucket, *location.path.removeprefix("/").split("/")))
         entry = await self._result_store.stat(path)
-        if entry.size is None or entry.size > max_bytes:
-            raise ValidationError("Original demo result exceeds export limits")
+        if entry.size is None:
+            raise ValidationError("Original demo result metadata is invalid")
+        if entry.size > max_bytes:
+            raise ResultArtifactLimitError()
         source = await self._result_store.read_stream(path, chunk_size=chunk_bytes)
         received = 0
         try:
             async for chunk in source:
                 received += len(chunk)
-                if received > max_bytes or received > entry.size:
-                    raise ValidationError("Original demo result exceeds export limits")
+                if received > max_bytes:
+                    raise ResultArtifactLimitError()
+                if received > entry.size:
+                    raise ResultArtifactChangedError()
                 yield chunk
         finally:
             close = getattr(source, "aclose", None)
             if close is not None:
                 await close()
         if received != entry.size:
-            raise ValidationError("Original demo result is incomplete")
+            raise ResultArtifactChangedError()
 
     async def list_named_queries_page(
         self,

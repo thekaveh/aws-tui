@@ -376,10 +376,10 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Historical S3 versions open on MinIO and Ceph. Before, millisecond listing times never matched the whole-second HEAD header, so every historical version was refused as changed.
 - An AWS profile whose `region` is set in `~/.aws/credentials` shows and uses that region, as the AWS CLI and boto3 do. Before, aws-tui used only the config file region or the default region.
 - An Original AWS CSV export of a client-side encrypted (CSE_KMS) result stops and tells you to choose normalized CSV or JSON. Before, it saved the encrypted bytes and said "Export saved".
-- An Original AWS CSV export that is over the size limit, or whose result changed after the review, says why it failed. Before, it said only "Export could not be completed".
+- An Original AWS CSV export that is over the size limit, or whose result changed after the review, says why it failed, also in demo mode. Before, it said only "Export could not be completed".
 - A wrong secret key or an expired signature on a JSON-protocol service (`InvalidSignatureException`) shows the sign-in guidance in Glue, Athena and EMR Serverless. Before, it showed a generic failure.
 - The Athena results summary for a query that returns zero rows names the execution and says "no rows". Before, it said "No results loaded".
-- Startup reads a stored source's keychain keys in the background, and the app draws its frame at once. Before, a slow or locked keychain froze the whole app at launch.
+- Startup reads a stored source's keychain keys in the background, and the app draws its frame at once. Settings chosen during that read opens when the read ends. Before, a slow or locked keychain froze the whole app at launch.
 - After a failed Save in the connection form, focus returns to the name field or to Save. Before, focus was lost, and Tab never went back into the form.
 - While Refresh all or a workspace Save runs, focus moves to the scope list or to the name field. Before, the next Enter could press Remove scope, or Close, which cancelled the save.
 - A click on a file pane's header or border also moves keyboard focus to that pane. Before, Space and `c` acted on the other pane.

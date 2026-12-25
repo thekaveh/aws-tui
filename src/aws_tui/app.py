@@ -1198,6 +1198,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # change doesn't spawn a duplicate mount worker that races the
         # on_mount direct mount (blank-screen-at-startup regression).
         self._boot_in_flight: bool = False
+        # True while the default-mount worker chooses and adopts the first source. A nav
+        # choice made then waits for that worker, because cancelling it drops the source.
+        self._boot_resolving: bool = False
         # Set to the active connection key while ``_initial_mount_worker``
         # is waiting for the LEFT pane to reach a terminal state for
         # that connection. ``_on_pane_state_changed`` resolves
@@ -1412,6 +1415,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # keychain, and a locked keychain or an unlock prompt blocks that read. on_mount
         # returns at once and Textual paints the chrome (banner, nav rail, hint legend).
         self._boot_in_flight = True
+        self._boot_resolving = True
         self._run_lifecycle_worker(
             partial(self._default_mount_worker, boot_screen=self.screen),
             group="content-mount",
@@ -1432,23 +1436,35 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     async def _default_mount_worker(self, *, boot_screen: object) -> None:
         """Choose the first source off the event loop, then boot it or mount setup."""
         ctx = self._app_ctx
-        initial_conn = await self._resolve_initial_connection()
+        try:
+            initial_conn = await self._resolve_initial_connection()
+            if initial_conn is not None:
+                try:
+                    auth_state = ctx.aws_session.probe_token(initial_conn).state
+                except Exception as exc:
+                    ctx.log_sink.error(
+                        "app.initial_probe.failed",
+                        name=initial_conn.name,
+                        error=str(exc),
+                        error_type=type(exc).__name__,
+                    )
+                    auth_state = TokenState.MISSING
+                await self.service_navigation.switch_connection(
+                    ctx.root_vm, initial_conn, auth_state
+                )
+        finally:
+            self._boot_resolving = False
+        chosen = ctx.root_vm.services_menu.selected_id
+        if chosen is not None and chosen != "s3":
+            # The user chose a service during the read; show it now.
+            self._boot_in_flight = False
+            await self._mount_external_navigation(chosen, self._supersede_table_navigation())
+            return
         if initial_conn is None:
             self._boot_in_flight = False
             await self._mount_no_connection_placeholder()
             self._request_first_run_discovery()
             return
-        try:
-            auth_state = ctx.aws_session.probe_token(initial_conn).state
-        except Exception as exc:
-            ctx.log_sink.error(
-                "app.initial_probe.failed",
-                name=initial_conn.name,
-                error=str(exc),
-                error_type=type(exc).__name__,
-            )
-            auth_state = TokenState.MISSING
-        await self.service_navigation.switch_connection(ctx.root_vm, initial_conn, auth_state)
         if not ctx.demo:
             # Drop Textual's automatic first-focus pass. By default Textual
             # focuses the first focusable widget on mount, which on the S3
@@ -9745,6 +9761,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     partial(self._mount_external_navigation, selected, generation),
                     group="content-mount",
                 )
+                return
+            if self._boot_resolving:
+                # The default-mount worker shows this choice once the first source is set.
                 return
             if selected != "s3":
                 self._boot_in_flight = False

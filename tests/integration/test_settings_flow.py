@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import threading
 from pathlib import Path
 
 import pytest
@@ -820,6 +821,86 @@ async def test_settings_selection_during_boot_mounts_without_waiting_for_boot_ch
                 with contextlib.suppress(Exception):
                     await drain_workers(app)
     finally:
+        with contextlib.suppress(Exception):
+            _dispose(ctx)
+
+
+_KEYCHAIN_DEFAULT_TOML = (
+    "[defaults]\n"
+    'connection = "minio-keychain"\n\n'
+    "[connections.minio-keychain]\n"
+    'kind = "s3-compatible"\n'
+    'endpoint_url = "http://127.0.0.1:1"\n'
+    'region = "us-east-1"\n'
+    'credentials = "keychain:minio-keychain-service"\n'
+)
+
+
+@pytest.mark.asyncio
+async def test_settings_selection_during_the_startup_keychain_read_keeps_the_default_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings during the default source's keychain read cancelled the startup worker.
+
+    The default source was never made active, so S3, Glue and Athena showed the
+    setup screen until the user chose a source by hand.
+    """
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.ui.widgets.settings_view import SettingsView
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    reading = threading.Event()
+    release = threading.Event()
+
+    class _SlowKeychain(InMemoryKeychain):
+        def get(self, service: str, key: str) -> str | None:
+            if service == "minio-keychain-service" and key == "access_key_id":
+                reading.set()
+                release.wait(EVENT_TIMEOUT_SECONDS)
+            return super().get(service, key)
+
+    keychain = _SlowKeychain()
+    keychain.set("minio-keychain-service", "access_key_id", "AKIATEST")
+    keychain.set("minio-keychain-service", "secret_access_key", "SECRETTEST")
+    monkeypatch.setattr("aws_tui.composition.Keyring", lambda: keychain)
+    monkeypatch.setattr(
+        AwsTuiApp, "_make_s3_provider_for_connection", lambda self, conn: InMemoryFS()
+    )
+    config_dir = _prep(tmp_path, _KEYCHAIN_DEFAULT_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await wait_until(reading.is_set, what="the startup keychain read to start")
+            await pilot.press("comma")
+            await wait_until(
+                lambda: ctx.root_vm.services_menu.selected_id == SETTINGS_NAV_ID,
+                what="Settings to be selected during the keychain read",
+            )
+            release.set()
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == SETTINGS_NAV_ID
+                    and len(app.query_one("#content-host").query(SettingsView)) == 1
+                ),
+                what="Settings to mount",
+            )
+            await drain_workers(app)
+            active = ctx.root_vm.active_connection
+            assert active is not None, "startup dropped the default source"
+            assert active.name == "minio-keychain"
+
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                ),
+                what="S3 to show the file panes of the default source",
+            )
+    finally:
+        release.set()
         with contextlib.suppress(Exception):
             _dispose(ctx)
 
