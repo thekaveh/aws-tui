@@ -351,18 +351,20 @@ secret is absent, so the key has to exist before the first documentation
 deploy.
 
 1. Generate a dedicated key pair:
-   `ssh-keygen -t ed25519 -C "aws-tui wiki deploy" -f ./wiki_deploy -N ""`.
+   `ssh-keygen -t ed25519 -C "aws-tui wiki deploy" -f "$HOME/.ssh/aws-tui-wiki-deploy" -N ""`.
+   The path is outside the checkout, so Git cannot commit the private key.
 2. In `thekaveh/aws-tui` → Settings → **Deploy keys** → **Add deploy key**,
-   paste `wiki_deploy.pub` and tick **Allow write access**. The wiki lives in
-   the same repository, so one deploy key covers it.
+   paste `~/.ssh/aws-tui-wiki-deploy.pub` and tick **Allow write access**.
+   The wiki lives in the same repository, so one deploy key covers it.
 3. In Settings → **Secrets and variables** → **Actions**, add
-   `WIKI_DEPLOY_KEY` with the contents of the private `wiki_deploy` file.
+   `WIKI_DEPLOY_KEY` with the contents of the private
+   `~/.ssh/aws-tui-wiki-deploy` file.
 4. The hosted wiki job writes the `WIKI_DEPLOY_KEY` secret to a file and
    passes that file to the push. A local
    `python -m scripts.docs.push_wiki --push` run needs `WIKI_DEPLOY_KEY` set to
-   the path of the private key file, for example `./wiki_deploy`, not its
-   contents. You can also set `WIKI_REMOTE`, which defaults to the
-   repository's own `.wiki.git`. `WIKI_KNOWN_HOSTS` is the path of a
+   the path of the private key file, for example
+   `$HOME/.ssh/aws-tui-wiki-deploy`, not its contents. You can also set
+   `WIKI_REMOTE`, which defaults to the repository's own `.wiki.git`. `WIKI_KNOWN_HOSTS` is the path of a
    known_hosts file; it defaults to the pinned GitHub host key in
    `scripts/docs/push_wiki.py`.
 5. Delete the local key pair once both halves are stored. If you push the

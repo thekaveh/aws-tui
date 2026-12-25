@@ -21,12 +21,15 @@ uv run pytest tests/unit tests/integration --cov=aws_tui --cov-report=term-missi
 
 ## 2. Layout
 
-This repo follows a strict layer architecture. Each arrow points from a layer to a
-layer that it may import; see [docs/architecture.md](docs/architecture.md):
+This repo follows a strict layer architecture. Each arrow points from a layer to the
+layers that it may import; see [docs/architecture.md](docs/architecture.md):
 
 ```
-View (Textual)   →  ViewModel (VMx)  →  Domain ops  →  Infrastructure
-Service plugins  →  ViewModel (VMx), Domain ops
+View (Textual)   →  ViewModel (VMx), Domain ops, Infrastructure
+                    (not aws_session, connection_resolver or composition)
+ViewModel (VMx)  →  Domain ops, Infrastructure
+Domain ops       →  Infrastructure
+Service plugins  →  ViewModel (VMx), Domain ops, Infrastructure
 ```
 
 `scripts/check-layers.sh` parses imports with `ast`, resolves relative imports, and rejects any forbidden edge.
@@ -67,7 +70,7 @@ raster tests. `make docs-test` sets the library path the same way as
 `make docs-check`.
 
 `./scripts/bootstrap.sh` syncs `--all-groups`, so a bootstrapped checkout has
-every Python dependency; the docs checks also need Cairo (above). If you sync the `dev` group alone, `uv run pytest` still
+every development dependency group; the optional DuckDB extra for Iceberg Peek needs `uv sync --locked --all-groups --extra duckdb` (bootstrap removes it again), and the docs checks also need Cairo (above). If you sync the `dev` group alone, `uv run pytest` still
 collects `tests/docs` — which imports `markdown` and `Pillow` — and those
 surface as collection errors rather than skips.
 

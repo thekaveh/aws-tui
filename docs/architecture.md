@@ -3,11 +3,14 @@
 ![aws-tui five-layer architecture: Textual S3, EMR Serverless, Glue and Iceberg, and Athena views; Glue and Athena VM trees plus S3 and EMR view models; service plugins; domain operations with shared TableRef and QueryContext models; connection, configuration, keychain, platform-path, and logging infrastructure; the AWS Glue, Athena, S3, and Lake Formation boundary; CloudWatch log reads and explicit follow; optional direct-S3 DuckDB Peek; and a separate demo-mode composition boundary.](diagrams/img/architecture.png)
 
 aws-tui has five layers with enforced forbidden edges. Each arrow points from
-a layer to a layer that it may import:
+a layer to the layers that it may import:
 
 ```
-View (Textual)   →  ViewModel (VMx)  →  Domain ops  →  Infrastructure
-Service plugins  →  ViewModel (VMx), Domain ops
+View (Textual)   →  ViewModel (VMx), Domain ops, Infrastructure
+                    (not aws_session, connection_resolver or composition)
+ViewModel (VMx)  →  Domain ops, Infrastructure
+Domain ops       →  Infrastructure
+Service plugins  →  ViewModel (VMx), Domain ops, Infrastructure
 ```
 
 Service plugins build the view models for their pages, so `services/` imports

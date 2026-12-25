@@ -3,6 +3,9 @@
 This ledger records external contracts that aws-tui consumes and the pinned
 versions checked during maintenance. It is not a replacement for tests; it is a
 durable map of the real upstream surfaces that mocks and adapters must track.
+Each dated pass records the pins checked on that date;
+[§20](#20-2026-11-09-dependency-maintenance-pass) holds the current pins;
+`uv.lock`, `pyproject.toml` and the workflow files are the authority.
 
 ## 1. 2026-07-01 maintenance pass
 

@@ -50,9 +50,13 @@ must be TOML strings when present. `protected`, `force_path_style` and `verify_t
 must be TOML booleans (`true` / `false`), not quoted strings. `endpoint_url` must be an HTTP(S) endpoint. URL paths are preserved, but
 do not include URL username/password, query strings, or fragments.
 
-The UI
-and config loader apply the same validation, so an invalid hand-edited entry
-fails with a configuration error before a client is created. A key or table that
+The config loader checks the value types, `kind`, `endpoint_url` and the
+credential specification, so an entry that fails these checks stops with a
+configuration error before a client is created. The Settings form is stricter:
+the name must be 1 to 32 letters, digits, `-` or `_`, the region is required,
+and botocore must accept the endpoint host and the region. A hand-edited entry
+outside the form rules still loads, but its S3 calls fail when botocore refuses
+its host or region. A key or table that
 aws-tui does not know is also an error, so a misspelled `protected` cannot leave a
 connection unprotected. The setup screen and **Settings → S3-compatible connections**
 name the key. Use a `#` comment for your own notes.
@@ -156,7 +160,9 @@ for session overrides and failure behavior.
 
 For AWS connections, region resolution follows the explicit connection
 region, the selected profile's configured region, `AWS_DEFAULT_REGION`, then
-`us-east-1`. The AWS CLI and botocore use `AWS_DEFAULT_REGION` before the
+`us-east-1`. The profile's region can come from `~/.aws/config` or
+`~/.aws/credentials`; as in botocore, a `region` in the credentials file wins
+over the one in the config file. The AWS CLI and botocore use `AWS_DEFAULT_REGION` before the
 profile's region, so a shell with that variable set can use a different region
 than aws-tui.
 

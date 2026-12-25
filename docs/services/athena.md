@@ -282,6 +282,7 @@ Athena reports a `SELECT` query as `DML`, so this does not conflict with the [re
 
 Version-pinned retrieval also requires `s3:GetObjectVersion`; the metadata check requires `s3:GetObject`.
 For Athena-managed or missing-S3 output, choose normalized CSV or JSON to retrieve rows through Athena.
+Original AWS CSV is refused for a client-side-encrypted (`CSE_KMS`) result, because its S3 object holds ciphertext; choose normalized CSV or JSON instead.
 
 Exports stop at 256 MiB, 1,000,000 normalized rows, 10,000 provider requests or 300 seconds of processing.
 Original AWS CSV has an unknown row count; byte, request and time limits still apply.

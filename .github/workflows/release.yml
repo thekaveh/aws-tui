@@ -162,8 +162,8 @@ jobs:
 
       # Staged here, not in ``tag-version match``, and deliberately after every
       # test tier. ``__version__`` is rendered into the brand banner
-      # (``ui/widgets/brand_banner.py``), so 15 snapshot goldens under
-      # ``tests/snapshot/__snapshots__/test_demo_mode/`` embed it verbatim, and
+      # (``ui/widgets/brand_banner.py``), so the whole-app demo, Athena and
+      # first-run snapshot goldens embed it verbatim, and
       # ``tests/docs/test_scaffolding.py`` asserts the exact assignment line.
       # Rewriting the version before those tiers made the whole TestPyPI
       # rehearsal lane unable to pass its own ``verify`` job. The build below is

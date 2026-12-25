@@ -114,14 +114,14 @@ append**:
 ```toml
 [connections.s3mock-local]
 kind = "s3-compatible"
-endpoint_url = "http://localhost:9000"
 region = "us-east-1"
+endpoint_url = "http://localhost:9000"
 credentials = "keychain:aws-tui:connections/s3mock-local"
 force_path_style = true
-verify_tls = true
 ```
 
-TLS verification remains enabled by default. This HTTP endpoint has no TLS
+TLS verification remains enabled by default, so the saved entry has no
+`verify_tls` line. This HTTP endpoint has no TLS
 certificate to validate. Use HTTPS for real remote credentials.
 Later Settings edits use bounded credential revision services; see
 [Connections](connections.md#2-credential-sources-for-s3-compatible-connections).
@@ -552,6 +552,9 @@ shows both original endpoints. **Refuse overwrite** is the safe default;
 connections and file observations are checked again after that decision;
 changes invalidate the request. There is no automatic replay, byte-offset
 resume, multipart resume, or inference of prior success.
+
+Keep History or Recovery open until the retry finishes. Closing the screen
+that started a retry, with `Escape` or **Close**, cancels that retry.
 
 ### 4.3. Clear metadata only
 **Clear history** asks for confirmation, starting on Cancel. It removes only
