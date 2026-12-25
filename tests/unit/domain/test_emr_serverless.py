@@ -226,6 +226,17 @@ def test_map_boto_error_wraps_value_error_as_validation_error() -> None:
     assert "malformed EMR Serverless response" in str(mapped)
 
 
+@pytest.mark.parametrize("region", ["us_east_1", "eu-west-1 "])
+def test_map_boto_error_reports_an_invalid_configured_region(region: str) -> None:
+    """Botocore raises this ValueError when it builds the client, before any response."""
+    mapped = _map_boto_error(botocore.exceptions.InvalidRegionError(region_name=region))
+
+    assert isinstance(mapped, ValidationError)
+    assert str(mapped).startswith("the configured AWS region is not valid")
+    assert f"'{region}'" in str(mapped), "the region is shown as entered, spaces included"
+    assert "malformed" not in str(mapped)
+
+
 def test_map_boto_error_wraps_key_error_as_validation_error() -> None:
     """Same defensive shape — a ``KeyError`` from a response missing a
     required field is a malformed-response signal."""

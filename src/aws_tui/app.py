@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import reactivex as rx
 from reactivex.abc import DisposableBase
+from rich.console import RenderableType
+from rich.text import Text
 from textual import events
 from vmx import PropertyChangedMessage, when_property_changed
 
@@ -694,6 +696,11 @@ def _raise_config_risk_toasts(ctx: AppContext) -> None:
             action="enable verify_tls unless this is local development",
             toast_id="config-verify-tls-disabled",
         )
+
+
+def _redacted_traceback(error: BaseException) -> Text:
+    """Render ``error`` as a plain traceback without frame locals, redacted."""
+    return Text(redact_text("".join(traceback.format_exception(error)).rstrip()))
 
 
 def _join_path(base: str, name: str) -> str:
@@ -10010,6 +10017,34 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         finally:
             super()._handle_exception(error)
 
+    def _fatal_error(self) -> None:
+        """Exit after an unhandled error, keeping frame locals off the terminal.
+
+        Textual 8.2.8 prints a traceback with frame locals after the terminal is
+        restored. Locals and the message can hold secrets, so the app prints the
+        redacted traceback without locals instead.
+        """
+        self.bell()
+        error = sys.exc_info()[1] or self._exception
+        if error is not None:
+            self._exit_renderables.append(_redacted_traceback(error))
+        self._close_messages_no_wait()
+
+    def panic(self, *renderables: RenderableType) -> None:
+        """Exit and print ``renderables``; an exception prints redacted.
+
+        Textual 8.2.8 panics with an unhandled exception that has ``__rich__``
+        and prints that rendering, which can hold secrets.
+        """
+        super().panic(
+            *(
+                _redacted_traceback(renderable)
+                if isinstance(renderable, BaseException)
+                else renderable
+                for renderable in renderables
+            )
+        )
+
     async def show_crash_modal(self, report: CrashReport) -> CrashChoice:
         """Push the crash modal for ``report`` and await the user's choice.
 
@@ -10283,8 +10318,8 @@ def main() -> None:
     Invoked by the ``aws-tui`` console script and ``python -m aws_tui``.
     If the app surfaces an unhandled exception, ``_handle_exception``
     writes a crash dump under the runtime cache's crash directory and the
-    saved :class:`CrashReport` is printed here before the exception is
-    re-raised so the user knows where the dump landed.
+    saved, redacted :class:`CrashReport` is printed here before the app
+    exits with status 1, so the user knows where the dump landed.
 
     Recognises ``doctor``, ``--help``, ``--version``, and ``--demo`` before
     launching the UI. Doctor renders a read-only report and exits without
@@ -10419,7 +10454,10 @@ def main() -> None:
             f"  dump: {report.dump_path}\n",
             file=sys.stderr,
         )
-        raise
+        if not isinstance(exc, Exception):
+            raise
+        # Python's own report would repeat the unredacted message; the dump has the traceback.
+        raise SystemExit(1) from None
     else:
         if launch is not None and app.launch_error is not None:
             print(f"aws-tui: {app.launch_error}", file=sys.stderr)

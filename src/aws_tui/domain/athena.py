@@ -175,6 +175,9 @@ def _map_athena_error(
         return _provider_error_for_code(code, message)
     if isinstance(exc, botocore.exceptions.ParamValidationError):
         return ValidationError(_sanitize_message(str(exc), sensitive_values))
+    if isinstance(exc, botocore.exceptions.InvalidRegionError):
+        # A ValueError raised while the client is built, before any response.
+        return ValidationError("the configured AWS region is not valid")
     if isinstance(exc, KeyError | TypeError | ValueError):
         return ValidationError("malformed Athena response")
     return None

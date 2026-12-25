@@ -336,6 +336,9 @@ def _map_boto_error(exc: BaseException) -> ProviderError | None:
         return cls(exc.response.get("Error", {}).get("Message", str(exc)))
     if isinstance(exc, botocore.exceptions.ParamValidationError):
         return ValidationError(str(exc))
+    if isinstance(exc, botocore.exceptions.InvalidRegionError):
+        # A ValueError raised while the client is built, before any response.
+        return ValidationError(f"the configured AWS region is not valid: {exc}")
     if isinstance(exc, ValueError | KeyError):
         return ValidationError(f"malformed EMR Serverless response: {exc}")
     return None

@@ -342,6 +342,13 @@ The Textual compatibility adapter uses `_bindings`, `_pre_process`,
 Textual 8.2.8 has no equivalent public binding-replacement, lifecycle-recovery,
 tooltip-dismissal, or input-parser surface.
 
+The app also overrides `_fatal_error` and the public `App.panic`, which
+`_handle_exception` calls for an unhandled error. After the terminal is restored,
+Textual 8.2.8 prints that error as a traceback with frame locals, or as the
+error's own rendering, and it does not redact either. The overrides put a redacted
+traceback without frame locals in `_exit_renderables` instead. Like Textual,
+`_fatal_error` then calls `_close_messages_no_wait`.
+
 Two widgets also override private Textual methods. The base screen overrides
 `Screen._update_auto_focus` so that no widget takes the focus for one refresh
 after a dialog closes. The S3 object details table overrides `DataTable._on_idle`

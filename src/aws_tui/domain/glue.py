@@ -170,6 +170,9 @@ def map_glue_error(exc: BaseException) -> ProviderError | None:
         )
     if isinstance(exc, botocore.exceptions.ParamValidationError):
         return ValidationError("invalid Glue request")
+    if isinstance(exc, botocore.exceptions.InvalidRegionError):
+        # Raised while the client is built, before any Glue request.
+        return ValidationError("the configured AWS region is not valid")
     if isinstance(exc, botocore.exceptions.BotoCoreError):
         return ProviderError("Glue request failed")
     if isinstance(exc, _GlueResponseError):

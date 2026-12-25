@@ -204,6 +204,9 @@ def test_current_contract_ledger_discloses_exact_pinned_private_adapters() -> No
         "`_bindings`",
         "`_pre_process`",
         "`_handle_exception`",
+        # Textual prints its fatal-error traceback with frame locals and without
+        # redaction; the app replaces that exit output.
+        "`_fatal_error`",
         "`Screen._clear_tooltip`",
         # The bracketed-paste guard subclasses Textual's private input parser
         # and rebinds the name each driver builds it from; a private surface

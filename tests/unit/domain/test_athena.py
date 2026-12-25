@@ -1393,6 +1393,15 @@ def test_map_athena_error_uses_canonical_provider_errors(
     assert isinstance(mapped, expected_type)
 
 
+@pytest.mark.parametrize("region", ["us_east_1", "eu-west-1 "])
+def test_map_athena_error_reports_an_invalid_configured_region(region: str) -> None:
+    """Botocore raises this ValueError when it builds the client, before any response."""
+    mapped = map_athena_error(botocore.exceptions.InvalidRegionError(region_name=region))
+
+    assert isinstance(mapped, ValidationError)
+    assert str(mapped) == "the configured AWS region is not valid"
+
+
 async def test_access_denied_maps_without_exposing_query_or_raw_response() -> None:
     sql = "SELECT private_customer_value FROM restricted_table"
     raw_secret = "RAW_RESPONSE_SECRET_7F4C2A9D"

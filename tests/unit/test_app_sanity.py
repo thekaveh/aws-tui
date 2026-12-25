@@ -1229,6 +1229,50 @@ def test_main_prints_retained_draft_warning_once_after_terminal_returns(monkeypa
     assert capsys.readouterr().err.count(context.athena_drafts_shutdown_warning) == 1
 
 
+def test_main_ends_an_error_from_run_without_python_printing_its_raw_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python's own report of a re-raised error repeats the unredacted message.
+
+    The value is a placeholder.
+    """
+    from aws_tui import app as app_module
+    from aws_tui.infra.redaction import redact_text
+
+    context = SimpleNamespace(athena_drafts_shutdown_warning=None)
+    error = RuntimeError("driver failed secret_access_key=placeholder-run-value")
+
+    class App:
+        crash_report = None
+
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def run(self) -> None:
+            raise error
+
+        def _build_crash_report(self, exc: BaseException) -> object:
+            return SimpleNamespace(
+                exception_type=type(exc).__name__,
+                exception_message=redact_text(str(exc)),
+                dump_path=Path("crash.txt"),
+            )
+
+    monkeypatch.setattr(app_module, "build_app_context", lambda **_kwargs: context)
+    monkeypatch.setattr(app_module, "AwsTuiApp", App)
+    monkeypatch.setattr(app_module, "prefer_sigwinch_resize", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["aws-tui"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        app_module.main()
+
+    assert exc_info.value.code == 1
+    assert exc_info.value.__suppress_context__
+    stderr = capsys.readouterr().err
+    assert "aws-tui crashed." in stderr
+    assert "placeholder-run-value" not in stderr
+
+
 @pytest.mark.parametrize("explicit", [False, True], ids=["default", "explicit-launch"])
 def test_cli_explains_a_cache_folder_reached_through_a_symlink(
     monkeypatch: pytest.MonkeyPatch,
