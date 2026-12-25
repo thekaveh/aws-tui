@@ -145,6 +145,9 @@ declare. Step 5 in §2 lists them.
       page or service class to the `isinstance` tuple next to each map, and
       the service class to the `NavigationService` union. Without them,
       capture and restore also raise `WorkspaceError("invalid")`.
+    - An `isinstance` branch in `resolve_service_target` that resolves the
+      service's selectors. Without it, the final `else` treats the page as
+      an EMR Serverless page.
     - The `("athena", "glue", "emr-serverless")` scope loop in
       `capture_workspace`. Without the ID, a saved workspace does not keep the
       service's sources.
@@ -161,6 +164,9 @@ declare. Step 5 in §2 lists them.
     - `_SOURCE_SERVICE_IDS` in `app.py`. Without the ID, **Retry active
       source credentials** shows "No active remote source is available to
       retry."
+    - The service set in `AwsTuiApp._discovery_source_candidates`
+      (`app.py`). Without the ID, the command palette offers no source
+      choices for the service.
     - `AwsTuiApp._refresh_source_for_credential_recovery` and
       `AwsTuiApp._stage_service_credential_recovery` in `app.py`. Without a
       branch, **Retry active source credentials** shows "No open pane uses

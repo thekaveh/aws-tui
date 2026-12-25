@@ -85,8 +85,8 @@ Use `Ctrl+Alt+S` to save it, or `Ctrl+Alt+Shift+S` to choose another path.
 The SQL menu provides the same commands when your terminal does not report these shortcuts.
 Files must be regular files, at most 1 MiB; symbolic links are refused.
 
-The editor shows the filename or **Untitled**, plus a modified marker.
-The tooltip and Execution detail show a file's full path.
+The query status line in **Query controls** shows the filename or **Untitled**, plus a modified marker.
+Its tooltip and Execution detail show a file's full path.
 
 The marker compares SQL with the current document baseline.
 Opening or saving a file, or loading an AWS query or table query, sets that baseline.

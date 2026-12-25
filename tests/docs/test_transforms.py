@@ -100,6 +100,27 @@ def test_rewrite_leaves_external_and_anchor_links():
     assert out == md
 
 
+def test_rewrite_leaves_links_in_code_untouched():
+    code = (
+        "```markdown\n"
+        "Tap for [aws-tui](https://github.com/thekaveh/aws-tui) and [arch](architecture.md).\n"
+        "```\n"
+        "\n"
+        "1. Run it:\n"
+        "\n"
+        "    ~~~~\n"
+        "    [todo](recording-todo.md)\n"
+        "    ~~~\n"
+        "    ~~~~\n"
+        "\n"
+        "Inline `[repo](https://github.com/thekaveh/aws-tui)` stays.\n"
+    )
+    prose = "See [the repo](https://github.com/thekaveh/aws-tui/blob/main/x.py).\n"
+    for surface in ("site", "wiki"):
+        out = rewrite_for_surface(code + prose, surface, build_source_map(MANIFEST, surface))
+        assert out == code + "See the repo.\n"
+
+
 def test_stripped_issue_reference_does_not_become_a_heading():
     import markdown
 

@@ -1042,8 +1042,9 @@ workgroup, catalog, database, history, saved SQL, and a result artifact under
 
 `demo-shared` lists a DISABLED `shared-retired`
 workgroup, where Run fails closed, and an enabled `shared-insights` workgroup,
-where queries run. Press `Shift+S` until Athena's source is `demo-shared`, or
-choose it in the **Source** selector. Press `Tab`, then `Shift+W`, and choose `shared-insights`. The demo-shared
+where queries run. Press `Tab` to leave the SQL editor, then press `Shift+S`
+until Athena's source is `demo-shared` (or choose it in the **Source**
+selector). Press `Shift+W` and choose `shared-insights`. The demo-shared
 access-denied state is in Glue Crawlers, not in Athena. All of this is
 in-memory and resets on launch.
 
@@ -1179,8 +1180,8 @@ The tabs are:
 - **Hist** (history) — current-snapshot ancestry; bounded to 100 rows.
 - **Mnfst** (manifests) — manifest paths, lengths, partition-spec IDs, and
   file counts; bounded to 500 rows.
-- **Files** — data/delete file paths, format, partition, record count, and
-  bytes; bounded to 1,000 rows.
+- **Files** — data/delete file paths, format, partition-spec ID, record count,
+  bytes, and content type; bounded to 1,000 rows.
 - **Parts** (partitions) — partition values and aggregate file/record/delete
   metrics; bounded to 500 rows.
 - **Refs** (references) — branches/tags, snapshot IDs, and retention fields;

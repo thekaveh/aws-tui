@@ -352,6 +352,16 @@ aws-tui enforces only the connection fields it passes to botocore: an HTTP(S)
 endpoint, region, addressing style, TLS verification choice, and credential
 source. Use the storage provider's current documentation to choose the exact endpoint and region. Also determine whether path-style addressing is required. Set `verify_tls = false` only for a controlled development endpoint whose certificate cannot be verified. aws-tui shows a warning when that setting is active.
 
+By default, botocore adds a CRC32 checksum to each upload. On an HTTPS
+endpoint, it sends the checksum as an `aws-chunked` trailer. Some S3-compatible
+services reject these trailers, so uploads to them fail. For such a service,
+set `AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED` in the environment. Or
+set `request_checksum_calculation = when_required` in `~/.aws/config`, in the
+`[default]` profile or in the profile that `AWS_PROFILE` names. Then botocore
+sends a checksum only when the S3 API requires one. Batch deletes
+(`delete_objects`) still send a CRC32 checksum, because the S3 API requires it
+for them.
+
 ## 6. Recommended 1-Day MPU Abort Lifecycle Rule
 Set a 1-day lifecycle rule to abort incomplete multipart uploads on
 every bucket you write to from aws-tui (or any other tool). aws-tui uses

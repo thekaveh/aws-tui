@@ -6,6 +6,9 @@
   * rewrites known published ``.md`` links to the surface's page route,
   * strips other relative ``.md`` links (non-manifest docs) to bare text,
   * leaves everything else (external URLs, ``#anchors``, images, ``../``) as-is.
+
+A link inside a fenced code block or an inline code span is example text, so
+the rewriter leaves it as written.
 """
 
 from __future__ import annotations
@@ -16,8 +19,18 @@ from pathlib import Path
 from scripts.docs.links import is_forbidden
 from scripts.docs.manifest import Manifest, Section
 
-# [text](target) but NOT ![alt](target) images: negative lookbehind on '!'.
-_LINK_RE = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*([^)\s]+)\s*\)")
+# Code is matched first and kept as written: a fenced block (``` or ~~~, also
+# indented under a list item) up to a closing fence of the same character that
+# is at least as long, or to the end of the page; or an inline code span (a run
+# of backticks up to the next run of the same length, inside one paragraph).
+# Then [text](target) but NOT ![alt](target) images: negative lookbehind on '!'.
+_LINK_RE = re.compile(
+    r"(?P<code>^[ \t]*(?P<fence>(?P<fc>[`~])(?P=fc){2,}).*?"
+    r"(?:\n[ \t]*(?P=fence)(?P=fc)*[ \t]*$|\Z)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
+    r"|(?<!!)\[(?P<text>[^\]]*)\]\(\s*(?P<target>[^)\s]+)\s*\)",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def wiki_slug(title: str) -> str:
@@ -51,7 +64,9 @@ def rewrite_for_surface(md: str, surface: str, source_map: dict[str, str]) -> st
     by_basename = {Path(canon).name: out for canon, out in source_map.items()}
 
     def repl(m: re.Match[str]) -> str:
-        text, target = m.group(1), m.group(2)
+        if m.group("code") is not None:
+            return m.group(0)
+        text, target = m.group("text"), m.group("target")
         # Python-Markdown accepts a leading issue number as an ATX heading.
         # Preserve the link label as prose when removing its destination.
         unlinked = "\\" + text if text.startswith("#") else text
