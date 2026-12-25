@@ -17,6 +17,7 @@ from textual.events import Click
 from textual.widgets import Input, OptionList, Select, Static, Switch
 
 from aws_tui.ui import notifications
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import _PrivateSqlInput, _SqlPrompt
 from aws_tui.ui.widgets.modal_button import ModalButton
@@ -199,7 +200,20 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                 self.query_one("#athena-export-replace", Switch).value = False
                 if self._review is not None and not self._invalidated:
                     review = self._review
-                    source = review.context
+                    # A provider name or a local name can hold ESC, a C1 control or a
+                    # line feed.
+                    connection, region, workgroup, execution, catalog, database, destination = (
+                        escape_controls(part)
+                        for part in (
+                            review.context.connection_name,
+                            review.context.region,
+                            review.context.workgroup,
+                            review.execution_id,
+                            review.context.catalog,
+                            review.context.database,
+                            str(review.destination.path),
+                        )
+                    )
                     count = (
                         str(review.row_count)
                         if review.row_count is not None
@@ -207,11 +221,11 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                     )
                     self.query_one("#athena-export-summary", Static).update(
                         f"{'Loaded view (filtered/sorted)' if review.scope == 'loaded' else 'Complete execution (ignores filters)'}\n"
-                        f"Source: {source.connection_name} / {source.region}\n"
-                        f"Workgroup: {source.workgroup} · Execution: {review.execution_id}\n"
-                        f"Catalog / database: {source.catalog} / {source.database}\n"
+                        f"Source: {connection} / {region}\n"
+                        f"Workgroup: {workgroup} · Execution: {execution}\n"
+                        f"Catalog / database: {catalog} / {database}\n"
                         f"Rows: {count} · Format: {review.format}\n"
-                        f"Destination: {review.destination.path}\n"
+                        f"Destination: {destination}\n"
                         f"{'Existing file: explicit replacement required' if review.destination.version is not None else 'New file: competing files will not be replaced'}"
                     )
             elif self._review is not None:

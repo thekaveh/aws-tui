@@ -515,8 +515,19 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
             text = reference_text(cast(IcebergReference, self._vm.items[index]))
             choices = (("Selected reference retention", lambda: text),)
         coverage = self._vm.coverage_for(view)
+        # A provider name can hold ESC, a C1 control or a line feed.
+        connection, region, catalog, database, table_name = (
+            escape_controls(part)
+            for part in (
+                ref.connection_name,
+                ref.region,
+                ref.catalog_name,
+                ref.database_name,
+                ref.table_name,
+            )
+        )
         identity = (
-            f"{ref.connection_name} · {ref.region}\n{ref.catalog_name}.{ref.database_name}.{ref.table_name}\n"
+            f"{connection} · {region}\n{catalog}.{database}.{table_name}\n"
             f"{view} · coverage {coverage.status if coverage else 'unknown'} · "
             f"row cap {coverage.row_limit if coverage else 'unknown'} · "
             f"observed {display_time(self._vm.observed_at_for(view))}"
@@ -740,9 +751,20 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                     "Row cap ≠ scan bytes or cost"
                 )
                 ref = plan.table_ref
+                # The plan SQL is one line, so its only line feed is a name's.
+                connection, region, catalog, database, table_name, sql = (
+                    escape_controls(part)
+                    for part in (
+                        ref.connection_name,
+                        ref.region,
+                        ref.catalog_name,
+                        ref.database_name,
+                        ref.table_name,
+                        plan.sql,
+                    )
+                )
                 footer.tooltip = Text(
-                    f"{ref.connection_name} · {ref.region}\n"
-                    f"{ref.catalog_name}.{ref.database_name}.{ref.table_name}\n{plan.sql}"
+                    f"{connection} · {region}\n{catalog}.{database}.{table_name}\n{sql}"
                 )
             else:
                 self._shown_plan = None

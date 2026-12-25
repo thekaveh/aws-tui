@@ -17,7 +17,15 @@ from aws_tui.ui.widgets.athena.export_modal import AthenaExportModal
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from aws_tui.vm.chrome.toast_vm import ToastLevel
-from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 from tests.integration.test_athena_page import _mounted_athena_app
 from tests.integration.test_glue_page import open_service
 from tests.unit.vm.athena.test_page_vm import PageClient
@@ -169,6 +177,43 @@ async def test_complete_export_ignores_projection_and_uses_original_execution(tm
                 assert [column["name"] for column in value["columns"]] == ["duplicate", "duplicate"]
                 assert value["rows"] == [[None, ""], ["\\N", "one"], ["two", "three"]]
         assert client.start_calls == []
+        await pilot.press("escape")
+
+
+async def test_export_review_shows_control_characters_in_source_and_destination_as_escapes(
+    tmp_path,
+):
+    """The review showed the source names and the destination path as written, so
+    ESC and an 8-bit CSI reached the terminal and a line feed drew a forged line.
+
+    Athena NameString has no pattern, and a local name can hold a line feed.
+    """
+    from dataclasses import replace
+
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        prepare = page.exports.prepare
+
+        async def provider_names(**kwargs):
+            review = await prepare(**kwargs)
+            assert review is not None
+            context = replace(
+                review.context, workgroup=f"wg{DATA_CONTROL_SEQUENCES}", database="db\nRows: 0"
+            )
+            return replace(review, context=context)
+
+        page.exports.prepare = provider_names
+        folder = tmp_path / f"out{DATA_CONTROL_SEQUENCES}\nRows: 0"
+        folder.mkdir()
+        await review_export(modal, page, pilot, folder / "result.csv")
+        summary = modal.query_one("#athena-export-summary", Static)
+        await wait_until(lambda: "Workgroup: wg" in str(summary.render()), what="review summary")
+        shown = str(summary.render())
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert f"Workgroup: wg{DATA_CONTROL_SEQUENCES_SHOWN} · " in shown
+        assert f"/out{DATA_CONTROL_SEQUENCES_SHOWN}\\nRows: 0/result.csv" in shown
+        assert shown.count("\nRows: ") == 1, "a name drew a forged Rows line"
         await pilot.press("escape")
 
 

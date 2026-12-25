@@ -11,7 +11,16 @@ from textual.widgets import Button, OptionList, Static
 
 from aws_tui.infra.athena_draft_store import DraftPermit
 from tests.athena_drafts_helpers import record, runtime_at
-from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    terminal_frame,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
 
 
@@ -47,6 +56,43 @@ async def test_manager_selection_never_restores_and_escape_closes(tmp_path):
             await pilot.press("escape")
             await pilot.pause()
             assert results == ["closed"]
+    finally:
+        await page.shutdown()
+        page.dispose()
+        await runtime.shutdown()
+        runtime.dispose()
+
+
+async def test_draft_context_values_show_control_characters_as_escapes(tmp_path):
+    """The manager showed each saved context value as written, so ESC and an 8-bit
+    CSI reached the terminal and a line feed drew a forged detail line.
+
+    Athena NameString and DatabaseString have no pattern, so a federated catalog
+    can return such a name.
+    """
+    from aws_tui.ui.widgets.athena.drafts_modal import AthenaDraftsModal
+
+    runtime, store = runtime_at(tmp_path)
+    page = make_page_vm(PageClient(), drafts=runtime)
+    await page.setup()
+    context = ("analytics", "us-west-2", "primary", DATA_CONTROL_SEQUENCES, "db\nSaved: forged")
+    assert store.save(record(context=context), permit=DraftPermit()).code is None
+    app = App()
+    try:
+        async with app.run_test(size=(160, 40)):
+            modal = AthenaDraftsModal(page, hub=page._hub)
+            app.push_screen(modal)
+            await manager_loaded(app, modal)
+            option = modal.query_one(OptionList).get_option_at_index(0)
+            detail = str(modal.query_one("#athena-drafts-detail", Static).content)
+
+            assert_no_data_control_sequences(terminal_frame(app))
+            assert str(option.prompt).endswith(
+                f"{DATA_CONTROL_SEQUENCES_SHOWN} · db\\nSaved: forged"
+            )
+            assert f"Catalog: {DATA_CONTROL_SEQUENCES_SHOWN}" in detail
+            assert "Database: db\\nSaved: forged" in detail
+            assert detail.count("\nSaved: ") == 1, "the database name drew a forged Saved line"
     finally:
         await page.shutdown()
         page.dispose()

@@ -309,8 +309,9 @@ async def test_reviewed_keys_with_control_sequences_show_them_as_escapes(app_con
 async def test_planning_error_with_control_sequences_shows_them_as_escapes(app_context_factory):
     """ESC and 8-bit CSI in a planning error reached the terminal in the review status.
 
-    A planning error can name a local entry or a destination key. The status
-    keeps its line breaks.
+    A planning error can name a local entry or a destination key, and a local
+    name can hold a line feed, so the error shows its line feed as an escape
+    and cannot draw a forged status line.
     """
     from aws_tui.ui.widgets.recursive_upload import RecursiveUploadModal
 
@@ -329,7 +330,9 @@ async def test_planning_error_with_control_sequences_shows_them_as_escapes(app_c
         frame = terminal_frame(app)
 
         assert_no_data_control_sequences(frame)
-        assert str(status.render()).endswith(f"{DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line")
+        shown = str(status.render())
+        assert shown.endswith(f"{DATA_CONTROL_SEQUENCES_SHOWN}\\nsecond line")
+        assert "\n" not in shown, "the error drew a second status line"
 
 
 async def test_direct_action_refuses_unmounted_panes_with_retained_view_model(app_context_factory):

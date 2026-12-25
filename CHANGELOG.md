@@ -328,6 +328,9 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - File manager: a line feed in a folder name shows as `\n` in the rename and new-folder dialogs. Before, it added a line under the path, so a folder name could show a second conflict policy.
 - The Athena file path tooltip, the S3 versions status line, version IDs and destination folder, and the upload and sync status line show control characters as escapes. Before, they reached the terminal.
 - The crash dialog, the Glue and EMR Serverless error placeholders, and the EMR Serverless clone review show control characters as escapes. Before, an error or a source run's arguments reached the terminal unchanged.
+- The upload and sync review status shows a line feed in a planning or comparison error as `\n`. Before, a local name with a line feed drew a forged status line.
+- The Athena and Glue context pickers, the Iceberg Info dialog and plan tooltip, the Athena drafts manager and the Athena export review show control characters in names and paths as escapes. Before, ESC and C1 controls reached the terminal and a line feed drew a forged line.
+- The crash summary on stderr shows control characters in the exception message as escapes, on one line. Before, an S3 key or file name with ESC wrote control sequences to the shell.
 
 
 ## [0.9.0] - 2026-11-12

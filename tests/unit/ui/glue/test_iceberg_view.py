@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import ClassVar
 
 import pytest
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.coordinate import Coordinate
@@ -1363,6 +1364,66 @@ async def test_iceberg_tables_show_control_sequences_as_escapes() -> None:
 
         assert_no_data_control_sequences(frame)
         assert f"s3://warehouse/{DATA_CONTROL_SEQUENCES_SHOWN}" in frame
+
+
+# Athena NameString has no pattern, so a federated catalog can name a database
+# with ESC or an 8-bit CSI and a table with a line feed.
+_CONTROL_REF = replace(
+    ICEBERG_REF, database_name=f"db{DATA_CONTROL_SEQUENCES}", table_name="ev\nFORGED"
+)
+
+
+@pytest.mark.asyncio
+async def test_info_identity_shows_control_characters_in_the_table_ref_as_escapes() -> None:
+    """The Info dialog showed the table identity as written, so ESC and an 8-bit
+    CSI reached the terminal and a line feed drew a forged identity line."""
+    from aws_tui.ui.widgets.glue.iceberg_info import IcebergInfoModal
+
+    vm, _inspector = _build_vm()
+    await vm.setup()
+    await vm.catalog.iceberg.bind_table(_CONTROL_REF, table_format=TableFormat.ICEBERG)
+    async with _GlueIcebergApp(vm).run_test(size=(160, 42)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        await wait_until(
+            lambda: vm.catalog.iceberg.state is PaneState.IDLE, what="snapshots loaded"
+        )
+        await drain_workers(pilot.app)
+        await _click(pilot, "#glue-iceberg-info")
+        await wait_until(lambda: isinstance(pilot.app.screen, IcebergInfoModal), what="Info")
+        identity = str(pilot.app.screen.query_one("#iceberg-info-identity", Static).render())
+
+        assert_no_data_control_sequences(terminal_frame(pilot.app))
+        assert f"db{DATA_CONTROL_SEQUENCES_SHOWN}.ev\\nFORGED" in identity
+        assert len(identity.splitlines()) == 3, "the table name drew a forged identity line"
+
+
+@pytest.mark.asyncio
+async def test_plan_tooltip_shows_control_characters_in_the_table_ref_as_escapes() -> None:
+    """The plan footer tooltip showed the table identity and the SQL as written, so
+    ESC and an 8-bit CSI reached the terminal and a line feed drew forged lines."""
+    vm, _inspector = _build_vm()
+    await vm.setup()
+    await vm.catalog.iceberg.bind_table(_CONTROL_REF, table_format=TableFormat.ICEBERG)
+    async with _GlueIcebergApp(vm).run_test(size=(160, 42)) as pilot:
+        view = pilot.app.query_one(GlueIcebergView)
+        footer = pilot.app.query_one("#glue-iceberg-footer", Static)
+        tooltips: list[str] = []
+        acknowledge = view._acknowledge_plan_paint
+
+        def record_tooltip(plan, pending):
+            tooltip = footer.tooltip
+            tooltips.append(tooltip.plain if isinstance(tooltip, Text) else str(tooltip))
+            acknowledge(plan, pending)
+
+        view._acknowledge_plan_paint = record_tooltip  # type: ignore[method-assign]
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        await wait_until(lambda: bool(tooltips), what="plan tooltip painted")
+        tooltip = tooltips[0]
+
+        assert_no_data_control_sequences(tooltip)
+        assert f"db{DATA_CONTROL_SEQUENCES_SHOWN}.ev\\nFORGED" in tooltip
+        assert f'"db{DATA_CONTROL_SEQUENCES_SHOWN}"."ev\\nFORGED$snapshots"' in tooltip
+        assert len(tooltip.splitlines()) == 3, "the table name drew a forged tooltip line"
 
 
 @pytest.mark.asyncio

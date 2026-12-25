@@ -14,6 +14,7 @@ from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 from vmx import Message, MessageHub
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.confirm_modal import ask_with_scratch_confirmation
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
@@ -136,7 +137,9 @@ class AthenaDraftsModal(DeferredWorkerMixin, ModalScreen[DraftModalResult]):
         listing.clear_options()
         self._ids = [row.id for row in self._drafts.items]
         for item in self._drafts.items:
-            listing.add_option(Option(Text(" · ".join(item.context)), id=item.id))
+            # A provider name can hold ESC, a C1 control or a line feed.
+            label = " · ".join(escape_controls(value) for value in item.context)
+            listing.add_option(Option(Text(label), id=item.id))
         if self._ids:
             listing.highlighted = self._ids.index(selected) if selected in self._ids else 0
         row = next((row for row in self._drafts.items if row.id == self._selected_id()), None)
@@ -165,7 +168,8 @@ class AthenaDraftsModal(DeferredWorkerMixin, ModalScreen[DraftModalResult]):
         if row is not None:
             labels = ("Connection", "Region", "Workgroup", "Catalog", "Database")
             details = "\n".join(
-                f"{label}: {value}" for label, value in zip(labels, row.context, strict=True)
+                f"{label}: {escape_controls(value)}"
+                for label, value in zip(labels, row.context, strict=True)
             )
             details += "\nSaved: " + row.updated_at.isoformat()
         error = self._page.draft_recovery_error or self._drafts.error_text

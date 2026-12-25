@@ -192,13 +192,12 @@ class RecursiveUploadModal(DeferredWorkerMixin, ModalScreen[None]):
                 for column, value in zip(table.columns, values, strict=True):
                     table.update_cell(identity, column, Text(escape_controls(value)))
         self._rows = rows
-        # A planning error can name a local entry or a destination key.
+        # A planning error can name a local entry or a destination key, and a local
+        # name can hold a line feed: only the status template keeps its line break.
         self.query_one(".upload-status", Static).update(
-            escape_controls(
-                self.vm.error_text
-                or f"{self.vm.state} · {snapshot.status.value} · {len(snapshot.outcomes)} objects · {snapshot.bytes_done}/{snapshot.bytes_total} bytes\nEnter on a row: full object values",
-                keep_newlines=True,
-            )
+            escape_controls(self.vm.error_text)
+            if self.vm.error_text
+            else f"{self.vm.state} · {snapshot.status.value} · {len(snapshot.outcomes)} objects · {snapshot.bytes_done}/{snapshot.bytes_total} bytes\nEnter on a row: full object values"
         )
         self.query_one(Select).disabled = self.vm.busy
         for button in self.query(ModalButton):

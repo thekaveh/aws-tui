@@ -24,7 +24,12 @@ from aws_tui import __version__
 from aws_tui.infra.config_store import ConfigStore
 from aws_tui.infra.log_sink import LogSink
 from aws_tui.vm.chrome.toast_stack_vm import ToastStackVM
-from tests.helpers import EVENT_TIMEOUT_SECONDS
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
+)
 
 
 def test_version_is_set() -> None:
@@ -1271,6 +1276,62 @@ def test_main_ends_an_error_from_run_without_python_printing_its_raw_message(
     stderr = capsys.readouterr().err
     assert "aws-tui crashed." in stderr
     assert "placeholder-run-value" not in stderr
+
+
+@pytest.mark.parametrize("raised", [True, False], ids=["raised-from-run", "kept-by-textual"])
+def test_main_prints_control_characters_in_a_crash_message_as_escapes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], raised: bool
+) -> None:
+    """The crash summary went to stderr as written, after the terminal was restored.
+
+    An exception message can name an S3 key or a local file, so ESC and an 8-bit
+    CSI reached the user's shell and a line feed drew a forged line. The secret
+    value is a placeholder.
+    """
+    from aws_tui import app as app_module
+    from aws_tui.infra.redaction import redact_text
+
+    context = SimpleNamespace(athena_drafts_shutdown_warning=None)
+    error = RuntimeError(
+        f"upload failed for s3://bucket/{DATA_CONTROL_SEQUENCES}\n  dump: forged "
+        "secret_access_key=placeholder-crash-value"
+    )
+
+    def report_for(exc: BaseException) -> object:
+        return SimpleNamespace(
+            exception_type=type(exc).__name__,
+            exception_message=redact_text(str(exc)),
+            dump_path=Path("crash.txt"),
+        )
+
+    class App:
+        crash_report = None if raised else report_for(error)
+        launch_error = None
+
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def run(self) -> None:
+            if raised:
+                raise error
+
+        def _build_crash_report(self, exc: BaseException) -> object:
+            return report_for(exc)
+
+    monkeypatch.setattr(app_module, "build_app_context", lambda **_kwargs: context)
+    monkeypatch.setattr(app_module, "AwsTuiApp", App)
+    monkeypatch.setattr(app_module, "prefer_sigwinch_resize", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["aws-tui"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        app_module.main()
+
+    assert exc_info.value.code == 1
+    stderr = capsys.readouterr().err
+    assert_no_data_control_sequences(stderr)
+    assert f"s3://bucket/{DATA_CONTROL_SEQUENCES_SHOWN}\\n  dump: forged" in stderr
+    assert stderr.count("\n  dump: ") == 1, "the message drew a forged dump line"
+    assert "placeholder-crash-value" not in stderr
 
 
 @pytest.mark.parametrize("explicit", [False, True], ids=["default", "explicit-launch"])

@@ -10668,10 +10668,11 @@ def main() -> None:
         report = app.crash_report
         if report is None:
             report = app._build_crash_report(exc)
-        # Print to stderr (after Textual has restored the terminal).
+        # Print to stderr (after Textual has restored the terminal). The message can
+        # name an S3 key or a local file, so its controls are shown as escapes.
         print(
             "\naws-tui crashed.\n"
-            f"  {report.exception_type}: {report.exception_message}\n"
+            f"  {report.exception_type}: {escape_controls(report.exception_message)}\n"
             f"  dump: {report.dump_path}\n",
             file=sys.stderr,
         )
@@ -10690,7 +10691,7 @@ def main() -> None:
         if report is not None:
             print(
                 "\naws-tui crashed.\n"
-                f"  {report.exception_type}: {report.exception_message}\n"
+                f"  {report.exception_type}: {escape_controls(report.exception_message)}\n"
                 f"  dump: {report.dump_path}\n",
                 file=sys.stderr,
             )
