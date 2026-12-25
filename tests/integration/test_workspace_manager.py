@@ -15,7 +15,12 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import PathRef
-from aws_tui.domain.navigation_workspace import Bookmark, FileLocation, NavigationTarget
+from aws_tui.domain.navigation_workspace import (
+    Bookmark,
+    FileLocation,
+    NavigationTarget,
+    WorkspaceError,
+)
 from aws_tui.domain.workspace_store import WorkspaceStore
 from aws_tui.infra.aws_session import TokenProbeResult, TokenState
 from aws_tui.infra.keychain import InMemoryKeychain
@@ -126,6 +131,61 @@ async def test_actual_palette_keyboard_save_rename_delete_and_confirmation(
             await pilot.press("escape")
             await wait_until(lambda: len(app.screen_stack) == 1, what="usable current screen")
             assert ctx.root_vm.content_host.current_id == "s3"
+            assert not app._crash_report
+    finally:
+        ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+@pytest.mark.asyncio
+async def test_a_save_whose_reread_fails_says_so_in_the_dialog(tmp_path, monkeypatch):
+    # The toast that also reports this sits behind the dialog, so the dialog
+    # itself must not say only "Saved." while its list is stale.
+    app, ctx = make_workspace_app(tmp_path, monkeypatch)
+    store = WorkspaceStore(path=ctx.config_store.path.parent / "workspaces.json")
+    original_list = WorkspaceStore.list
+    reads_fail = False
+
+    def list_or_fail(self):
+        if reads_fail:
+            raise WorkspaceError("io")
+        return original_list(self)
+
+    monkeypatch.setattr(WorkspaceStore, "list", list_or_fail)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await drain_workers(app)
+            await open_manager(app, pilot)
+
+            def status() -> list[str]:
+                return str(app.screen.query_one("#workspace-status").render()).splitlines()
+
+            def rows() -> list[str]:
+                listing = app.screen.query_one("#workspace-list")
+                return [str(option.prompt) for option in listing.options]
+
+            await focus_with_tabs(app, pilot, "workspace-name")
+            await pilot.press(*"Daily")
+            reads_fail = True
+            await focus_with_tabs(app, pilot, "workspace-save")
+            await pilot.press("enter")
+            await drain_workers(app)
+            reads_fail = False
+            assert [row.name for row in store.list()] == ["Daily"]
+            warned = [
+                "Saved. Library state could not be confirmed. Refresh to check.",
+                "Workspace library could not be read or saved",
+            ]
+            await wait_until(lambda: status() == warned, what="save status with the warning")
+            assert not any("Daily" in row for row in rows())
+            await focus_with_tabs(app, pilot, "workspace-refresh")
+            await pilot.press("enter")
+            await drain_workers(app)
+            await wait_until(lambda: any("Daily" in row for row in rows()), what="reloaded list")
+            await wait_until(
+                lambda: status() == ["Tab to an action; Enter applies it; Esc closes."],
+                what="warning ends after a successful refresh",
+            )
             assert not app._crash_report
     finally:
         ctx.root_vm.dispose()

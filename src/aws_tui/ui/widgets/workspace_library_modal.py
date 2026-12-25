@@ -276,6 +276,14 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
             if changed:
                 # Name what happened; a Delete or Rename used to report "Saved.".
                 self._feedback = {"delete": "Deleted.", "rename": "Renamed."}.get(action, "Saved.")
+                if self.vm.error_text:
+                    # The write was published, but its check or the re-read
+                    # failed, so the list below may be stale. The toast that
+                    # also says so sits behind this dialog.
+                    self._feedback += (
+                        " Library state could not be confirmed. Refresh to check.\n"
+                        + self.vm.error_text
+                    )
             elif action != "refresh" and self.vm.error_text:
                 # A refused write (busy or read-only) explains itself here.
                 self._feedback = self.vm.error_text

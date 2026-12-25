@@ -1430,7 +1430,9 @@ To rename a record, select it, enter a new name, and activate **Rename**.
 Rename changes only the name; it does not capture new navigation.
 To remove it, activate **Delete** and confirm. Deleting a workspace also removes
 its bookmarks; deleting a bookmark preserves its parent. **Refresh** reloads
-changes made by another process. `Esc` closes the manager.
+changes made by another process. If a change is saved but the manager cannot read
+the library again, the status line says so. Activate **Refresh** to check the list.
+`Esc` closes the manager.
 
 A missing connection or resource leaves the current page usable. Correct the
 connection or select an available destination before saving a replacement.
