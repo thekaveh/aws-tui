@@ -19,11 +19,11 @@ scan is. The earlier version hand-rolled that state machine over a bare
 
 Offloads with ``anyio.to_thread.run_sync`` -- never ``asyncio.to_thread``,
 because this repo runs blocking work through anyio's limiter. The caller must
-additionally reach ``load`` through ``_run_lifecycle_worker``: one offload
+additionally reach ``load`` through ``_run_lifecycle_worker``
+(``DeferredWorkerMixin`` in ``src/aws_tui/ui/widgets/_worker.py``): one offload
 keeps the scan off the event loop, the other keeps it off the App's message
-pump, and the pump is where the next keypress is dequeued
-(``src/aws_tui/app.py:2386``). A local scan is CPU-bound and will freeze the
-pump harder than a network wait.
+pump, and the pump is where the next keypress is dequeued. A local scan is
+CPU-bound and will freeze the pump harder than a network wait.
 
 MVVM: the pane binds to this VM's own ``on_property_changed`` observable and
 nothing pushes state into it. Unlike most sibling VMs in this package, nothing

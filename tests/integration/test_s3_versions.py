@@ -491,3 +491,30 @@ async def test_closing_pending_browser_restores_original_pane_after_drain(app_co
         fs.list_gate = None
         await open_browser(app, pilot)
         await pilot.press("escape")
+
+
+async def test_inspect_moves_focus_to_the_versions_while_it_reads(app_context_factory):
+    """Inspect disabled itself and Textual moved focus to Close.
+
+    The next Enter closed the browser while the version read ran.
+    """
+    import asyncio
+
+    from tests.s3_versions_support import ReadGate
+
+    app, fs, _ = await make_app(app_context_factory)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await select_file(app, pilot)
+        modal = await open_browser(app, pilot)
+        await pilot.press("down")
+        await wait_until(lambda: not modal.vm.selected.is_delete_marker, what="historical row")
+        fs.detail_gate = ReadGate()
+        await choose_button(app, pilot, "inspect")
+        await asyncio.wait_for(fs.detail_gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
+        table = modal.query_one(DataTable)
+        await wait_until(lambda: app.focused is table, what="focus on the version rows")
+        await pilot.press("enter")
+        assert app.screen is modal
+        fs.detail_gate.release.set()
+        await wait_until(lambda: modal.vm.details is not None, what="historical metadata")
+        assert app.screen is modal

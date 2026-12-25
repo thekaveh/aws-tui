@@ -201,15 +201,20 @@ class RecursiveUploadModal(DeferredWorkerMixin, ModalScreen[None]):
         )
         self.query_one(Select).disabled = self.vm.busy
         for button in self.query(ModalButton):
+            disabled = button.disabled
             if button.button_id == "upload":
-                button.disabled = (
+                disabled = (
                     self.vm.state != "ready" or self.vm.busy or plan is None or not plan.objects
                 )
             elif button.button_id == "review":
-                button.disabled = self.vm.busy or (snapshot.finished and not self.vm.can_retry)
+                disabled = self.vm.busy or (snapshot.finished and not self.vm.can_retry)
             elif button.button_id == "cancel":
-                button.disabled = not self.vm.busy or self.vm.state == "planning"
-            button.can_focus = not button.disabled
+                disabled = not self.vm.busy or self.vm.state == "planning"
+            if disabled and self.focused is button:
+                # Otherwise Textual moves focus to the next action, and the next
+                # Enter presses a button the user did not choose.
+                table.focus()
+            button.disabled, button.can_focus = disabled, not disabled
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if (

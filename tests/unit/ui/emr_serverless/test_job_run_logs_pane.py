@@ -772,3 +772,48 @@ async def test_a_log_error_placeholder_shows_control_sequences_as_escapes() -> N
     finally:
         await vm.shutdown()
         vm.dispose()
+
+
+async def test_the_active_s3_log_file_chip_scrolls_into_view() -> None:
+    """Choosing an S3 log file past the right edge left its chip out of view.
+
+    Only the CloudWatch chips scrolled the active chip into view, so on a
+    narrow pane the user could not see which S3 file was open.
+    """
+    from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import _LogFileChip
+
+    vm, hub, _fake = _make_vm()
+    files = [
+        LogFile("logs/SPARK_DRIVER/stdout.gz", LogFileKind.DRIVER_STDOUT),
+        LogFile("logs/SPARK_DRIVER/stderr.gz", LogFileKind.DRIVER_STDERR),
+    ]
+    for worker in range(1, 5):
+        files.append(
+            LogFile(f"logs/SPARK_EXECUTOR/{worker}/stdout.gz", LogFileKind.EXECUTOR_STDOUT)
+        )
+        files.append(
+            LogFile(f"logs/SPARK_EXECUTOR/{worker}/stderr.gz", LogFileKind.EXECUTOR_STDERR)
+        )
+    vm._available_files = tuple(files)
+    vm._current_file = files[0]
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(50, 20)):
+            pane = app.query_one(JobRunLogsPane)
+            row = pane.query_one(".logs-chip-row")
+
+            def active_chip_visible() -> bool:
+                active = [chip for chip in row.query(_LogFileChip) if chip.has_class("-active")]
+                return (
+                    len(active) == 1
+                    and active[0].key == files[-1].key
+                    and active[0].region.width > 0
+                    and row.region.contains_region(active[0].region)
+                )
+
+            await wait_until(lambda: row.region.width > 0, what="the chip row laid out")
+            vm.select_log_file_key(files[-1].key)
+            await wait_until(active_chip_visible, what="the active S3 log file chip in view")
+    finally:
+        await vm.shutdown()
+        vm.dispose()

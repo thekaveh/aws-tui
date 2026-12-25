@@ -393,6 +393,11 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Esc or Cancel on the Settings connection form returns focus to the Edit or Add control that opened it. Before, focus stayed on a hidden form field or went nowhere.
 - A focused Edit or Delete chip in Settings shows its glyph. Before, a border filled the one-row chip and hid the glyph.
 - Deleting the connection that is open in the Edit form closes the form. Before, the form stayed open and Save failed with "Could not save 'name': 'name'".
+- Retry in the watched-scopes overview refreshes only the chosen scope. Before, a Retry during Refresh all canceled the other scopes, and they showed "Refresh canceled".
+- Focus moves to the version list while Inspect old runs, and to the upload rows while an upload runs. Before, focus went to Close, and the next Enter closed the browser or hid the upload review.
+- Open in editor on the Athena Saved view puts focus in the SQL editor. Before, focus went to the navigation rail.
+- The active S3 log file chip in the EMR Serverless logs pane scrolls into view. Before, a file past the right edge stayed hidden.
+- Iceberg metadata reads at 80 columns, and a refused read says "Not read: plan not visible" with Retry. Before, the plan text was wider than the footer, every read was refused, and the tab looked empty with no Retry.
 
 
 ## [0.9.0] - 2026-11-12

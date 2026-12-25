@@ -242,8 +242,13 @@ class ScopedOverviewModal(DeferredWorkerMixin, ModalScreen[OverviewEntry | None]
                 self.dismiss(selected[1])
             elif key in {"refresh", "retry"}:
                 scope = selected[0] if key == "retry" and selected else None
+                # A Retry must not replace a running Refresh all: that cancels
+                # the reads of every other scope.
                 self._run_lifecycle_worker(
-                    partial(self.vm.refresh, scope), group="overview-refresh", exit_on_error=False
+                    partial(self.vm.refresh, scope),
+                    group="overview-refresh",
+                    exclusive=key == "refresh",
+                    exit_on_error=False,
                 )
         except ValueError as error:
             self._feedback = str(error)

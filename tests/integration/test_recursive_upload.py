@@ -346,3 +346,26 @@ async def test_direct_action_refuses_unmounted_panes_with_retained_view_model(ap
         await pilot.pause()
         assert len(app.screen_stack) == 1
         assert not fs.writes
+
+
+async def test_upload_moves_focus_to_the_rows_while_it_runs(app_context_factory):
+    """Upload disabled itself and Textual moved focus to Close / hide.
+
+    The next Enter hid the review that the user had just started.
+    """
+    app, fs, _ = await setup(app_context_factory)
+    fs.hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await select_folder(app, pilot)
+        modal = await open_review(app, pilot)
+        await button(app, pilot, "upload")
+        await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="confirmation")
+        await pilot.press("enter")
+        await asyncio.wait_for(fs.entered.get(), 2)
+        table = modal.query_one(DataTable)
+        await wait_until(lambda: app.focused is table, what="focus on the upload rows")
+        await pilot.press("enter")
+        assert app.screen is modal
+        assert fs.active
+        fs.hold.set()
+        await drain_workers(app)

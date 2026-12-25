@@ -491,6 +491,8 @@ class JobRunLogsPane(Widget, can_focus=True):
                 classes += " -active"
             chip = _LogFileChip(label, key=f.key, classes=classes)
             chip_row.mount(chip)
+            if f == current:
+                self.call_after_refresh(lambda chip=chip: chip.scroll_visible(animate=False))
 
     def _refresh_body(self) -> None:
         """Render body based on state."""

@@ -57,6 +57,11 @@ _TabView: TypeAlias = IcebergView | Literal["preview"]
 # each bump the row limit.
 _PREVIEW_WORKER_GROUP = "glue-iceberg-preview"
 
+_PLAN_REFUSED_TOOLTIP = (
+    "Nothing was read: the Athena plan was not visible in full. "
+    "Make the window larger or close what covers this pane, then press Retry."
+)
+
 # ``_VIEW_ORDER[0]`` typed narrowly, for the "Peek became unavailable" fallback
 # in ``_refresh`` -- ``select_view`` only accepts ``IcebergView``, not the
 # wider ``_TabView`` indexing ``_VIEW_ORDER`` would otherwise produce.
@@ -730,13 +735,24 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                 error_text=self._vm.error_text,
                 empty_text=f"No Iceberg {active}",
             )
+            refused = self._vm.plan_refused_text
             status.update(
-                placeholder[0]
+                refused
+                if refused is not None
+                else placeholder[0]
                 if placeholder is not None and self._vm.state is not PaneState.IDLE
                 else ""
             )
-            status.tooltip = Text(self._vm.error_text) if self._vm.error_text else None
-            status.set_class(self._vm.state is PaneState.FORBIDDEN, "-warning")
+            status.tooltip = (
+                Text(_PLAN_REFUSED_TOOLTIP)
+                if refused is not None
+                else Text(self._vm.error_text)
+                if self._vm.error_text
+                else None
+            )
+            status.set_class(
+                self._vm.state is PaneState.FORBIDDEN or refused is not None, "-warning"
+            )
             status.set_class(self._vm.state is PaneState.ERROR, "-error")
             suffix = " · more available" if self._vm.has_more else ""
             visible = len(self._vm.items) if self._vm.state is PaneState.IDLE else 0
@@ -748,7 +764,7 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
             )
             footer.update(f"{visible} visible · {self._vm.fetched_count} fetched{suffix}{evidence}")
             more.disabled = not self._vm.has_more or self._vm.state is PaneState.LOADING
-            retry.display = self._vm.state in {
+            retry.display = refused is not None or self._vm.state in {
                 PaneState.AUTH_REQUIRED,
                 PaneState.FORBIDDEN,
                 PaneState.UNREACHABLE,
@@ -759,9 +775,11 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
         if plan is not None:
             if self._vm.state_for(cast(IcebergView, plan.collection)) is PaneState.LOADING:
                 coverage = self._vm.coverage_for(cast(IcebergView, plan.collection))
+                # The footer has 3 lines of 29 cells at 80 columns, and a plan
+                # that does not fit is refused, so keep each line within that.
                 footer.update(
                     f"Athena {plan.collection} LIMIT {plan.request_limit}\n"
-                    f"Keep {plan.row_limit} rows · coverage {coverage.status if coverage is not None else 'unknown'}\n"
+                    f"Keep {plan.row_limit}, coverage {coverage.status if coverage is not None else 'unknown'}\n"
                     "Row cap ≠ scan bytes or cost"
                 )
                 ref = plan.table_ref

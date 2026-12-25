@@ -228,8 +228,8 @@ class NavMenuVM:
             # when the connection resolution adds entries.
             send_value_free(self._hub, PropertyChangedMessage.create(self, self.name, "items"))
 
-        # The CompositeVM enforces "current must be in children" — its
-        # `_remove_at` (composite_vm.py:264-272) drops `_current` to None
+        # The CompositeVM enforces "current must be in children" — vmx's
+        # `CompositeVM._remove_at` drops `_current` to None
         # whenever the current item is removed. `_clear_items` calls
         # `self._inner.remove(...)` per item above, so by the time we get
         # here the composite's `current` reflects the post-rebuild reality.

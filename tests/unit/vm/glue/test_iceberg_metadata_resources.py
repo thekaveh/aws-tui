@@ -45,6 +45,56 @@ async def test_refused_plan_restores_an_unloaded_pane_without_a_provider_call() 
 
 
 @pytest.mark.asyncio
+async def test_a_refused_plan_is_told_apart_from_an_empty_result_until_the_next_read() -> None:
+    """A refused plan settled the pane at EMPTY, the same state as a table with no rows.
+
+    The view could only say "No Iceberg history", so the user did not learn
+    that nothing was read, and the pane offered no Retry.
+    """
+    vm, inspector, _hub = make_vm()
+    await vm.bind_table(ICEBERG_REF, table_format=TableFormat.ICEBERG)
+    release = vm.set_plan_presenter(_refuse)
+    try:
+        assert not await vm.select_view("history")
+    finally:
+        release()
+
+    assert inspector.calls == []
+    assert vm.state_for("history") is PaneState.EMPTY
+    assert vm.plan_refused
+    assert vm.plan_refused_text is not None
+    assert not vm.plan_refused_for("snapshots")
+
+    async def accept(_plan: object) -> bool:
+        return True
+
+    release = vm.set_plan_presenter(accept)
+    try:
+        assert await vm.retry()
+    finally:
+        release()
+    assert len(inspector.calls) == 1
+    assert not vm.plan_refused
+    assert vm.plan_refused_text is None
+
+
+@pytest.mark.asyncio
+async def test_a_new_binding_clears_a_refused_plan() -> None:
+    vm, _inspector, _hub = make_vm()
+    await vm.bind_table(ICEBERG_REF, table_format=TableFormat.ICEBERG)
+    release = vm.set_plan_presenter(_refuse)
+    try:
+        assert not await vm.select_view("history")
+    finally:
+        release()
+    assert vm.plan_refused_for("history")
+
+    await vm.bind_table(OTHER_REF, table_format=TableFormat.ICEBERG)
+
+    assert not vm.plan_refused_for("history")
+
+
+@pytest.mark.asyncio
 async def test_refused_reload_keeps_a_loaded_pane_at_its_settled_page() -> None:
     vm, inspector, _hub = make_vm()
     await vm.bind_table(ICEBERG_REF, table_format=TableFormat.ICEBERG)

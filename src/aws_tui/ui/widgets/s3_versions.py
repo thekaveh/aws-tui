@@ -277,13 +277,18 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
         selected = self.vm.selected
         available = selected is not None and not selected.is_delete_marker and not self.vm.busy
         for button in self.query(ModalButton):
+            disabled = button.disabled
             if button.button_id in {"inspect", "download", "recover"}:
-                button.disabled = not available or (
+                disabled = not available or (
                     button.button_id == "download" and self.local_scope is None
                 )
             elif button.button_id == "list":
-                button.disabled = not self.vm.key or self.vm.busy
-            button.can_focus = not button.disabled
+                disabled = not self.vm.key or self.vm.busy
+            if disabled and self.focused is button:
+                # Otherwise Textual moves focus to the next action, and the next
+                # Enter presses a button the user did not choose.
+                table.focus()
+            button.disabled, button.can_focus = disabled, not disabled
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "s3-versions-key" and event.value == event.input.value:

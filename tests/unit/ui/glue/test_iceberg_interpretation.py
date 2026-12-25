@@ -323,6 +323,48 @@ async def test_clipped_plan_cannot_admit_a_read(offset):
         vm.dispose()
 
 
+async def test_a_refused_plan_says_why_and_offers_retry():
+    """A refused plan left the tab saying "No Iceberg snapshots" with no Retry.
+
+    Nothing was read, but the pane looked like a table without snapshots, and
+    the user had no way to read again once the plan could be shown.
+    """
+    from textual.widgets import Button, Static
+
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    vm, source = _build_vm()
+    await vm.setup()
+    app = _GlueIcebergApp(vm)
+    try:
+        async with app.run_test(size=(80, 30)) as pilot:
+            await pilot.pause()
+            footer = app.query_one("#glue-iceberg-footer", Static)
+            footer.styles.offset = (0, 100)
+            await pilot.pause()
+            iceberg = vm.catalog.iceberg
+            assert not await iceberg.select_view("snapshots")
+            assert source.calls == []
+            status = app.query_one("#glue-iceberg-status", Static)
+            retry = app.query_one("#glue-iceberg-retry", Button)
+            await wait_until(
+                lambda: "plan not visible" in str(status.render()) and retry.display,
+                what="the refusal reason and Retry",
+            )
+            assert "No Iceberg snapshots" not in str(status.render())
+            footer.styles.offset = (0, 0)
+            await pilot.pause()
+            await pilot.click("#glue-iceberg-retry")
+            await wait_until(
+                lambda: iceberg.state is PaneState.IDLE and len(source.calls) == 1,
+                what="the retried read",
+            )
+            await wait_until(lambda: not retry.display, what="Retry hidden after the read")
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
 async def test_info_control_label_is_painted_in_full_on_narrow_screen():
     from aws_tui.vm.file_manager.pane_vm import PaneState
 
@@ -341,3 +383,43 @@ async def test_info_control_label_is_painted_in_full_on_narrow_screen():
     finally:
         await vm.shutdown()
         vm.dispose()
+
+
+@pytest.mark.parametrize("collection", ["snapshots", "manifests", "files", "partitions"])
+async def test_real_app_at_80_columns_reads_metadata_after_showing_its_plan(tmp_path, collection):
+    """At 80 columns the plan's longest line was wider than the footer.
+
+    The footer has 29 cells there, so every read was refused as a clipped plan
+    and the tab said "No Iceberg ..." with no way to retry.
+    """
+    from textual.widgets import Static
+
+    from aws_tui.app import AwsTuiApp
+    from aws_tui.composition import build_app_context
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+    from aws_tui.vm.glue.page_vm import GluePageVM
+    from tests.integration.test_glue_athena_navigation import _open_service
+
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(80, 40)) as pilot:
+        glue = await _open_service(ctx, app, pilot, "glue")
+        assert isinstance(glue, GluePageVM)
+        await wait_until(lambda: glue.catalog.table_detail is not None, what="first table")
+        await glue.select_table("dev_events_iceberg")
+        view = app.query_one(GlueIcebergView)
+        tab = app.query_one(f"#glue-iceberg-tab-{collection}")
+        await wait_until(
+            lambda: view.display and tab.region.width > 0, what="the Iceberg tabs painted"
+        )
+        footer = app.query_one("#glue-iceberg-footer", Static)
+        assert footer.content_region.width <= 29
+        iceberg = glue.catalog.iceberg
+        await pilot.click(f"#glue-iceberg-tab-{collection}")
+        await wait_until(
+            lambda: (
+                iceberg.state_for(collection) is PaneState.IDLE
+                and bool(getattr(iceberg, collection))
+            ),
+            what=f"the {collection} rows read after the plan was shown",
+        )

@@ -811,3 +811,40 @@ async def test_real_app_shutdown_awaits_athena_before_dispose(tmp_path: Path) ->
         await ctx.root_vm.content_host.set_content(None, service_id=None)
 
         assert events == ["shutdown-start", "shutdown-end", "dispose"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["keyboard", "click"])
+async def test_saved_open_in_editor_moves_focus_to_the_sql_editor(tmp_path: Path, how: str) -> None:
+    """Open in editor kept the Saved view's focus slot after the switch to Query.
+
+    The Query view has no such slot, so the page moved focus to the nearest
+    slot in its order, the navigation rail, instead of the SQL editor.
+    """
+    from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
+
+    async with _mounted_athena_app(tmp_path) as (app, ctx, vm, _client, pilot):
+        page = app.query_one("#content-athena-page", AthenaPage)
+        await vm.select_workgroup("analysts")
+        await page.action_select_view("saved")
+        await vm.select_named_query("named-1")
+        saved = page.query_one("#athena-saved-view")
+        button = page.query_one("#athena-open-editor", Button)
+        await wait_until(
+            lambda: saved.display and not button.disabled, what="Open in editor enabled"
+        )
+        if how == "keyboard":
+            await focus_and_settle(button)
+            await pilot.press("enter")
+        else:
+            await pilot.click("#athena-open-editor")
+        editor = page.query_one("#athena-editor", TextArea)
+        await wait_until(
+            lambda: vm.active_view == "query" and editor.text == "SELECT count(*) FROM events",
+            what="the saved SQL in the editor",
+        )
+        await wait_until(lambda: app.focused is editor, what="focus on the SQL editor")
+        await drain_workers(app)
+        await page.wait_for_refresh()
+        assert app.focused is editor
+        assert ctx.focus_coordinator.focused_slot is FocusSlot.ATHENA_PRIMARY
