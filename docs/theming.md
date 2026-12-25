@@ -62,9 +62,20 @@ Drop `<config-dir>/theme.tcss` to change a few rules of the active theme
 without forking it. aws-tui appends this file after the active theme, built-in
 or custom.
 
-The overlay overrides rules, not tokens. If you redefine a token such as
-`$accent` in the overlay, the theme's rules keep the old value. Write the rule
-that you want to change instead.
+aws-tui adds the theme and the overlay as one stylesheet source, with the
+overlay last. A token that you redefine in the overlay does not change the
+theme's rules: they keep the old value. To change a theme rule, write that rule
+in the overlay.
+
+The effect of a redefined token depends on its name:
+
+- A theme-only token, such as `$bg`, changes only the overlay rules that come
+  after it.
+- A Textual palette name, such as `$accent`, `$border`, `$surface` or
+  `$foreground`, also changes the packaged CSS of the widgets and dialogs that
+  mount later. If its value is not valid, aws-tui does not apply the overlay:
+  at startup it uses the default `carbon` theme without your theme files, and
+  a theme switch keeps the current theme.
 
 An overlay rule replaces a theme rule only when its selector is at least as
 specific. Copy the selector from the theme file at

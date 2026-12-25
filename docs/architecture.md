@@ -228,9 +228,16 @@ configured theme fails at startup, `ThemeStore.load_builtin` applies the
 default built-in theme without either user file.
 
 The appended overlay wins ties by source order, but a more specific theme rule
-still wins. Redefining a theme token such as `$accent` in the overlay does not
-change the theme rules that used it. The user guide states these rules in
-[Theming](theming.md#31-overlay-rules).
+still wins. The theme and the overlay are one source, so a token that the
+overlay redefines does not change the theme rules before it. A theme-only token
+such as `$bg` changes only the overlay rules after the definition. A Textual
+palette name such as `$accent`, `$border`, `$surface` or `$foreground` is
+different. Textual's parser copies its shared token table shallowly, so the
+definition extends the shared token list, and the packaged `DEFAULT_CSS` of
+widgets and dialogs that mount later takes the overlay value.
+`_parse_with_widget_default_css` therefore parses a candidate with the default
+CSS of every loaded widget class, and an invalid value refuses the candidate.
+The user guide states these rules in [Theming](theming.md#31-overlay-rules).
 
 ## 2. Composition root
 The two top-level files `src/aws_tui/composition.py` and

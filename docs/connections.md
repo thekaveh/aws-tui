@@ -30,7 +30,7 @@ endpoint_url = "http://localhost:9000"
 region = "us-east-1"
 credentials = "keychain:minio-local"      # or env:PREFIX_, aws-profile:name, static
 force_path_style = true
-verify_tls = false                        # http:// MinIO -> no cert to verify
+verify_tls = true                         # default; no effect on an http:// endpoint
 
 [connections.r2-personal]
 kind = "s3-compatible"
@@ -129,6 +129,20 @@ If the selected connection is S3-compatible and its credentials cannot be
 read, for example from a locked keychain, aws-tui also opens **Connection
 setup**. It does not try another connection.
 
+Otherwise, aws-tui tries to open the selected connection in S3. If it fails, for
+example because its SSO token has expired or its endpoint does not respond,
+aws-tui marks it unreachable for the session. A toast reports the failure, for
+example `Source: dev SSO token expired — trying next`. aws-tui then tries each
+other connection in resolver order and opens the first one that works. The
+active connection can therefore be a different account than the selected one.
+Both panes show local storage only when every connection fails or the launch
+budget runs out ([§4](#4-switching-between-connections-at-runtime)).
+
+When another connection opens, the selected one stays marked unreachable.
+`Shift+S` skips it, and the command palette does not offer it as an S3 source.
+To open it in S3 again, relaunch aws-tui, or start it with `--connection NAME`
+or `--profile NAME`.
+
 If access differs from your shell, compare the selected connection, profile
 and region. A known `[defaults].connection` wins over both environment profile
 variables; changing those variables alone cannot override it.
@@ -175,6 +189,10 @@ SSO session, run `aws sso login --profile <name>`. For missing non-SSO
 credentials, repair the shared credentials, `credential_process`, environment,
 or role source and verify it with `aws sts get-caller-identity --profile
 <name>`. aws-tui never runs the AWS CLI or writes credentials.
+
+The retry acts on the active connection only. After a startup fallback
+([§3](#3-auto-discovery-and-sso-cache-probe)), that is the connection that
+opened, not the selected one that failed.
 
 The retry is pinned to the active connection's name, kind, region, profile,
 endpoint, and routing options. Credential values may rotate, but a profile or
@@ -253,7 +271,9 @@ Your current form input remains available. New input, another selection, or
 navigation prevents an older credential read from replacing the current form.
 
 `Shift+S` filters out connections that have been observed unreachable
-during the session in S3 panes (e.g. a stopped MinIO container). A
+during the session in S3 panes (e.g. a stopped MinIO container). The startup
+fallback also marks each connection that it could not open
+([§3](#3-auto-discovery-and-sso-cache-probe)). A
 one-line info toast names what was skipped on the first press. Selecting S3 from the nav after a local-only fallback retries the initial connection and clears that connection's unreachable mark. Pressing `r` on an unreachable pane and recovering it also clears the mark.
 
 `Shift+S` reads the keychain only for the source that it is about to open. If

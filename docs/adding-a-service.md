@@ -148,12 +148,14 @@ needs a `construct → destruct → dispose` surface.
       Add an enclosing context frame only when multiple dependent controls form one coherent region. A standalone source control does not require a second frame.
 
 7. **Layer rules.** Services live one layer above domain, so they may
-    import from `domain/`, `infra/`, and the public VM surface
-    (`vm/services_protocol.py`, `vm/messages.py`, and the file-manager
-    VMs in `vm/file_manager/` for storage-like services that reuse
-    `PaneVM`/`DualPaneVM`). The only hard ban is `ui/` (no Textual
-    widget imports) and Textual itself — enforced by
-    `scripts/check-layers.sh`. See §3 below for the full cheat-sheet.
+    import from `domain/`, `infra/`, and any `aws_tui.vm` module. That
+    includes the service's own VMs in `vm/<service>/`,
+    `vm/service_source_vm.py`, and the file-manager VMs in
+    `vm/file_manager/` for storage-like services that reuse
+    `PaneVM`/`DualPaneVM`. `scripts/check-layers.sh` bans imports from
+    `ui/` (no Textual widget imports), from Textual itself, and from
+    `aws_tui.demo`.
+    See §3 below for the full cheat-sheet.
 
 8. **Tests.** Add unit tests under `tests/unit/services/<name>/` and,
     if your service touches AWS, integration tests under
@@ -201,12 +203,15 @@ A service module **may** import from:
   file-manager scaffolding; see `services/s3/service.py` for the
   pattern that composes `DualPaneVM(left=PaneVM(S3FS),
   right=PaneVM(LocalFS))`).
+- Any other `aws_tui.vm.*` module, including the service's own VMs in
+  `aws_tui.vm.<service>.*` and `aws_tui.vm.service_source_vm`.
 - `vmx.*`
 
 A service module **may not** import from:
 
 - `aws_tui.ui.*` (no Textual widget code)
 - `textual.*` directly
+- `aws_tui.demo.*` (the composition root opts into demo fakes)
 
 These bans are enforced by `scripts/check-layers.sh`.
 

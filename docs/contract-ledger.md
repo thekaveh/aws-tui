@@ -358,6 +358,17 @@ before the measurement cached at the header widths.
 Textual calls `Screen._clear_tooltip` from `Screen._on_screen_suspend`.
 The app calls that same routine on `AppBlur`, which Textual 8.2.8 leaves uncovered.
 
+Theme validation reads the `DEFAULT_CSS` of every loaded widget class through
+`DOMNode._css_bases` and `DOMNode._get_default_css`, in `_widget_default_css`
+and `_parse_with_widget_default_css` in `src/aws_tui/app.py`. It calls
+`_get_default_css` on a stand-in that carries only `_node_bases`, because
+Textual 8.2.8's `_get_default_css` reads only `self._node_bases`. Textual 8.2.8
+has no public surface that lists a widget class's default CSS before it mounts.
+
+The bracketed-paste guard in `src/aws_tui/ui/paste_guard.py` takes its default
+clock from `textual._time.get_time`, the clock that Textual's parser uses for
+its escape timeouts.
+
 **Mouse capture and animation cleanup**
 
 The same `AppBlur` handler releases held mouse capture through public
@@ -595,8 +606,9 @@ Verification runs locally on macOS. Hosted Actions remain manual-only and
 are not dispatched. These checks do not establish native Windows/Linux or
 minimum-dependency runtime coverage. They do not publish the website.
 
-The following sections record current pins, consumed contracts and available
-regression checks. They do not claim that every listed check ran in this pass.
+The following sections record the pins at this pass, consumed contracts and
+available regression checks. They do not claim that every listed check ran in this pass.
+[Section 20](#20-2026-11-09-dependency-maintenance-pass) records the current pins.
 Dated earlier passes retain their historical pins and evidence.
 
 **Python runtime and AWS SDK graph**
@@ -866,10 +878,11 @@ owner's workflow and approval requirements in [Releasing](RELEASING.md).
 
 ## 19. 2026-11-08 dependency maintenance pass
 
-This entry records current pins. Earlier dated passes retain their historical pins and evidence.
+This entry records the pins at this pass. [Section 20](#20-2026-11-09-dependency-maintenance-pass)
+records the current pins. Earlier dated passes retain their historical pins and evidence.
 The declared dependency ranges are unchanged, including the DuckDB `<2` cap.
 
-| Consumer | Current locked versions |
+| Consumer | Locked versions at this pass |
 | --- | --- |
 | Runtime and AWS SDK | `aioboto3==15.5.0`, `aiobotocore==2.25.1`, `botocore==1.40.61`, `textual==8.2.8`, `vmx==3.23.0`, `reactivex==5.1.0`, `rich==15.0.0`, `keyring==25.7.0`, `tomli-w==1.2.0`, `platformdirs==4.14.5`, `sqlglot==30.24.0`, `pyarrow==26.0.0`, `anyio==4.15.1`, `aiofiles==25.1.0`, `regex==2026.9.29` |
 | Optional local preview | `duckdb==1.5.5` |

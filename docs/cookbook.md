@@ -255,10 +255,11 @@ the cycle immediately, no relaunch.
 
 > Expired SSO tokens are detected offline at launch via the SSO cache freshness probe.
 > See [connections.md §3](connections.md#3-auto-discovery-and-sso-cache-probe).
-> The boot chain skips expired or missing SSO profiles and marks them unreachable for the session.
-> A recovery toast surfaces them while the app mounts local panes instead of hanging. Run
-> `aws sso login --profile <name>` externally, then press `a` or choose
-> **Retry active source credentials** from the command palette.
+> The boot chain marks an expired or missing SSO profile unreachable for the session and tries
+> the next connection. It mounts local panes only when every connection fails. Run
+> `aws sso login --profile <name>` externally, then relaunch aws-tui or start it with
+> `--profile <name>`. **Retry active source credentials** (`a`) retries only the active
+> connection ([connections.md §3.1](connections.md#31-recovering-credentials-without-relaunching)).
 
 ---
 
@@ -280,7 +281,7 @@ region = "us-east-1"
 access_key_id = "minioadmin"
 secret_access_key = "minioadmin"
 force_path_style = true
-verify_tls = false
+verify_tls = true
 
 [connections.r2-prod]
 kind = "s3-compatible"
@@ -398,12 +399,14 @@ cat src/aws_tui/ui/themes/carbon.tcss \
 Edit `midnight.tcss`, then select it with `t` or `:` then **Theme picker**.
 Including `operational-panes.tcss` retains the Glue and Athena borders and
 focus styling that built-in themes receive automatically. See
-[theming.md](theming.md#32-full-custom-themes) for the full token table.
+[theming.md](theming.md#4-palette-tokens) for the full token table.
 
 ### 2.4. Tweak just one or two colors
 Drop `<config-dir>/theme.tcss` and add the rules you want to change. aws-tui
-appends it after the active theme. The overlay overrides rules, not tokens:
-redefining `$accent` there changes nothing. An overlay rule wins only when its
+appends it after the active theme. A token that you redefine there does not
+change the theme's rules, so write the rule instead. A new value for a Textual
+palette name such as `$accent` also reaches the widgets and dialogs that open
+later ([theming.md](theming.md#31-overlay-rules)). An overlay rule wins only when its
 selector is at least as specific as the theme's rule, so copy the selector
 from the theme file:
 

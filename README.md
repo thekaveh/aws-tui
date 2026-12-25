@@ -128,7 +128,9 @@ connection. These explicit choices override default source selection.
 
 Without those flags, a known `[defaults].connection` takes precedence over
 `AWS_DEFAULT_PROFILE` and `AWS_PROFILE`. Changing an environment profile alone
-does not override that configured default. If `config.toml`, `~/.aws/config`
+does not override that configured default. If the selected connection fails at
+startup, aws-tui opens the next one that works, which can be another account.
+If `config.toml`, `~/.aws/config`
 or `~/.aws/credentials` cannot be read, aws-tui opens the connection setup
 screen instead of a connection. Use `uv run aws-tui doctor` for local
 setup diagnostics; see the [connection selection rules](docs/connections.md#3-auto-discovery-and-sso-cache-probe).

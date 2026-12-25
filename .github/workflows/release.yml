@@ -6,8 +6,9 @@ name: release
 # publish lane. ``testpypi`` publishes to test.pypi.org and
 #   skips the GitHub Release + Homebrew bump (rehearses changes
 #   to the release machinery itself without burning a real
-#   version number). ``pypi`` must be run from the matching tag and
-#   is only for retrying before PyPI accepts the version. After PyPI
+#   version number). ``pypi`` is the routine publish path: dispatch it
+#   from the matching tag (``docs/RELEASING.md`` section 1). Re-run it
+#   only until PyPI accepts the version. After PyPI
 #   publish succeeds, recover GitHub Release/Homebrew failures with
 #   the manual steps in ``docs/RELEASING.md`` because PyPI versions
 #   are immutable.
