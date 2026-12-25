@@ -49,6 +49,12 @@ make docs-check           # documentation drift and strict build
 make docs-test            # documentation tests, including the cairo raster tests
 ```
 
+The diagram and hero renders also need the native Cairo library, which `uv sync`
+does not install. Install it with `brew install cairo` on macOS or
+`sudo apt-get install libcairo2` on Debian/Ubuntu. The Pages workflow installs
+it the same way. Without it, `make docs-check` stops with an `OSError` from
+cairosvg, and `make docs-test` skips the cairo raster tests instead of running them.
+
 `make docs-check` verifies self-containment (no surface links to another
 surface or to GitHub source views) and hierarchical heading numbering. It also
 verifies manifest completeness and that the committed generated artifacts match
@@ -60,8 +66,8 @@ Run the documentation tests with `make docs-test`. On macOS, `uv run` drops
 raster tests. `make docs-test` sets the library path the same way as
 `make docs-check`.
 
-`./scripts/bootstrap.sh` syncs `--all-groups`, so a bootstrapped checkout can
-run everything. If you sync the `dev` group alone, `uv run pytest` still
+`./scripts/bootstrap.sh` syncs `--all-groups`, so a bootstrapped checkout has
+every Python dependency; the docs checks also need Cairo (above). If you sync the `dev` group alone, `uv run pytest` still
 collects `tests/docs` — which imports `markdown` and `Pillow` — and those
 surface as collection errors rather than skips.
 

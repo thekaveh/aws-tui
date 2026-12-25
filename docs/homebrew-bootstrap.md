@@ -128,7 +128,7 @@ bumps are opened automatically by the upstream release workflow.
 
 ## 6. After bootstrap
 
-When hosted release automation is available and authorized, open the repository's **Settings**.
+When hosted release automation is available and authorized, open **Settings** in `thekaveh/aws-tui` (the application repository, not the tap).
 Select **Secrets and variables** → **Actions** → **Variables**.
 Set `HOMEBREW_TAP_ENABLED` to `true`.
 The workflow skips Homebrew updates until this switch is enabled.

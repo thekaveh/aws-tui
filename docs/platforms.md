@@ -30,8 +30,10 @@ On macOS, `Alt` shortcuts such as `Alt+E` and `Alt+U` also need the Option
 key to send Meta (in some terminals, "Esc+"). Otherwise Option types a
 character, for example `ç` for Option+C.
 
-Every action stays available from the command palette (`:` or `Ctrl+K`). In
+Every keymap action stays available from the command palette (`:` or `Ctrl+K`). In
 Athena, the **SQL** menu and the Run button (`▶`) also give the SQL actions.
+Inside the Glue comparison, `Ctrl+1` / `Ctrl+2` have no palette command; `Tab`
+reaches both source selectors.
 
 ## 2. Windows — the supported launch path
 

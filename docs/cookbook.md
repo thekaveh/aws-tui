@@ -999,14 +999,14 @@ before disposal; History rows are never assumed safe to stop.
 
 Results are fetched one page at a time and never fully materialized. `l` loads
 the next page only when Athena returns a continuation token; each domain
-request asks for at most 1,000 rows. Query execution detail reports bytes
-scanned. History hydrated detail reports bytes scanned and whether Athena
-reused a previous result. Results is the authoritative paged row surface, not
+request asks for at most 1,000 rows. Query execution detail and History detail
+both show bytes scanned and reused-result state. Results is the authoritative paged row surface, not
 the cost-statistics surface.
 
 History lists execution IDs for the selected workgroup and hydrates the
-selected execution's detail. Choose a successful execution and open Results to
-fetch its rows. The Saved view separately pages named queries and prepared
+selected execution's detail. Choose a successful execution, then Tab to the
+open-results button (`↗`) and press Enter, or click it, to fetch its rows. `3`
+alone does not load them. The Saved view separately pages named queries and prepared
 statements; selecting a prepared statement calls `GetPreparedStatement` for
 its SQL. The open-in-editor button (`↗`) copies SQL without executing or
 bypassing the read-only policy.
@@ -1035,9 +1035,12 @@ and result-access-denied history scenarios, plus one named query and one prepare
 statement. The successful `q-dev-succeeded` artifact opens at
 `s3://athena-results/dev/q-dev-succeeded.csv`. `demo-prod` has different
 workgroup, catalog, database, history, saved SQL, and a result artifact under
-`s3://athena-results/prod/`. `demo-shared` lists a DISABLED `shared-retired`
+`s3://athena-results/prod/`.
+
+`demo-shared` lists a DISABLED `shared-retired`
 workgroup, where Run fails closed, and an enabled `shared-insights` workgroup,
-where queries run. Press `Tab`, then `Shift+W`, and choose `shared-insights`. The demo-shared
+where queries run. Press `Shift+S` until Athena's source is `demo-shared`, or
+choose it in the **Source** selector. Press `Tab`, then `Shift+W`, and choose `shared-insights`. The demo-shared
 access-denied state is in Glue Crawlers, not in Athena. All of this is
 in-memory and resets on launch.
 

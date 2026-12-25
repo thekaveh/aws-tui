@@ -141,7 +141,7 @@ promotion source locally and record its commit and results in the PR. If
     continuation is available,
     and verify null/empty rendering.
 
-    Inspect bytes scanned and reuse in the actual Query and History surfaces. Query shows bytes scanned, while History shows both bytes scanned and reused-result state. From the successful execution, hand off the exact S3 artifact. Verify S3 opens under the same connection and region at `s3://athena-results/dev/q-dev-succeeded.csv`.
+    Inspect bytes scanned and reuse in the actual Query and History surfaces. Query execution detail and History detail both show bytes scanned and reused-result state. From the successful execution, hand off the exact S3 artifact. Verify S3 opens under the same connection and region at `s3://athena-results/dev/q-dev-succeeded.csv`.
 
     Confirm named and prepared query detail load, `demo-prod` is disjoint, and
     `demo-shared` remains a scoped access-denied state.

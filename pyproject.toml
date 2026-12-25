@@ -218,7 +218,7 @@ ignore = ["E501"] # line length handled by formatter
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["B011"]
 
-# Layer enforcement (View → VM → Domain → Infra; Services → VM) is owned by
+# Layer enforcement (View → VM → Domain → Infra; Services → VM, Domain) is owned by
 # ``scripts/check-layers.sh``, which CI, the release workflow and pre-commit
 # all run. ``TID`` above therefore contributes only TID252 (relative imports);
 # there is no [tool.ruff.lint.flake8-tidy-imports] table, and ruff's schema

@@ -11,8 +11,9 @@ them through the kitty keyboard protocol. On macOS, `Alt` shortcuts also need
 the Option key to send Meta. See
 [Keyboard shortcuts and terminal input](platforms.md#11-keyboard-shortcuts-and-terminal-input).
 
-Every action stays available from the command palette (`:` or `Ctrl+K`). For
-SQL, the **SQL** menu and the Run button (`▶`) also work.
+Every keymap action stays available from the command palette (`:` or `Ctrl+K`). For
+SQL, the **SQL** menu and the Run button (`▶`) also work. In the Glue comparison,
+`Tab` replaces `Ctrl+1` / `Ctrl+2`.
 
 ## 1. Default bindings
 

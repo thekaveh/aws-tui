@@ -201,6 +201,9 @@ first, then the comparison, restoring the page's focus.
 
 Comparison uses only Glue database listing, table listing and table-detail
 reads. It performs no partition/statistics reads, Athena queries or writes.
+
+Each side lists the first 100 databases or tables. **More DBs** and **More tables**
+fetch the next page when Glue reports more. They are disabled while that side is loading.
 Each side's listing stops at 1,000 items, 64 page requests, repeated tokens or
 three consecutive empty pages. Closing invalidates pending work immediately;
 cleanup drains requests that resist cancellation without publishing stale data.
