@@ -27,6 +27,11 @@ from aws_tui.vm.chrome.crash_vm import CrashChoice, CrashReport, CrashVM
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from tests.helpers import drain_workers, focus_and_settle, wait_until
 from tests.integration.conftest import AppContextBuilder
+from tests.integration.test_copy_delete_actions import (
+    _wait_until_destination_is_ready,
+    _wait_until_dialog_focuses,
+    _wait_until_focused_pane_shows,
+)
 
 
 async def _stream(data: bytes) -> AsyncIterator[bytes]:
@@ -50,9 +55,8 @@ async def test_enter_on_copy_confirm_modal_runs_copy(
     ctx = app_context_factory(fs=fs)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await drain_workers(app)
-        await pilot.pause()
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
+        await _wait_until_destination_is_ready(app)
         await pilot.press("c")
         await wait_until(
             lambda: (
@@ -62,12 +66,12 @@ async def test_enter_on_copy_confirm_modal_runs_copy(
             ),
             what="copy confirmation modal and view model to open",
         )
+        await _wait_until_dialog_focuses(app, "confirm")
         # Modal should be on the stack.
         assert isinstance(app.screen, ConfirmModal)
         assert ctx.confirm_vm.is_open
         assert app.screen.vm is ctx.confirm_vm
         await pilot.press("enter")
-        await pilot.pause()
         await wait_until(
             lambda: (not isinstance(app.screen, ConfirmModal)) and (not ctx.confirm_vm.is_open),
             what="Enter to close the copy confirmation",
@@ -93,13 +97,9 @@ async def test_escape_on_delete_modal_cancels(
     ctx = app_context_factory(fs=fs)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
         await pilot.press("d")
-        await wait_until(
-            lambda: isinstance(app.screen, ConfirmModal),
-            what="delete confirmation to open",
-        )
+        await _wait_until_dialog_focuses(app, "cancel")
         assert isinstance(app.screen, ConfirmModal)
         await pilot.press("escape")
         await wait_until(
@@ -119,14 +119,21 @@ async def test_repeated_copy_input_does_not_open_a_second_confirmation(
     ctx = app_context_factory(fs=fs)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
+        await _wait_until_destination_is_ready(app)
         await pilot.press("c")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "confirm")
         first_modal = app.screen
 
         await pilot.press("c")
-        # Deliver the repeated copy key before checking that it did not push another modal.
-        await pilot.pause()
+        # A key that changes nothing gives no state to wait for. Watch for a short time
+        # instead: the repeated copy key must not push another modal.
+        with pytest.raises(AssertionError, match="never settled"):
+            await wait_until(
+                lambda: app.screen is not first_modal,
+                what="the repeated copy key to push another modal",
+                timeout=0.5,
+            )
 
         assert app.screen is first_modal
         assert ctx.confirm_vm.is_open
@@ -321,8 +328,8 @@ async def test_enter_on_crash_modal_uses_safe_default(
     try:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
+            # Awaiting the push waits for the dialog to mount; Enter does not depend on focus.
             await app.push_screen(CrashModal(vm), callback=choices.append)
-            await pilot.pause()
 
             await pilot.press("enter")
             await wait_until(

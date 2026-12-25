@@ -11,14 +11,17 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from typing import Any
 
 import pytest
+from textual.screen import Screen
 from textual.widgets import Static
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.demo.in_memory_fs import InMemoryFS
 from aws_tui.domain.filesystem import FileEntry, PathRef
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
+from aws_tui.ui.widgets.file_operation_modals import MoveReviewModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.pane import EntryRow, Pane
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
@@ -124,6 +127,38 @@ async def _wait_until_focused_pane_shows(app: AwsTuiApp, *names: str) -> list[En
     return shown_rows()
 
 
+async def _wait_until_destination_is_ready(app: AwsTuiApp) -> None:
+    """Wait until the other pane is ready too: copy and move do nothing while it loads."""
+
+    def ready() -> bool:
+        dual = app.app_ctx.root_vm.content_host.current
+        return isinstance(dual, DualPaneVM) and dual.other_pane.state in {
+            PaneState.IDLE,
+            PaneState.EMPTY,
+        }
+
+    await wait_until(ready, what="the other pane to be ready")
+
+
+async def _wait_until_dialog_focuses(
+    app: AwsTuiApp, button_id: str, dialog: type[Screen[Any]] = ConfirmModal
+) -> None:
+    """Wait until ``dialog`` is open and its first focus has landed on ``button_id``.
+
+    The dialog is the active screen before it has mounted. Textual's automatic first focus
+    can also land on another button before the dialog moves focus to its default. Enter
+    presses the focused button, so an Enter sent before then can press the wrong button.
+    """
+    await wait_until(
+        lambda: (
+            isinstance(app.screen, dialog)
+            and isinstance(app.focused, ModalButton)
+            and app.focused.button_id == button_id
+        ),
+        what=f"{dialog.__name__} to open with focus on {button_id}",
+    )
+
+
 @pytest.mark.asyncio
 async def test_copy_action_with_confirm_does_not_crash(
     app_context_factory: AppContextBuilder,
@@ -134,23 +169,19 @@ async def test_copy_action_with_confirm_does_not_crash(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await drain_workers(app)
-        await pilot.pause()
-
         # Make sure the panes mounted with entries.
+        rows = await _wait_until_focused_pane_shows(app, "alpha.txt")
+        await _wait_until_destination_is_ready(app)
         panes = list(app.query(Pane))
         assert len(panes) == 2
-        rows = await _wait_until_focused_pane_shows(app, "alpha.txt")
         assert len(rows) > 0
 
         # Press 'c' — this opens ConfirmModal.
         await pilot.press("c")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "confirm")
         # Confirm with Enter.
         await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
 
         dual = ctx.root_vm.content_host.current
         assert isinstance(dual, DualPaneVM)
@@ -172,16 +203,14 @@ async def test_delete_action_with_confirm_does_not_crash(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await _wait_until_focused_pane_shows(app, "alpha.txt", "beta.txt")
 
         await pilot.press("d")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "cancel")
         await pilot.press("right")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "confirm")
         await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
 
         names = await _wait_until_names(fs, omits="alpha.txt")
 
@@ -207,7 +236,7 @@ async def test_tab_in_delete_confirmation_moves_the_visible_choice(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await wait_until(lambda: bool(app.query(EntryRow)), what="file rows")
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
         await pilot.press("d")
         await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="delete confirmation")
         modal = app.screen
@@ -221,12 +250,20 @@ async def test_tab_in_delete_confirmation_moves_the_visible_choice(
         for key in keys:
             await pilot.press(key)
         expected = "confirm" if deleted else "cancel"
+
+        def highlighted() -> list[str]:
+            return [b.button_id for b in modal.query(ModalButton) if b.has_class("-focused")]
+
+        # After Tab, Tab real focus is back on Cancel, so wait for the shown choice as well.
         await wait_until(
-            lambda: isinstance(app.focused, ModalButton) and app.focused.button_id == expected,
-            what=f"real focus on {expected}",
+            lambda: (
+                isinstance(app.focused, ModalButton)
+                and app.focused.button_id == expected
+                and highlighted() == [expected]
+            ),
+            what=f"real focus on {expected}, shown as the choice",
         )
-        highlighted = [b.button_id for b in modal.query(ModalButton) if b.has_class("-focused")]
-        assert highlighted == [expected]
+        assert highlighted() == [expected]
         await pilot.press("enter")
         await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
         await drain_workers(app)
@@ -246,7 +283,7 @@ async def test_pointer_focus_in_delete_confirmation_is_shown_as_the_choice(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await wait_until(lambda: bool(app.query(EntryRow)), what="file rows")
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
         await pilot.press("d")
         await wait_until(lambda: isinstance(app.screen, ConfirmModal), what="delete confirmation")
         modal = app.screen
@@ -257,6 +294,11 @@ async def test_pointer_focus_in_delete_confirmation_is_shown_as_the_choice(
             what="initial focus on Cancel",
         )
         confirm = next(b for b in modal.query(ModalButton) if b.button_id == "confirm")
+        # The pilot presses at the button's region, so wait until the layout puts it there.
+        await wait_until(
+            lambda: app.get_widget_at(*confirm.region.offset)[0] is confirm,
+            what="the Delete button to be laid out",
+        )
         await pilot.mouse_down(confirm)
         await pilot.mouse_up(modal.query_one(".modal-title"))
         await wait_until(lambda: app.focused is confirm, what="pointer focus on Delete")
@@ -280,11 +322,10 @@ async def test_mark_keys_do_not_change_delete_target_behind_confirm_modal(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await _wait_until_focused_pane_shows(app, "alpha.txt", "beta.txt")
 
         await pilot.press("d")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "cancel")
         # App-level priority bindings used to let Shift+Down mutate
         # the underlying pane while the confirm modal was open. Two
         # presses would mark both alpha and beta, so confirming the
@@ -294,12 +335,10 @@ async def test_mark_keys_do_not_change_delete_target_behind_confirm_modal(
         # Selection shortcuts also stay behind the confirmation screen.
         # Space is the modal button activation, tested in keyboard_selection.
         await pilot.press("v", "a", "u", "ctrl+v")
-        await pilot.pause()
         await pilot.press("right")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "confirm")
         await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
+        await wait_until(lambda: not isinstance(app.screen, ConfirmModal), what="dialog closed")
 
         names = await _wait_until_names(fs, omits="alpha.txt")
 
@@ -320,16 +359,19 @@ async def test_switching_to_settings_cancels_active_copy_worker(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
+        await _wait_until_focused_pane_shows(app, "alpha.txt")
+        await _wait_until_destination_is_ready(app)
 
-        await pilot.press("c" if operation == "copy" else "m")
-        await pilot.pause()
+        if operation == "copy":
+            await pilot.press("c")
+            await _wait_until_dialog_focuses(app, "confirm")
+        else:
+            await pilot.press("m")
+            await _wait_until_dialog_focuses(app, "move", MoveReviewModal)
         await pilot.press("enter")
         await asyncio.wait_for(fs.read_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         await pilot.press("comma")
-        await pilot.pause()
 
         await asyncio.wait_for(fs.read_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
@@ -394,9 +436,8 @@ async def test_a_second_operation_runs_beside_the_first_and_acts_on_its_own_row(
         async def run(key: str, name: str) -> None:
             select(name)
             await pilot.press(key)
-            await wait_until(
-                lambda: isinstance(app.screen, ConfirmModal), what="the confirmation to open"
-            )
+            # A delete opens on Cancel and a copy on Copy.
+            await _wait_until_dialog_focuses(app, "cancel" if key == "d" else "confirm")
             assert name in " ".join(str(node.render()) for node in app.screen.query(Static))
             if key == "d":
                 await pilot.press("right")
@@ -469,10 +510,8 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
     _use_injected_s3_connection(ctx)
     app = AwsTuiApp(ctx)
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
-
         rows = await _wait_until_focused_pane_shows(app, "alpha.txt")
+        await _wait_until_destination_is_ready(app)
         target = next(row for row in rows if row.entry_vm.name == "alpha.txt")
         assert "-marked" not in target.classes, "precondition: nothing is marked yet"
 
@@ -485,10 +524,9 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
         assert "marked" not in footer_before, "precondition: the footer counts no marks"
 
         await pilot.press("c")
-        await pilot.pause()
+        await _wait_until_dialog_focuses(app, "confirm")
         await pilot.press("enter")
         await asyncio.wait_for(fs.read_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
-        await pilot.pause()
         await wait_until(
             lambda: ("-marked" in target.classes) and ("*" in target.render_line(0).text),
             what="marked entry to render its marked class",
@@ -509,7 +547,6 @@ async def test_cursor_fallback_copy_marks_the_row_it_is_acting_on(
 
         # Cancel the in-flight worker so teardown is not racing it.
         await pilot.press("comma")
-        await pilot.pause()
         await asyncio.wait_for(fs.read_cancelled.wait(), timeout=EVENT_TIMEOUT_SECONDS)
 
         assert app._crash_report is None, (  # type: ignore[attr-defined]
