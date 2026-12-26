@@ -92,12 +92,22 @@ end
 
 ## 3. Smoke test locally
 
+Homebrew refuses to install a formula from a file path, so test it from a
+temporary local tap:
+
 ```bash
-brew install --build-from-source ./Formula/aws-tui.rb
+brew tap-new local/aws-tui-smoke
+mkdir -p "$(brew --repository local/aws-tui-smoke)/Formula"
+cp Formula/aws-tui.rb "$(brew --repository local/aws-tui-smoke)/Formula/"
+brew install --build-from-source local/aws-tui-smoke/aws-tui
 aws-tui --version
-brew test aws-tui
-brew uninstall aws-tui
+brew test local/aws-tui-smoke/aws-tui
+brew uninstall local/aws-tui-smoke/aws-tui
+brew untap local/aws-tui-smoke
 ```
+
+Run the last two commands even when an earlier step fails, so that no formula
+or tap is left behind.
 
 ## 4. Commit + push
 
