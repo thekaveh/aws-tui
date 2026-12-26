@@ -24,10 +24,12 @@ We aim to acknowledge reports within 72 hours and to issue a patch within 14 day
 
 ## 3. Scope
 
-aws-tui reads shared AWS configuration and SSO token caches through
-`aioboto3`/`botocore`; it does not launch the AWS CLI or initiate sign-in.
-Users run `aws sso login --profile <name>` themselves when authentication is
-required. Reports involving the AWS CLI, `botocore`, or upstream Python
+aws-tui parses `~/.aws/config`, `~/.aws/credentials` and the SSO cache with its
+own code, and it calls AWS through `aioboto3`/`botocore`. It does not launch the
+AWS CLI or initiate sign-in. Users run `aws sso login --profile <name>`
+themselves when authentication is required. Reports about aws-tui's own readers
+of those files, including the key reader for `~/.aws/credentials`, are in scope
+for this project. Reports involving the AWS CLI, `botocore`, or upstream Python
 libraries should be filed with those projects.
 
 ### 3.1. S3-compatible credentials use OS-backed secret storage
