@@ -205,9 +205,9 @@ def test_integration_marker_is_reserved_for_s3_compat_tier() -> None:
 
 def test_release_dependency_audit_keeps_locked_hashes() -> None:
     workflow = _workflow(".github/workflows/release.yml")
-    _assert_hashed_audit_pair(".github/workflows/release.yml", "verify")
-    export_run = _step(workflow, "verify", "export locked requirements")["run"]
-    audit_run = _step(workflow, "verify", "pip-audit (locked dependencies)")["run"]
+    _assert_hashed_audit_pair(".github/workflows/release.yml", "audit")
+    export_run = _step(workflow, "audit", "export locked requirements")["run"]
+    audit_run = _step(workflow, "audit", "pip-audit (locked dependencies)")["run"]
     _assert_supported_python_loop(export_run)
     _assert_supported_python_loop(audit_run)
     assert "requirements-audit-$py.txt" in export_run
@@ -228,77 +228,83 @@ def test_release_version_and_changelog_are_guarded() -> None:
 
 
 def test_testpypi_version_is_staged_after_every_test_tier() -> None:
-    """The ``.devN`` rewrite must sit between the last tier and the build.
+    """The ``.devN`` rewrite must sit in ``build``, which waits for every test job.
 
     ``ui/widgets/brand_banner.py`` renders ``__version__`` into the banner, so
     the demo-mode snapshot goldens embed it and
     ``tests/docs/test_scaffolding.py`` asserts the exact assignment line.
     """
     workflow = _workflow(".github/workflows/release.yml")
-    names = [str(step.get("name", "")) for step in workflow["jobs"]["verify"]["steps"]]
+    build = workflow["jobs"]["build"]
+    names = [str(step.get("name", "")) for step in build["steps"]]
 
-    stage = names.index("stage TestPyPI version")
-    for tier in (
-        "pytest (snapshot tier)",
-        "pytest (e2e tier)",
-        "documentation drift and strict build",
-        "pytest (documentation contracts)",
+    assert names.index("stage TestPyPI version") < names.index("build wheel + sdist")
+    for job in ("edge-versions", "coverage", "s3mock", "snapshot", "e2e", "audit", "docs"):
+        assert job in build["needs"], f"build must wait for {job}"
+    for job, tier in (
+        ("snapshot", "pytest (snapshot tier)"),
+        ("e2e", "pytest (e2e tier)"),
+        ("docs", "documentation drift and strict build"),
+        ("docs", "pytest (documentation contracts)"),
     ):
-        assert names.index(tier) < stage, f"{tier} must run before the version rewrite"
-    assert stage < names.index("build wheel + sdist")
+        _step(workflow, job, tier)
 
-    step = _step(workflow, "verify", "stage TestPyPI version")
-    assert step["if"] == "steps.target.outputs.target == 'testpypi'"
+    step = _step(workflow, "build", "stage TestPyPI version")
+    assert step["if"] == "needs.verify.outputs.target == 'testpypi'"
     assert "scripts.release_version stage-testpypi" in step["run"]
 
 
 def test_release_docs_steps_run_with_the_docs_group_installed() -> None:
-    """A `uv run --python X` with another interpreter rebuilds `.venv` with the
-    default groups only. The audit loop does that for 3.11 and 3.13, so the docs
-    group must be synced again after it and before the documentation steps."""
-    steps = _workflow(".github/workflows/release.yml")["jobs"]["verify"]["steps"]
+    """The docs group must be synced before the documentation steps in ``docs``.
+
+    A `uv run --python X` with another interpreter rebuilds `.venv` with the
+    default groups only. The audit loop used to do that in the same job, so the
+    documentation steps now run in their own job, after a fresh 3.12 docs sync."""
+    steps = _workflow(".github/workflows/release.yml")["jobs"]["docs"]["steps"]
     names = [step.get("name") for step in steps]
     docs_index = names.index("documentation drift and strict build")
-    audit_index = names.index("pip-audit (locked dependencies)")
     resyncs = [
         index
         for index, step in enumerate(steps)
         if "uv sync --locked --python 3.12 --group docs" in step.get("run", "")
     ]
-    assert any(audit_index < index < docs_index for index in resyncs), names
+    assert any(index < docs_index for index in resyncs), names
 
 
 def test_release_pytest_tiers_stay_wired() -> None:
+    """Each test tier is its own job under the 60-minute cap, and the gate stays short."""
     workflow = _workflow(".github/workflows/release.yml")
-    assert workflow["jobs"]["verify"]["timeout-minutes"] == 45
+    assert workflow["jobs"]["verify"]["timeout-minutes"] == 15
+    for job in ("edge-versions", "coverage", "s3mock", "snapshot", "e2e"):
+        assert workflow["jobs"][job]["timeout-minutes"] == 60, job
 
     _assert_step_has_command(
         workflow,
-        "verify",
+        "edge-versions",
         "pytest supported Python edge versions",
         "for py",
         "for py in 3.11 3.13; do",
     )
     _assert_step_has_command(
         workflow,
-        "verify",
+        "edge-versions",
         "pytest supported Python edge versions",
         "uv sync",
         'uv sync --locked --python "$py" --group docs',
     )
-    matrix_run = _step(workflow, "verify", "pytest supported Python edge versions")["run"]
+    matrix_run = _step(workflow, "edge-versions", "pytest supported Python edge versions")["run"]
     assert "uv sync --locked --python 3.12 --group docs" in matrix_run
     assert 'uv run --python "3.12" pytest' not in matrix_run
     _assert_step_has_command(
         workflow,
-        "verify",
+        "edge-versions",
         "pytest supported Python edge versions",
         "uv run",
         'uv run --python "$py" pytest tests/unit tests/integration -v',
     )
     _assert_step_has_command(
         workflow,
-        "verify",
+        "coverage",
         "pytest coverage (unit + in-process integration)",
         "uv run",
         "--python 3.12",
@@ -310,7 +316,7 @@ def test_release_pytest_tiers_stay_wired() -> None:
     )
     _assert_step_has_command(
         workflow,
-        "verify",
+        "s3mock",
         "pytest (S3Mock integration tier)",
         "uv run",
         "--python 3.12",
@@ -319,7 +325,7 @@ def test_release_pytest_tiers_stay_wired() -> None:
     )
     _assert_step_has_command(
         workflow,
-        "verify",
+        "snapshot",
         "pytest (snapshot tier)",
         "uv run",
         "--python 3.12",
@@ -328,7 +334,7 @@ def test_release_pytest_tiers_stay_wired() -> None:
     )
     _assert_step_has_command(
         workflow,
-        "verify",
+        "e2e",
         "pytest (e2e tier)",
         "uv run",
         "--python 3.12",
@@ -372,10 +378,19 @@ def test_release_runs_behavioral_tests_on_non_linux_platforms_before_publish() -
     )
     assert set(workflow["jobs"]["publish-pypi"]["needs"]) == {
         "verify",
+        "edge-versions",
+        "coverage",
+        "s3mock",
+        "snapshot",
+        "e2e",
+        "audit",
+        "docs",
+        "build",
         "platform-tests",
         "smoke-install",
         "lowest-supported-dependencies",
     }
+    assert set(workflow["jobs"]["smoke-install"]["needs"]) == {"verify", "build"}
 
 
 def test_ci_and_release_run_the_lowest_dependency_job_identically() -> None:
@@ -483,14 +498,14 @@ def test_ci_and_release_require_documentation_contracts() -> None:
     )
     _assert_step_has_command(
         release,
-        "verify",
+        "docs",
         "documentation drift and strict build",
         "make",
         "docs-check",
     )
     _assert_step_has_command(
         release,
-        "verify",
+        "docs",
         "pytest (documentation contracts)",
         "uv run",
         "pytest",
@@ -543,7 +558,7 @@ def test_workflows_reject_stale_lockfiles() -> None:
 def test_package_workflows_reject_denied_artifact_members() -> None:
     for workflow_path, job in (
         (".github/workflows/ci.yml", "pkg"),
-        (".github/workflows/release.yml", "verify"),
+        (".github/workflows/release.yml", "build"),
     ):
         workflow = _workflow(workflow_path)
         _assert_step_has_command(
