@@ -189,12 +189,21 @@ git push origin vX.Y.Z
 ```
 
 The tag push does not start `release.yml`. Only after manual publication is
-authorized, dispatch it from the matching tag and watch it:
+authorized, dispatch it from the matching tag and watch it. GitHub Actions stays
+disabled between authorized runs, so enable it first and disable it again after
+the run.
+
+Enable Actions in Settings → Actions → General by allowing Actions for
+`thekaveh/aws-tui`. `gh api repos/thekaveh/aws-tui/actions/permissions --jq .enabled`
+prints `true`.
 
 ```bash
 gh workflow run release.yml --ref vX.Y.Z -f target=pypi
 gh run watch
 ```
+
+Disable Actions again after the run, whatever its result, in Settings → Actions →
+General. The same `gh api` command then prints `false`.
 
 When the `publish-pypi` job hits the **environment approval gate**,
 click **Approve** in the Actions UI. This is the final manual stop after all
@@ -222,6 +231,8 @@ Skim the Homebrew PR and merge it when one is created.
 ## 2. Rehearsing the TestPyPI Pipeline
 
 Use this whenever the release machinery itself changes. This includes a new job, a tweaked artifact layout, or anything that risks burning a real version number.
+
+Enable Actions first, and disable it again after the run, with the routine in section 1:
 
 ```bash
 gh workflow run release.yml --ref <branch-or-tag-with-workflow-changes> -f target=testpypi

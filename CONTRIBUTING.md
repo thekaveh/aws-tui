@@ -104,6 +104,8 @@ GitHub Pages requires a GitHub-managed deployment workflow, even when the site
 was built locally. An Actions-based publishing source cannot accept a local
 upload without that deployment. See the
 [GitHub Pages publishing-source documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+Dispatching `pages.yml` needs Actions enabled first and disabled again afterwards.
+Follow the routine in [docs/RELEASING.md](docs/RELEASING.md) section 1.
 
 For local-only builds, an explicitly authorized alternative is branch
 publication. Commit the verified `site/` contents and a `.nojekyll` file to a
