@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from scripts.docs.manifest import Manifest, ManifestError, Section, load_manifest
+from scripts.docs.opener import stamp_entry_pages
 from scripts.docs.render_diagrams import copy_assets, render_svg, write_svg
 from scripts.docs.transforms import (
     build_source_map,
@@ -275,10 +276,14 @@ def build(
     site: bool = False,
     wiki: bool = False,
     package: bool = False,
+    opening: bool = False,
     check: bool = False,
 ) -> None:
     repo_root = Path(repo_root)
     manifest = load_manifest(path, repo_root)
+    if opening:
+        # Before any surface renders: the landing page source feeds the site and the wiki Home.
+        stamp_entry_pages(repo_root)
     requested = {
         name for name, enabled in (("site", site), ("wiki", wiki), ("package", package)) if enabled
     }
@@ -324,6 +329,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--site", action="store_true")
     parser.add_argument("--wiki", action="store_true")
     parser.add_argument("--package", action="store_true")
+    parser.add_argument(
+        "--opening",
+        action="store_true",
+        help="stamp docs/opener.yaml into the README and docs/index.md",
+    )
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     repo_root = Path.cwd()
@@ -333,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         site=args.site,
         wiki=args.wiki,
         package=args.package,
+        opening=args.opening,
         check=args.check,
     )
     return 0

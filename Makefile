@@ -12,11 +12,12 @@ else
   DOCS_PY := uv run python
 endif
 
-.PHONY: help docs-hero docs-diagrams docs-build docs-serve docs-check docs-test docs-wiki docs-package
+.PHONY: help docs-hero docs-diagrams docs-opening docs-build docs-serve docs-check docs-test docs-wiki docs-package
 
 help:
 	@echo "docs-diagrams  render diagram masters -> SVG (site) + PNG (committed)"
 	@echo "docs-hero      render the README/site hero from the Carbon demo golden"
+	@echo "docs-opening   stamp docs/opener.yaml into the README and docs/index.md"
 	@echo "docs-build     render diagrams + site, then mkdocs --strict"
 	@echo "docs-serve     render diagrams + site, then mkdocs serve"
 	@echo "docs-check     verify diagrams + check_docs + mkdocs --strict"
@@ -29,6 +30,9 @@ docs-hero:
 
 docs-diagrams:
 	$(DOCS_PY) -m scripts.docs.render_diagrams
+
+docs-opening:
+	$(DOCS_PY) -m scripts.docs.build_docs --opening
 
 docs-build:
 	$(DOCS_PY) -m scripts.docs.render_hero
