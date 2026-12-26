@@ -140,6 +140,11 @@ Scopes follow the layer names (`infra`, `domain`, `vm`, `services`, `ui`, `app`,
 - Branch feature, fix, and maintenance work from `develop`. Reserve `main`
   for release-promotion PRs from `develop`. Open the PR early; mark draft
   until ready.
+- Dependabot security-update PRs always target `main`, because the
+  `target-branch` key in `.github/dependabot.yml` applies only to version
+  updates. Close one without merging it, then carry the same dependency change
+  to `develop` in a PR from a branch made from `develop`, as for any other
+  change. Link the closed PR from the new one.
 - Verification runs locally. Run applicable tests, `uv run pre-commit run --all-files`,
   and `make docs-check` before merging. Validate package changes with
   `uv build --no-build-isolation`, `uv run python -m scripts.check_dist dist/`,
