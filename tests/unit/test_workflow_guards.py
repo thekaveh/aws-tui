@@ -574,6 +574,34 @@ def test_wiki_deploy_key_is_validated_before_write() -> None:
     assert "::error::WIKI_DEPLOY_KEY is not configured" in run
 
 
+def test_homebrew_bump_checks_formula_resources_before_opening_a_pr() -> None:
+    """A release that moves a runtime pin must not open a PR with the old resources."""
+    workflow = _workflow(".github/workflows/release.yml")
+    steps = workflow["jobs"]["bump-homebrew"]["steps"]
+    names = [str(step.get("name", "")) for step in steps]
+
+    source = next(step for step in steps if step.get("name") == "checkout the release source")
+    assert source["with"]["ref"] == "${{ needs.verify.outputs.tag_sha }}"
+    assert source["with"]["persist-credentials"] is False
+
+    export = _step(workflow, "bump-homebrew", "export locked runtime requirements")
+    assert export["working-directory"] == "source"
+    assert (
+        "uv export --locked --no-dev --no-emit-project --no-hashes --no-annotate" in (export["run"])
+    )
+    assert "--python 3.12" in export["run"]
+
+    check = _step(workflow, "bump-homebrew", "check formula resources against the locked runtime")
+    assert "python3 source/scripts/check_homebrew_resources.py" in check["run"]
+    assert "--formula tap/Formula/aws-tui.rb" in check["run"]
+    assert "--requirements" in check["run"]
+    assert (
+        names.index("bump formula")
+        < names.index("check formula resources against the locked runtime")
+        < names.index("open bump PR")
+    )
+
+
 def test_homebrew_checkout_does_not_persist_cross_repo_token() -> None:
     workflow = _workflow(".github/workflows/release.yml")
     checkout = next(

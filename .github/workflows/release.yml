@@ -514,6 +514,19 @@ jobs:
           persist-credentials: false
           path: tap
 
+      # The locked runtime requirements come from the released source, so the
+      # check compares the formula with the same lock the package was built from.
+      - name: checkout the release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.tag_sha }}
+          persist-credentials: false
+          path: source
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
       - name: check formula exists
         id: formula
         working-directory: tap
@@ -583,6 +596,27 @@ jobs:
               raise SystemExit("top-level url/sha256 not found in Homebrew formula")
           formula.write_text("".join(lines), encoding="utf-8")
           PY
+
+      # Runtime requirements as macOS on Python 3.12 would install them. The
+      # base set only: the bootstrap installs ``aws-tui`` without extras.
+      - name: export locked runtime requirements
+        if: steps.formula.outputs.exists == 'true'
+        working-directory: source
+        run: |
+          uv python install 3.12
+          uv export --locked --no-dev --no-emit-project --no-hashes --no-annotate \
+            --format requirements-txt --python 3.12 \
+            --output-file "$RUNNER_TEMP/runtime-requirements.txt"
+
+      # Fails the job before any PR opens when a runtime pin changed but the
+      # formula's resource blocks still name the previous release. The bump
+      # job never edits resources, so the owner regenerates them by hand.
+      - name: check formula resources against the locked runtime
+        if: steps.formula.outputs.exists == 'true'
+        run: |
+          python3 source/scripts/check_homebrew_resources.py \
+            --formula tap/Formula/aws-tui.rb \
+            --requirements "$RUNNER_TEMP/runtime-requirements.txt"
 
       - name: open bump PR
         if: steps.formula.outputs.exists == 'true'

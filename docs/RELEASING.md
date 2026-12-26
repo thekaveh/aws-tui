@@ -210,9 +210,10 @@ After approval the pipeline:
 4. Creates the GitHub Release with the changelog section as body
    and wheel + sdist attached.
 5. Opens a PR in `thekaveh/homebrew-aws-tui` only when the formula has already
-   been bootstrapped and `HOMEBREW_TAP_ENABLED=true`. Until then the entire
-   Homebrew job is skipped; bootstrap the formula manually after the first
-   PyPI release.
+   been bootstrapped, `HOMEBREW_TAP_ENABLED=true`, and its resource blocks match
+   the locked runtime requirements (`scripts/check_homebrew_resources.py`). Until
+   then the entire Homebrew job is skipped; bootstrap the formula manually after
+   the first PyPI release. A mismatch fails the job before any PR opens.
 
 Skim the Homebrew PR and merge it when one is created.
 
@@ -314,7 +315,12 @@ environment:
 2. After the first PyPI release lands, bootstrap the
    formula manually — see [`docs/homebrew-bootstrap.md`](homebrew-bootstrap.md).
    From the next release onward the `bump-homebrew` workflow opens PRs
-   automatically.
+   automatically, provided the formula's resource blocks match the locked
+   runtime requirements. When a release changes a runtime pin, the job fails at
+   `check formula resources against the locked runtime` before it opens a PR.
+   Then regenerate the changed resource blocks by hand (section 6 of
+   [`docs/homebrew-bootstrap.md`](homebrew-bootstrap.md)) and open the tap PR
+   yourself.
 
 ### 4.4. Homebrew tap token
 
