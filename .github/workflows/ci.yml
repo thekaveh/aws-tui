@@ -226,6 +226,9 @@ jobs:
   lowest-supported-dependencies:
     name: lowest supported dependencies (py3.11)
     timeout-minutes: 20
+    # Opts in to the DuckDB floor test, which is skipped everywhere else.
+    env:
+      AWS_TUI_DUCKDB_FLOOR: "1"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

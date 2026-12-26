@@ -154,6 +154,13 @@ def test_ci_pytest_tiers_stay_wired() -> None:
     )
 
 
+def test_lowest_dependency_jobs_opt_into_the_duckdb_floor() -> None:
+    """Both copies of the lowest-supported-dependencies job run the DuckDB floor test."""
+    for workflow_path in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+        job = _workflow(workflow_path)["jobs"]["lowest-supported-dependencies"]
+        assert job["env"]["AWS_TUI_DUCKDB_FLOOR"] == "1", workflow_path
+
+
 def test_ci_gates_minimum_supported_dependencies() -> None:
     workflow = _workflow(".github/workflows/ci.yml")
     minimum = workflow["jobs"]["lowest-supported-dependencies"]
