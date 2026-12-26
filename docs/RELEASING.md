@@ -143,8 +143,9 @@ promotion source locally and record its commit and results in the PR. If
 
     Inspect bytes scanned and reuse in the actual Query and History surfaces. Query execution detail and History detail both show bytes scanned and reused-result state. From the successful execution, hand off the exact S3 artifact. Verify S3 opens under the same connection and region at `s3://athena-results/dev/q-dev-succeeded.csv`.
 
-    Confirm named and prepared query detail load, `demo-prod` is disjoint, and
-    `demo-shared` remains a scoped access-denied state.
+    Confirm named and prepared query detail load and that `demo-prod` is disjoint.
+    On `demo-shared`, queries run on the `shared-insights` workgroup, and Run fails
+    closed on the DISABLED `shared-retired` workgroup.
 
 - **Glue/Athena/Iceberg release smoke.** On `demo-dev`, open
     `dev_analytics.dev_events_iceberg` in Glue. Inspect the **Snaps**, **Hist**,
@@ -153,8 +154,9 @@ promotion source locally and record its commit and results in the PR. If
     Execute explicitly with `Ctrl+Enter`, compare displayed rows
     with the downloaded CSV, and hand the artifact to S3. Verify **Open query table in
     Glue** returns only for one unambiguous table. Repeat enough of the flow on
-    `demo-prod` to prove disjoint content, then confirm `demo-shared` stays a
-    scoped access state.
+    `demo-prod` to prove disjoint content, then confirm that the `demo-shared`
+    Glue crawler list shows the scoped access-denied error
+    `glue:GetCrawlers denied in demo-shared`.
 
     Review bytes scanned. Remember that every metadata tab is an Athena query with metadata-query costs. No create/edit/delete operation is in scope.
 
