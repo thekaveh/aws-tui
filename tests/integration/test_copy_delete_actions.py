@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from textual import events
+from textual.errors import NoWidget
 from textual.screen import Screen
 from textual.widgets import Static
 
@@ -111,7 +112,9 @@ async def _wait_until_focused_pane_shows(app: AwsTuiApp, *names: str) -> list[En
     """Wait until the focused pane is ready and shows ``names`` as rows, and return its rows.
 
     Copy and delete act on the focused pane. The two panes load independently, so a row on
-    screen can belong to the other pane while the focused one is still loading.
+    screen can belong to the other pane while the focused one is still loading. Focus can
+    also reach the pane after its rows show, and a copy or delete press before then is
+    dropped, so the wait includes the same readiness check the action makes.
     """
 
     def shown_rows() -> list[EntryRow]:
@@ -120,6 +123,8 @@ async def _wait_until_focused_pane_shows(app: AwsTuiApp, *names: str) -> list[En
             return []
         pane = dual.focused_pane
         if pane.state not in {PaneState.IDLE, PaneState.EMPTY}:
+            return []
+        if app._ready_file_action_pane() is None:
             return []
         widget = next((w for w in app.query(Pane) if w.vm is pane), None)
         rows = [] if widget is None else list(widget.query(EntryRow))
@@ -339,11 +344,16 @@ async def test_pointer_focus_in_delete_confirmation_is_shown_as_the_choice(
             what="initial focus on Cancel",
         )
         confirm = next(b for b in modal.query(ModalButton) if b.button_id == "confirm")
+
         # The pilot presses at the button's region, so wait until the layout puts it there.
-        await wait_until(
-            lambda: app.get_widget_at(*confirm.region.offset)[0] is confirm,
-            what="the Delete button to be laid out",
-        )
+        def laid_out() -> bool:
+            # Before layout, no widget may be at the button's offset; that is not yet an answer.
+            try:
+                return app.get_widget_at(*confirm.region.offset)[0] is confirm
+            except NoWidget:
+                return False
+
+        await wait_until(laid_out, what="the Delete button to be laid out")
         await pilot.mouse_down(confirm)
         await pilot.mouse_up(modal.query_one(".modal-title"))
         await wait_until(lambda: app.focused is confirm, what="pointer focus on Delete")

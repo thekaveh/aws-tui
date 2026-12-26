@@ -321,12 +321,20 @@ async def test_add_form_shows_its_required_field_errors_when_opened() -> None:
 
 
 async def _submit_from_save(form: ConnectionFormInline, pilot: object) -> object:
-    """Fill a valid Add form, press Enter on Save and wait for the disabled-save state."""
+    """Fill a valid Add form, press Enter on Save and wait for the disabled-save state.
+
+    The host app must avoid two effects that the real app does not have here. Textual's own
+    start-up focus also lands on the name field, so the first wait can pass before the form's
+    deferred focus runs, and that focus then takes Save's focus away: set ``AUTO_FOCUS = None``.
+    Enter on a ModalButton posts a Click at (0, 0), which Textual also delivers to the widget in
+    that corner, so a form there gets a second Save: put a header above the form.
+    """
     from textual.widgets import Input
 
     from aws_tui.ui.widgets.modal_button import ModalButton
     from tests.helpers import wait_until
 
+    assert form.app.AUTO_FOCUS is None, "the host's auto focus races the form's own first focus"
     form.open_for_add()
     await wait_until(lambda: form.app.focused is not None, what="the form's first field focus")
     for key, value in {
@@ -350,14 +358,17 @@ async def _submit_from_save(form: ConnectionFormInline, pilot: object) -> object
 async def test_a_refused_name_returns_focus_to_the_name_field() -> None:
     """After a duplicate-name Save, focus stayed nowhere and Tab never re-entered the form."""
     from textual.app import App, ComposeResult
-    from textual.widgets import Input
+    from textual.widgets import Input, Static
 
     from tests.helpers import wait_until
 
     form = ConnectionFormInline(submit_label="Save")
 
     class Host(App[None]):
+        AUTO_FOCUS = None  # see _submit_from_save
+
         def compose(self) -> ComposeResult:
+            yield Static("header")
             yield form
 
     async with Host().run_test() as pilot:
@@ -371,13 +382,17 @@ async def test_a_refused_name_returns_focus_to_the_name_field() -> None:
 async def test_a_failed_save_returns_focus_to_the_save_button() -> None:
     """After a failed Save, focus stayed nowhere and Tab never re-entered the form."""
     from textual.app import App, ComposeResult
+    from textual.widgets import Static
 
     from tests.helpers import wait_until
 
     form = ConnectionFormInline(submit_label="Save")
 
     class Host(App[None]):
+        AUTO_FOCUS = None  # see _submit_from_save
+
         def compose(self) -> ComposeResult:
+            yield Static("header")
             yield form
 
     async with Host().run_test() as pilot:
