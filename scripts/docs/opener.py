@@ -137,6 +137,7 @@ def load_opening(path: Path) -> Opening:
     _check_summary(paragraphs, path)
     poster = str(data["poster"])
     _require(bool(poster) and not poster.startswith("/"), path, "poster must be a relative path")
+    _require(isinstance(data["badges"], list), path, "badges must be a list of groups")
     groups = tuple(_group(raw, path) for raw in data["badges"])
     _require(bool(groups), path, "badges must list at least one group")
     seen_status = False

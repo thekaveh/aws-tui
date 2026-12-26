@@ -81,6 +81,15 @@ def test_summary_outside_100_to_150_words_is_rejected(tmp_path: Path) -> None:
         load_opening(too_long)
 
 
+def test_badges_that_are_not_a_list_are_reported_not_crashed(tmp_path: Path) -> None:
+    text = OPENER_SOURCE.read_text(encoding="utf-8")
+    path = tmp_path / "opener.yaml"
+    path.write_text(text.partition("badges:\n")[0] + "badges: null\n", encoding="utf-8")
+
+    with pytest.raises(OpeningError, match="badges must be a list of groups"):
+        load_opening(path)
+
+
 def test_summary_paragraph_over_75_words_is_rejected(tmp_path: Path) -> None:
     lopsided = _with_summary(tmp_path, [" ".join(["word"] * 80), " ".join(["word"] * 40)])
 
