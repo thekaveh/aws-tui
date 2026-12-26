@@ -101,7 +101,10 @@ Current generated paths are overwritten. Keep handwritten content at separate pa
 Record the reviewed source and wiki commit IDs with the publication result.
 
 GitHub Pages requires a GitHub-managed deployment workflow, even when the site
-was built locally. An Actions-based publishing source cannot accept a local
+was built locally. This repository's workflow is `.github/workflows/pages.yml`.
+It runs on a manual dispatch from `main`, deploys the site and pushes the wiki.
+Its wiki job needs the deploy key in [docs/RELEASING.md](docs/RELEASING.md) section 4.5.
+An Actions-based publishing source cannot accept a local
 upload without that deployment. See the
 [GitHub Pages publishing-source documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 Dispatching `pages.yml` needs Actions enabled first and disabled again afterwards.
@@ -113,11 +116,13 @@ dedicated `gh-pages` branch. Configure Pages to publish that branch's root.
 This still runs GitHub's managed deployment; it does not run project tests.
 Obtain authorization for that exception and the publishing-source change first.
 Push the reviewed publication branch before selecting it in Pages settings.
+Warning: selecting that branch replaces `pages.yml` as the Pages source, so
+`pages.yml` no longer deploys the site.
 
 After publication, check the public entry, task links and assets against the
 reviewed sources. Record the canonical revision, website address and wiki
 revision. A local build does not establish that the public documentation is
-current. Keep the issue open if publication remains blocked.
+current.
 
 ## 4. Commits
 
