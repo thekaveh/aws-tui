@@ -2,10 +2,11 @@
 
 ## 1. Supported versions
 
-aws-tui is pre-release. Only the latest tagged release receives security fixes.
+aws-tui is pre-release. Until v0.9.0 is tagged, the default branch and the latest tagged release receive security fixes. After that, only the latest tagged release does.
 
 | Version | Supported |
 | ------- | --------- |
+| default branch (`main`) | yes, until v0.9.0 is tagged |
 | 0.9.x   | not yet: current package metadata, not yet tagged |
 | 0.8.x   | no: never tagged; its changes are part of 0.9.0 |
 | 0.7.x   | yes: latest tagged release |
