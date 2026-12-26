@@ -34,13 +34,13 @@ docs-diagrams:
 docs-opening:
 	$(DOCS_PY) -m scripts.docs.build_docs --opening
 
-docs-build:
+docs-build: docs-opening
 	$(DOCS_PY) -m scripts.docs.render_hero
 	$(DOCS_PY) -m scripts.docs.render_diagrams
 	$(DOCS_PY) -m scripts.docs.build_docs --site
 	uv run mkdocs build --strict
 
-docs-serve:
+docs-serve: docs-opening
 	$(DOCS_PY) -m scripts.docs.render_diagrams
 	$(DOCS_PY) -m scripts.docs.build_docs --site
 	uv run mkdocs serve
@@ -59,7 +59,7 @@ docs-test:
 docs-package:
 	$(DOCS_PY) -m scripts.docs.build_docs --package
 
-docs-wiki:
+docs-wiki: docs-opening
 	$(DOCS_PY) -m scripts.docs.render_diagrams
 	$(DOCS_PY) -m scripts.docs.build_docs --wiki
 	$(DOCS_PY) -m scripts.docs.push_wiki --check

@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from scripts.docs.build_docs import render_wiki
+from scripts.docs.manifest import load_manifest
 from scripts.docs.opener import (
     END,
     START,
@@ -162,3 +164,33 @@ def test_drift_names_the_stale_page_and_a_missing_poster(tmp_path: Path) -> None
     assert any(message.startswith("assets/aws-tui-poster.png: the poster") for message in messages)
     assert any(message.startswith("docs/index.md: the opening differs") for message in messages)
     assert not any(message.startswith("README.md") for message in messages)
+
+
+def _region(page: str) -> str:
+    """Return the opening block of a page, markers included."""
+    return page[page.index(START) : page.index(END) + len(END)]
+
+
+def test_entry_pages_carry_the_opening_from_the_source() -> None:
+    opening = load_opening(OPENER_SOURCE)
+    # The README sits at the root; the landing source sits one folder down in docs/.
+    for rel, poster in (
+        ("README.md", "assets/aws-tui-poster.png"),
+        ("docs/index.md", "../assets/aws-tui-poster.png"),
+    ):
+        page = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert _region(page) == render_opening(opening, poster), rel
+
+
+def test_wiki_home_inherits_the_opening_from_the_landing_source(tmp_path: Path) -> None:
+    opening = load_opening(OPENER_SOURCE)
+    manifest = load_manifest(REPO_ROOT / "docs" / "manifest.yaml", REPO_ROOT)
+
+    render_wiki(manifest, REPO_ROOT, tmp_path / "wiki")
+
+    home = (tmp_path / "wiki" / "Home.md").read_text(encoding="utf-8")
+    assert _region(home) == render_opening(opening, "img/aws-tui-poster.png")
+
+
+def test_repository_opening_has_no_drift() -> None:
+    assert opening_drift(REPO_ROOT) == []

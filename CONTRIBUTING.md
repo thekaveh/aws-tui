@@ -64,6 +64,12 @@ verifies manifest completeness and that the committed generated artifacts match
 a fresh render.
 Run it locally before submitting documentation changes.
 
+The project opening (the block at the top of the README and of `docs/index.md`,
+which also feeds the site landing page and the wiki Home) comes from
+`docs/opener.yaml`. Edit that file, run `make docs-opening` to stamp the pages,
+and keep the summary at 100–150 words in two paragraphs of 75 words or fewer.
+`make docs-check` fails while a page differs from the file.
+
 Run the documentation tests with `make docs-test`. On macOS, `uv run` drops
 `DYLD_FALLBACK_LIBRARY_PATH`, so `uv run pytest tests/docs` skips the cairo
 raster tests. `make docs-test` sets the library path the same way as
