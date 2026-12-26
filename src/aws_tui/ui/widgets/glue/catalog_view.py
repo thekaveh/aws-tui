@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.css.query import NoMatches
+from textual.geometry import Offset, Region
 from textual.widget import Widget
 from textual.widgets import OptionList
 
@@ -23,6 +24,8 @@ from aws_tui.ui.widgets.glue.iceberg_view import GlueIcebergView
 from aws_tui.ui.widgets.option_ids import PLACEHOLDER_OPTION_ID
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
+
+_ICEBERG_BELOW_HINT = "↓ Iceberg metadata"
 
 
 def _supplement_value(
@@ -41,6 +44,24 @@ def _supplement_value(
     return DetailValue(label, value, "-state-failed" if classes == "-error" else classes)
 
 
+class _TableDetailRegion(Vertical):
+    def scroll_to_region(self, region: Region, *args: Any, **kwargs: Any) -> Offset:
+        # Textual scrolls only the focused control into view. For a control
+        # of the Iceberg view, scroll in all of the view, so that its plan
+        # shows and the plan gate admits the read. Keyboard focus asks for
+        # this scroll; mouse focus does not, so a click does not move what is
+        # under the pointer.
+        try:
+            view: GlueIcebergView | None = self.query_one(GlueIcebergView)
+        except NoMatches:
+            view = None
+        if view is not None and view.display:
+            whole = view.virtual_region_with_margin
+            if whole.contains_region(region):
+                region = whole
+        return super().scroll_to_region(region, *args, **kwargs)
+
+
 class GlueCatalogView(DeferredWorkerMixin, Widget):
     DEFAULT_CSS: ClassVar[str] = """
     GlueCatalogView {
@@ -52,10 +73,12 @@ class GlueCatalogView(DeferredWorkerMixin, Widget):
         grid-gutter: 0;
     }
     /* At 80x24 the region has 13 rows, too few for both panes. Then the
-       region scrolls and no pane is taller than the region, so the user can
-       scroll all of the Iceberg view, with its plan, into view. The scrollbar
-       has no column: one more column makes the footer too narrow for the
-       plan, and the plan gate refuses the read. */
+       region scrolls and no pane is taller than the region, so the wheel, or
+       the keyboard focus on an Iceberg control, brings all of the Iceberg
+       view, with its plan, into view. The scrollbar has no column: one more
+       column makes the footer too narrow for the plan, and the plan gate
+       refuses the read. A hint on the table detail border shows that the
+       Iceberg view is below. */
     GlueCatalogView > #glue-table-detail-region {
         width: 1fr;
         height: 1fr;
@@ -91,13 +114,33 @@ class GlueCatalogView(DeferredWorkerMixin, Widget):
             id="glue-tables-pane",
             empty_text="no tables",
         )
-        with Vertical(id="glue-table-detail-region"):
+        with _TableDetailRegion(id="glue-table-detail-region"):
             yield DetailRows("table detail", id="glue-table-detail-pane")
             yield GlueIcebergView(self._vm.iceberg, id="glue-iceberg-view")
 
     def on_mount(self) -> None:
         self._refresh_all()
         self._sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_changed)
+        region = self.query_one("#glue-table-detail-region", _TableDetailRegion)
+        self.watch(region, "scroll_y", self._schedule_scroll_hint)
+        self.watch(region, "virtual_size", self._schedule_scroll_hint)
+
+    def _schedule_scroll_hint(self) -> None:
+        # The region sets its virtual size before its container size, so read
+        # the geometry after this update.
+        self.call_later(self._update_scroll_hint)
+
+    def _update_scroll_hint(self) -> None:
+        try:
+            region = self.query_one("#glue-table-detail-region", _TableDetailRegion)
+            detail = self.query_one("#glue-table-detail-pane", DetailRows)
+            view = self.query_one(GlueIcebergView)
+        except NoMatches:
+            return
+        more_below = view.display and region.scroll_offset.y < region.max_scroll_y
+        hint = _ICEBERG_BELOW_HINT if more_below else None
+        if detail.border_subtitle != hint:
+            detail.border_subtitle = hint
 
     def on_unmount(self) -> None:
         if self._sub is not None:

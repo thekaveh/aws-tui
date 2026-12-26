@@ -403,20 +403,24 @@ async def _open_real_iceberg_table(ctx, app, pilot):
     return glue
 
 
-async def _wheel_iceberg_view_into_detail_region(ctx, app, pilot):
-    from textual import events
-
+async def _dismiss_toasts(ctx, app):
     from aws_tui.ui.widgets.toast import Toast
 
-    region = app.query_one("#glue-table-detail-region")
-    view = app.query_one(GlueIcebergView)
-    if region.region.contains_region(view.region):
-        return
     # The startup source toast lies over the detail region at 80x24.
     stack = ctx.root_vm.chrome.toast_stack
     for toast in tuple(stack.toasts):
         stack.dismiss(toast.model.id)
     await wait_until(lambda: not app.query(Toast), what="the toasts dismissed")
+
+
+async def _wheel_iceberg_view_into_detail_region(ctx, app, pilot):
+    from textual import events
+
+    region = app.query_one("#glue-table-detail-region")
+    view = app.query_one(GlueIcebergView)
+    if region.region.contains_region(view.region):
+        return
+    await _dismiss_toasts(ctx, app)
     # Pilot 8.2 has no public wheel helper (see test_transfer_viewport). The
     # region's right column is a pane border, which passes the wheel up to it.
     point = (region.region.right - 1, region.region.y + 1)
@@ -545,3 +549,83 @@ async def test_real_app_at_80x24_reads_metadata_once_the_wheel_shows_the_iceberg
             what=f"the {collection} rows read after the wheel showed the plan",
         )
         assert not iceberg.plan_refused_for(collection)
+
+
+@pytest.mark.parametrize("collection", _ALL_VIEWS)
+async def test_real_app_at_80x24_reads_metadata_after_tab_and_enter_on_its_tab(
+    tmp_path, collection
+):
+    """At 80x24 the keyboard alone could not show the Iceberg plan.
+
+    Tab onto an Iceberg tab put that tab in the middle of the 13-row detail
+    region, so the last line of the plan stayed one row below the region and
+    Enter was refused. No key scrolled the region.
+    """
+    from aws_tui.app import AwsTuiApp
+    from aws_tui.composition import build_app_context
+    from aws_tui.vm.file_manager.pane_vm import PaneState
+
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(80, 24)) as pilot:
+        glue = await _open_real_iceberg_table(ctx, app, pilot)
+        await _dismiss_toasts(ctx, app)
+        iceberg = glue.catalog.iceberg
+        tab_id = f"glue-iceberg-tab-{collection}"
+        for _ in range(20):
+            if getattr(app.focused, "id", None) == tab_id:
+                break
+            await pilot.press("tab")
+        assert app.focused.id == tab_id
+        await pilot.press("enter")
+        await wait_until(
+            lambda: (
+                iceberg.plan_refused_for(collection)
+                or (
+                    iceberg.state_for(collection) is PaneState.IDLE
+                    and bool(getattr(iceberg, collection))
+                )
+            ),
+            what=f"the {collection} read admitted or refused",
+        )
+        assert not iceberg.plan_refused_for(collection), iceberg.plan_refused_text
+        assert getattr(iceberg, collection)
+
+
+@pytest.mark.parametrize(("size", "hinted"), [((80, 24), True), ((120, 40), False)])
+async def test_real_app_hints_at_the_iceberg_view_below_the_table_detail(tmp_path, size, hinted):
+    """At 80x24 nothing showed that an Iceberg view sat below the table detail.
+
+    The detail region scrolls there but has no scrollbar column, because one
+    column less makes the plan footer too narrow for the plan. The hint is on
+    the table detail border, so the footer keeps its 29 cells.
+    """
+    from textual.widgets import Static
+
+    from aws_tui.app import AwsTuiApp
+    from aws_tui.composition import build_app_context
+
+    hint = "↓ Iceberg metadata"
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=size) as pilot:
+        await _open_real_iceberg_table(ctx, app, pilot)
+        await _dismiss_toasts(ctx, app)
+        detail = app.query_one("#glue-table-detail-pane")
+        region = app.query_one("#glue-table-detail-region")
+        view = app.query_one(GlueIcebergView)
+        if not hinted:
+            await wait_until(
+                lambda: region.region.contains_region(view.region),
+                what="the whole Iceberg view in the detail region",
+            )
+            assert not detail.border_subtitle
+            assert hint not in painted_text(app)
+            return
+        assert app.query_one("#glue-iceberg-footer", Static).content_region.width == 29
+        await wait_until(lambda: hint in painted_text(app), what="the hint painted")
+        assert detail.border_subtitle == hint
+        await _wheel_iceberg_view_into_detail_region(ctx, app, pilot)
+        await wait_until(lambda: not detail.border_subtitle, what="no hint at the region end")
+        assert region.scroll_offset.y == region.max_scroll_y
+        assert hint not in painted_text(app)

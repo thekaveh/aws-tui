@@ -48,6 +48,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Maintenance: the docs build leaves links inside code blocks and code spans as written, so the Homebrew tap README template keeps its link on the site and the wiki. The guides list two more routes a new service needs, give the Iceberg Files tab columns, put `Tab` before `Shift+S` in the Athena demo steps, say where the Athena query status line shows the file name, and explain how to turn off checksum trailers for an S3-compatible service that rejects them. The operation-states diagram shows cancellation from RUNNING and from the EMR states before RUNNING.
 - Maintenance: the EMPTY pane guard checks the placeholder itself, not the footer summary, and the LOADING placeholder test puts the pane in the loading state.
 - Maintenance: the docs build reads a line that starts with a three-backtick code span as inline code, not as a fence; the Settings tests cover a failed or overtaken read after an edit and the delete of the failed startup source while no file panes show; and the Iceberg guard covers all six views and the widest plan line.
+- Maintenance: tests that failed only on a busy machine wait for the condition they need: the connection form's focus tests, the EMR job form, the Quick Look preview, the copy and delete confirmations and the EMR log filter limit.
 
 ### Removed
 
@@ -399,6 +400,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - Open in editor on the Athena Saved view puts focus in the SQL editor. Before, focus went to the navigation rail.
 - The active S3 log file chip in the EMR Serverless logs pane scrolls into view. Before, a file past the right edge stayed hidden.
 - Iceberg metadata reads at 80 columns, and at 80x24 the table detail area scrolls, so you can bring the Iceberg view and its plan into view and read. A refused read says "Not read: plan not visible" and offers Retry. Before, the plan text was wider than the footer, at 80x24 the view was out of reach below the table detail, every read was refused, and the tab looked empty with no Retry.
+- At 80x24, Tab onto an Iceberg tab scrolls the whole Iceberg view into the table detail area, so Enter reads the metadata. Before, the tab was centred, the last line of the plan stayed below the area, and the read was refused ("Not read: plan not visible").
+- At 80x24, the table detail border shows "↓ Iceberg metadata" while the Iceberg view is below it. Before, nothing showed that the view was there.
 
 
 ## [0.9.0] - 2026-11-12
