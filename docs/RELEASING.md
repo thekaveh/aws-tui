@@ -406,11 +406,14 @@ Semantic Versioning. Pre-1.0 we're explicit:
 
 - **Patch (`X.Y.(Z+1)`, e.g. `0.8.1`)**: bug fixes only, no API changes, no
   feature additions.
-- **Minor (`X.Y+1.0`)**: new features, bug fixes; backward-
-  compatible for users of the canonical `aws-tui` CLI.
-- **Major (`X+1.0.0`)**: breaking changes to the public CLI
+- **Minor (`X.Y+1.0`)**: new features, bug fixes; from 1.0.0 on,
+  backward-compatible for users of the canonical `aws-tui` CLI.
+- **Major (`X+1.0.0`)**: from 1.0.0 on, breaking changes to the public CLI
   surface (renamed bindings, removed services, renamed config
   keys, etc.).
+
+Before 1.0.0, a breaking change bumps the minor version instead and is listed in
+`CHANGELOG.md` with upgrade steps.
 
 The `Development Status` classifier in `pyproject.toml` tracks
 the project maturity, not the version number:

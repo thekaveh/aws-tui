@@ -1,6 +1,6 @@
 # Contributing to aws-tui
 
-Thanks for your interest. aws-tui is pre-release; the API and config schema may change before v1.0.
+Thanks for your interest. aws-tui is pre-release; the API and config schema may change before v1.0. Before 1.0.0, a breaking change bumps the minor version and is listed in `CHANGELOG.md` with upgrade steps, as [docs/RELEASING.md](docs/RELEASING.md) section 5 states.
 
 ## 1. Quickstart
 
