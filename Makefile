@@ -15,7 +15,7 @@ endif
 .PHONY: help docs-hero docs-diagrams docs-opening docs-build docs-serve docs-check docs-test docs-wiki docs-package
 
 help:
-	@echo "docs-diagrams  render diagram masters -> SVG (site) + PNG (committed)"
+	@echo "docs-diagrams  render diagram masters -> SVG (site + committed) + PNG (committed)"
 	@echo "docs-hero      render the README/site hero from the Carbon demo golden"
 	@echo "docs-opening   stamp docs/opener.yaml into the README and docs/index.md"
 	@echo "docs-build     render diagrams + site, then mkdocs --strict"

@@ -1,4 +1,9 @@
-"""Render diagram HTML masters to SVG (site) and PNG (committed + wiki)."""
+"""Render diagram HTML masters to SVG and PNG.
+
+Each diagram writes an SVG to the site build directory, and an SVG and a PNG to
+docs/diagrams/img/. The committed PNGs feed the wiki. check_committed_assets
+compares both committed copies against a fresh render.
+"""
 
 from __future__ import annotations
 
