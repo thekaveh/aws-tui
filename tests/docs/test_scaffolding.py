@@ -576,8 +576,15 @@ def test_athena_release_framing_and_smoke_match_prepared_minor_release() -> None
         assert step.casefold() in normalized_releasing.casefold()
     from aws_tui.version import __version__
 
-    assert __version__ == "0.9.0"
-    assert '__version__ = "0.9.0"' in version
+    # The newest dated heading is the release being cut, so the expected version
+    # follows each release without a test edit.
+    newest_dated = re.search(
+        r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE
+    )
+    assert newest_dated is not None
+    expected_version = newest_dated.group(1)
+    assert __version__ == expected_version
+    assert f'__version__ = "{expected_version}"' in version
 
 
 def test_release_docs_describe_the_mandatory_publish_gates() -> None:

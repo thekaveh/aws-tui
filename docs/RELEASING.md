@@ -41,7 +41,9 @@ git checkout -b release/vX.Y.Z
 #    and prepend a fresh [Unreleased] block (its intro paragraph stays there).
 scripts/cut-changelog.sh X.Y.Z
 
-# 2. Bump the version constant.
+# 2. Bump the version constant. tests/docs/test_scaffolding.py takes its expected
+#    version from the newest dated CHANGELOG.md heading (step 1), so it needs no
+#    edit here and is not part of the git add list.
 sed -i.bak 's/__version__ = "[^"]*"/__version__ = "X.Y.Z"/' \
     src/aws_tui/version.py && rm src/aws_tui/version.py.bak
 
