@@ -337,6 +337,13 @@ def test_release_pytest_tiers_stay_wired() -> None:
     )
 
 
+def test_no_workflow_requests_the_retired_macos_14_runner() -> None:
+    """GitHub retired the macos-14 image on 2026-11-02; a job that asks for it never starts."""
+    for workflow_path in sorted((REPO_ROOT / ".github/workflows").glob("*.yml")):
+        text = workflow_path.read_text(encoding="utf-8")
+        assert "macos-14" not in text, workflow_path.name
+
+
 def test_release_smoke_install_covers_supported_python_versions() -> None:
     assert _matrix_values(".github/workflows/release.yml", "smoke-install", "python") == [
         "3.11",
@@ -349,7 +356,7 @@ def test_release_runs_behavioral_tests_on_non_linux_platforms_before_publish() -
     workflow = _workflow(".github/workflows/release.yml")
 
     assert _matrix_values(".github/workflows/release.yml", "platform-tests", "os") == [
-        "macos-14",
+        "macos-15",
         "windows-latest",
     ]
     assert workflow["jobs"]["platform-tests"]["needs"] == "verify"
