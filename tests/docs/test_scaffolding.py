@@ -293,10 +293,15 @@ def test_public_docs_cover_athena_read_only_contract() -> None:
     )
     assert "`Esc` interrupts query submission before an execution is available" in _squash(cookbook)
     assert "stops only an active app-owned execution started by this page" in _squash(cookbook)
-    assert "`Esc` interrupts query submission before an execution is available" in _squash(
+    assert "Automated-only Athena `Esc` states" in _squash(releasing)
+    assert "test_cancel_command_tracks_every_interruptible_query_phase" in releasing
+    assert "test_explicit_cancel_stops_owned_query_and_marks_cancelled" in releasing
+    assert "test_history_selection_reads_detail_without_granting_stop_authority" in releasing
+    assert "test_escape_on_a_focused_closed_selector_stops_the_running_query" in releasing
+    assert "interrupts query submission before an execution is available" not in _squash(releasing)
+    assert "stops only the active app-owned execution started by this page" not in _squash(
         releasing
     )
-    assert "stops only the active app-owned execution started by this page" in _squash(releasing)
     assert "can interrupt submission and stop only app-started active executions" in ledger
     assert "Athena" in releasing
     assert "Athena" in changelog
@@ -542,10 +547,8 @@ def test_athena_release_framing_and_smoke_match_prepared_minor_release() -> None
         normalized_releasing
     )
     for step in (
-        "execute a valid bounded query",
+        "execute `SELECT 1`",
         "reject an unsafe statement before dispatch",
-        "interrupts query submission before an execution is available",
-        "stops only the active app-owned execution started by this page",
         "page results when a continuation is available",
         "Query and History surfaces",
         "exact S3 artifact",

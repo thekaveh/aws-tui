@@ -131,13 +131,11 @@ promotion source locally and record its commit and results in the PR. If
     On macOS and Linux also confirm a path whose name is not
     valid UTF-8 pastes byte-for-byte.
 
-- **Athena release smoke.** On `demo-dev`, execute a valid bounded query and
+- **Athena release smoke.** On `demo-dev`, execute `SELECT 1` and
     observe QUEUED/RUNNING/SUCCEEDED lifecycle state. Enter `DELETE FROM events`
     and verify that aws-tui will reject an unsafe statement before dispatch.
-    During submission, confirm `Esc` interrupts query submission before an
-    execution is available.
 
-    Start the demo running query. Confirm that `Esc` stops only the active app-owned execution started by this page. Confirm that a History-only execution is not cancellable. Open Results, page results when a
+    Open Results, page results when a
     continuation is available,
     and verify null/empty rendering.
 
@@ -163,6 +161,8 @@ promotion source locally and record its commit and results in the PR. If
 - **Automated-only Iceberg states.** Stock `demo-dev` does not seed metadata
     continuation, retry, or isolated-tab-failure states, so they are not manual
     smoke requirements. Keep them in automated release verification. `tests/integration/test_demo_mode.py` covers metadata continuation and retry. `tests/unit/vm/glue/test_iceberg_vm.py` covers pagination plus isolated pane failure/recovery. `tests/unit/ui/glue/test_iceberg_view.py` covers the reachable retry button (`↻`) and load-more button (`↓`).
+
+- **Automated-only Athena `Esc` states.** The demo completes a submitted query in about a second, so a hand-timed `Esc` press cannot be repeated reliably. Keep these checks in automated release verification. `tests/unit/vm/athena/test_query_vm.py` covers `Esc` interrupting submission before an execution is available (`test_cancel_command_tracks_every_interruptible_query_phase`) and stopping only the active app-owned execution (`test_explicit_cancel_stops_owned_query_and_marks_cancelled`). `tests/unit/vm/athena/test_history_vm.py` covers the History-only execution that is not cancellable (`test_history_selection_reads_detail_without_granting_stop_authority`). `tests/integration/test_athena_page.py` covers the `Esc` key itself (`test_escape_on_a_focused_closed_selector_stops_the_running_query`).
 
 If any smoke step breaks, fix forward; do **not** tag the release.
 
