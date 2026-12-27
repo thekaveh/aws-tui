@@ -522,42 +522,6 @@ def _provider_call_counts(client: PageClient) -> tuple[int, ...]:
     )
 
 
-@pytest.mark.parametrize(
-    ("view", "expected_read"),
-    [
-        ("query", "workgroups"),
-        ("history", "history"),
-        ("results", "workgroups"),
-        ("saved", "saved"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_credential_recovery_refreshes_only_the_active_read_surface(
-    view: str,
-    expected_read: str,
-) -> None:
-    client = PageClient()
-    page = make_page_vm(client)
-    await page.setup()
-    await page.select_view(view)  # type: ignore[arg-type]
-    client.workgroup_calls.clear()
-    client.history_calls.clear()
-    client.named_calls.clear()
-    client.prepared_calls.clear()
-    client.start_calls.clear()
-    client.stop_calls.clear()
-
-    state = await page.refresh_for_credential_recovery()
-
-    assert state in {PaneState.IDLE, PaneState.EMPTY}
-    assert bool(client.workgroup_calls) is (expected_read == "workgroups")
-    assert bool(client.history_calls) is (expected_read == "history")
-    assert bool(client.named_calls or client.prepared_calls) is (expected_read == "saved")
-    assert client.start_calls == []
-    assert client.stop_calls == []
-    page.dispose()
-
-
 @pytest.mark.asyncio
 async def test_open_table_preserves_context_and_prefills_without_execution() -> None:
     client = PageClient()
@@ -910,10 +874,7 @@ async def test_query_refresh_recovers_failed_current_workgroup_detail_context() 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failed_list", ["catalog", "database"])
-@pytest.mark.parametrize("credential_recovery", [False, True])
-async def test_query_refresh_recovers_failed_context_discovery(
-    failed_list: str, credential_recovery: bool
-) -> None:
+async def test_query_refresh_recovers_failed_context_discovery(failed_list: str) -> None:
     client = PageClient()
     setattr(client, f"{failed_list}_error", ProviderError("temporarily unavailable"))
     page = make_page_vm(client)
@@ -922,10 +883,7 @@ async def test_query_refresh_recovers_failed_context_discovery(
         assert page.context.database == ""
         setattr(client, f"{failed_list}_error", None)
 
-        if credential_recovery:
-            assert await page.refresh_for_credential_recovery() is PaneState.IDLE
-        else:
-            await page.refresh_query_context()
+        await page.refresh_query_context()
 
         assert page.context == QueryContext(
             "analytics", "us-west-2", "primary", "AwsDataCatalog", "default"
@@ -1249,6 +1207,87 @@ async def test_history_is_scoped_to_selected_workgroup_and_loaded_once() -> None
     assert {row.ref.workgroup for row in page.history.items} == {"analysts"}
     assert client.history_calls == [("analysts", None)]
     assert client.stop_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view", ["history", "saved"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "catalog_without_databases",
+        "catalog_database_list_fails",
+        "workgroup_without_catalogs",
+        "workgroup_catalog_list_fails",
+        "workgroup_detail_fails",
+    ],
+)
+async def test_a_context_change_that_stops_early_reloads_the_active_history_or_saved_view(
+    view: str,
+    change: str,
+) -> None:
+    """Every context change empties History and Saved, so each exit reloads the open one."""
+    client = PageClient()
+    client.catalogs["primary"].append(AthenaCatalogSummary("empty", "LAMBDA", None))
+    client.databases[("primary", "empty")] = []
+    page = make_page_vm(client)
+    await page.setup()
+    await page.select_view(view)  # type: ignore[arg-type]
+    calls = client.history_calls if view == "history" else client.named_calls
+    assert calls == [("primary", None)]
+
+    workgroup = "analysts" if change.startswith("workgroup") else "primary"
+    if change == "catalog_without_databases":
+        await page.select_catalog("empty")
+    elif change == "catalog_database_list_fails":
+        client.database_error = ProviderError("database list failed")
+        await page.select_catalog("federated")
+    elif change == "workgroup_without_catalogs":
+        client.catalogs["analysts"] = []
+        await page.select_workgroup("analysts")
+    elif change == "workgroup_catalog_list_fails":
+        client.catalog_error = ProviderError("catalog list failed")
+        await page.select_workgroup("analysts")
+    else:
+        client.workgroup_detail_error = ProviderError("workgroup detail failed")
+        await page.select_workgroup("analysts")
+
+    assert page.context.workgroup == workgroup
+    assert page.context.database == ""
+    assert calls == [("primary", None), (workgroup, None)]
+    if view == "history":
+        assert page.history.state is PaneState.IDLE
+        assert {row.ref.workgroup for row in page.history.items} == {workgroup}
+    await page.shutdown()
+    page.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view", ["history", "saved"])
+@pytest.mark.parametrize("emptied", ["catalogs", "databases"])
+async def test_a_context_refresh_that_empties_the_context_reloads_the_open_history_or_saved_view(
+    view: str,
+    emptied: str,
+) -> None:
+    """A refresh that finds the selected catalog or database gone also empties History and Saved."""
+    client = PageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    await page.select_view(view)  # type: ignore[arg-type]
+    calls = client.history_calls if view == "history" else client.named_calls
+    assert calls == [("primary", None)]
+
+    if emptied == "catalogs":
+        client.catalogs["primary"] = []
+    else:
+        client.databases[("primary", "AwsDataCatalog")] = []
+    await page.refresh_query_context()
+
+    assert page.context.database == ""
+    assert calls == [("primary", None), ("primary", None)]
+    if view == "history":
+        assert page.history.state is PaneState.IDLE
+    await page.shutdown()
+    page.dispose()
 
 
 @pytest.mark.asyncio
@@ -2506,6 +2545,9 @@ async def test_page_snapshot_restores_context_from_later_discovery_pages() -> No
         "events",
     )
 
+    # Setup restores a remembered workgroup from a later page, so remember another one:
+    # the snapshot must then move the destination to the source's context.
+    store.set(SelectionScope("athena", "analytics", "us-west-2"), "workgroup", "primary")
     destination = make_page_vm(client, selection_store=store)
     await destination.setup()
     assert destination.context.workgroup == "primary"
@@ -2642,6 +2684,190 @@ async def test_successful_empty_context_page_clears_only_confirmed_absence(
         assert store.get(scope, "workgroup") == "analysts"
         assert store.get(scope, "catalog") == "AwsDataCatalog"
         assert store.get(scope, "database") is None
+
+
+class _OneRowPageClient(PageClient):
+    """Lists one context row per page, so a remembered choice can sit on a later page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.catalogs["analysts"].append(AthenaCatalogSummary("federated", "LAMBDA", None))
+        self.databases[("analysts", "federated")] = ["raw", "curated"]
+        self.failing_token: str | None = None
+
+    def _page(self, rows: list, start_token: str | None) -> tuple[list, str | None]:
+        if start_token is not None and start_token == self.failing_token:
+            raise ProviderError("listing failed")
+        index = int(start_token or 0)
+        return rows[index : index + 1], (str(index + 1) if index + 1 < len(rows) else None)
+
+    async def list_workgroups_page(self, *, start_token=None):  # type: ignore[no-untyped-def]
+        self.workgroup_calls.append(start_token)
+        return self._page(list(self.workgroups), start_token)
+
+    async def list_catalogs_page(self, *, workgroup=None, start_token=None):  # type: ignore[no-untyped-def]
+        assert workgroup is not None
+        self.catalog_calls.append((workgroup, start_token))
+        return self._page(list(self.catalogs[workgroup]), start_token)
+
+    async def list_databases_page(self, catalog, *, workgroup=None, start_token=None):  # type: ignore[no-untyped-def]
+        rows, _ = await super().list_databases_page(
+            catalog, workgroup=workgroup, start_token=start_token
+        )
+        return self._page(rows, start_token)
+
+
+@pytest.mark.asyncio
+async def test_remembered_context_on_a_later_page_is_restored_and_kept() -> None:
+    """A remembered workgroup, catalog or database past the first page was treated as removed.
+
+    The first row was selected and the remembered choice overwritten.
+    """
+    client = _OneRowPageClient()
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    expected = {"workgroup": "analysts", "catalog": "federated", "database": "curated"}
+    for key, value in expected.items():
+        store.set(scope, key, value)
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert (page.context.workgroup, page.context.catalog, page.context.database) == (
+        "analysts",
+        "federated",
+        "curated",
+    )
+    assert {key: store.get(scope, key) for key in expected} == expected
+
+
+@pytest.mark.asyncio
+async def test_a_failed_later_context_page_keeps_the_remembered_workgroup() -> None:
+    client = _OneRowPageClient()
+    client.failing_token = "1"
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    store.set(scope, "workgroup", "analysts")
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert page.context.workgroup == ""
+    assert page.workgroups_error_text is not None
+    assert store.get(scope, "workgroup") == "analysts"
+
+
+@pytest.mark.asyncio
+async def test_a_remembered_workgroup_absent_from_every_page_falls_back() -> None:
+    client = _OneRowPageClient()
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    store.set(scope, "workgroup", "deleted")
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert page.context.workgroup == "primary"
+    assert store.get(scope, "workgroup") == "primary"
+    assert client.workgroup_calls == [None, "1"]
+
+
+@pytest.mark.asyncio
+async def test_a_remembered_database_beyond_the_discovery_bound_falls_back_to_the_first_row() -> (
+    None
+):
+    """Discovery that stops at its page bound cannot confirm the remembered database.
+
+    It must still leave a usable context: the first row, as before discovery existed,
+    instead of a catalog with no database and no message.
+    """
+    client = _OneRowPageClient()
+    client.databases[("analysts", "federated")] = [f"db{index:03d}" for index in range(100)]
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    for key, value in {"workgroup": "analysts", "catalog": "federated", "database": "gone"}.items():
+        store.set(scope, key, value)
+    page = make_page_vm(client, selection_store=store)
+
+    await page.setup()
+
+    assert (page.context.workgroup, page.context.catalog, page.context.database) == (
+        "analysts",
+        "federated",
+        "db000",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_user_catalog_switch_reads_only_the_first_database_page() -> None:
+    """A switch the user makes picks from what is loaded; it does not page for a stale choice."""
+    client = _OneRowPageClient()
+    client.databases[("analysts", "federated")] = [f"db{index:03d}" for index in range(10)]
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    for key, value in {"workgroup": "analysts", "catalog": "AwsDataCatalog"}.items():
+        store.set(scope, key, value)
+    page = make_page_vm(client, selection_store=store)
+    await page.setup()
+    store.set(scope, "database", "db009")
+    await page.load_more_catalogs()
+    client.database_calls.clear()
+
+    await page.select_catalog("federated")
+
+    assert client.database_calls == [("analysts", "federated", None)]
+
+
+@pytest.mark.asyncio
+async def test_a_user_workgroup_switch_reads_only_the_first_catalog_page() -> None:
+    client = _OneRowPageClient()
+    store = ServiceSelectionStore()
+    scope = SelectionScope("athena", "analytics", "us-west-2")
+    page = make_page_vm(client, selection_store=store)
+    await page.setup()
+    await page.load_more_workgroups()
+    store.set(scope, "catalog", "federated")
+    client.catalog_calls.clear()
+
+    await page.select_workgroup("analysts")
+
+    assert client.catalog_calls == [("analysts", None)]
+    assert page.context.catalog == "AwsDataCatalog"
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_fallback_for_a_removed_workgroup_reads_one_catalog_page() -> None:
+    client = _OneRowPageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    assert page.context.catalog == "AwsDataCatalog"
+    client.catalogs["analysts"] = [
+        AthenaCatalogSummary("federated", "LAMBDA", None),
+        AthenaCatalogSummary("AwsDataCatalog", "LAMBDA", None),
+    ]
+    client.workgroups = [client.workgroups[1]]
+    client.catalog_calls.clear()
+
+    await page.refresh_query_context()
+
+    assert client.catalog_calls == [("analysts", None)]
+    assert (page.context.workgroup, page.context.catalog) == ("analysts", "federated")
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_fallback_for_a_removed_catalog_reads_one_database_page() -> None:
+    client = _OneRowPageClient()
+    page = make_page_vm(client)
+    await page.setup()
+    assert page.context.database == "default"
+    client.catalogs["primary"] = [AthenaCatalogSummary("federated", "LAMBDA", None)]
+    client.databases[("primary", "federated")] = ["remote", "default"]
+    client.database_calls.clear()
+
+    await page.refresh_query_context()
+
+    assert client.database_calls == [("primary", "federated", None)]
+    assert (page.context.catalog, page.context.database) == ("federated", "remote")
 
 
 @pytest.mark.asyncio

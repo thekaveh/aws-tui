@@ -17,7 +17,6 @@ class FakeAwsClient:
         self.get_prepared_statement = AsyncMock()
         self.get_query_execution = AsyncMock()
         self.get_query_results = AsyncMock()
-        self.get_query_runtime_statistics = AsyncMock()
         self.get_work_group = AsyncMock()
         self.get_caller_identity = AsyncMock()
         self.get_column_statistics_for_table = AsyncMock()

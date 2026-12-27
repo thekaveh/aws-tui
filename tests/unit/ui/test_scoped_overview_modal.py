@@ -112,3 +112,106 @@ def test_section_lookup_for_a_removed_scope_returns_none() -> None:
 
     scope = WatchScope("athena", "dev", "eu-west-1", "chosen")
     assert modal._section(scope) is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("current_scope", [True, False], ids=["add-current", "no-current"])
+async def test_refresh_all_moves_focus_to_the_list_while_it_runs(current_scope):
+    """Refresh all disabled itself and Textual moved focus to a sibling action.
+
+    The next Enter then pressed Add current scope or Remove scope; the second
+    one removed the scope that was refreshing.
+    """
+    import asyncio
+
+    watch = WatchScope("athena", "dev", "eu-west-1", "chosen")
+    gate = asyncio.Event()
+
+    async def read(scope):
+        await gate.wait()
+        return OverviewPage((OverviewEntry(watch, "run-1", "FAILED"),))
+
+    async def current():
+        return True
+
+    vm = ScopedOverviewVM(
+        connection=Connection("dev", "aws", "eu-west-1", "config", profile="dev"),
+        read=read,
+        source_is_current=current,
+    )
+    vm.add(watch)
+    app = OverviewApp(vm, watch if current_scope else None)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await focus(app, pilot, "overview-refresh")
+            await pilot.press("enter")
+            await wait_until(lambda: vm.busy, what="the refresh to run")
+            listing = app.screen.query_one(OptionList)
+            await wait_until(lambda: app.focused is listing, what="focus on the scope list")
+            await pilot.press("enter")
+            gate.set()
+            await wait_until(lambda: not vm.busy, what="the refresh to finish")
+            assert [section.scope for section in vm.sections] == [watch]
+            assert app.focused is listing
+    finally:
+        gate.set()
+        await vm.shutdown()
+
+
+async def test_retry_of_one_scope_does_not_cancel_refresh_all_for_the_others():
+    """Retry replaced Refresh all's exclusive worker.
+
+    The replacement canceled the other scopes' reads, and they showed
+    "Refresh canceled" although the user retried only one scope.
+    """
+    import asyncio
+
+    slow = WatchScope("athena", "dev", "eu-west-1", "slow")
+    fast = WatchScope("athena", "dev", "eu-west-1", "fast")
+    gate = asyncio.Event()
+    calls = []
+
+    async def read(scope):
+        calls.append(scope)
+        if scope == slow:
+            await gate.wait()
+        return OverviewPage((OverviewEntry(scope, "run-1", "SUCCEEDED"),))
+
+    async def current():
+        return True
+
+    vm = ScopedOverviewVM(
+        connection=Connection("dev", "aws", "eu-west-1", "config", profile="dev"),
+        read=read,
+        source_is_current=current,
+    )
+    vm.add(slow)
+    vm.add(fast)
+    app = OverviewApp(vm, None)
+
+    def state(scope):
+        return next(section for section in vm.sections if section.scope == scope).state
+
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            modal = app.screen
+            await focus(app, pilot, "overview-refresh")
+            await pilot.press("enter")
+            await wait_until(lambda: state(fast) == "ready", what="the fast scope to load")
+            assert state(slow) == "loading"
+            listing = modal.query_one(OptionList)
+            listing.highlighted = next(
+                index for index, row in enumerate(modal._rows) if row == (fast, None)
+            )
+            retry = modal.query_one("#overview-retry")
+            await wait_until(lambda: not retry.disabled, what="Retry for the fast scope")
+            await focus(app, pilot, "overview-retry")
+            await pilot.press("enter")
+            await wait_until(lambda: calls.count(fast) == 2, what="the retried read")
+            await wait_until(lambda: state(fast) == "ready", what="the retried scope to load")
+            gate.set()
+            await wait_until(lambda: not vm.busy, what="Refresh all to finish")
+            slow_section = next(section for section in vm.sections if section.scope == slow)
+            assert (slow_section.state, slow_section.error_text) == ("ready", None)
+    finally:
+        gate.set()
+        await vm.shutdown()

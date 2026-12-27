@@ -149,7 +149,9 @@ def _bootstrap_in(checkout: Path, *, path: str) -> subprocess.CompletedProcess[s
     )
 
 
-def test_bootstrap_installs_hooks_from_a_linked_worktree(tmp_path: Path) -> None:
+def test_bootstrap_installs_hooks_from_a_linked_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A linked worktree is a git checkout, and its `.git` is a FILE.
 
     `git worktree` and `git submodule` both write `.git` as a regular file
@@ -160,6 +162,10 @@ def test_bootstrap_installs_hooks_from_a_linked_worktree(tmp_path: Path) -> None
     hand-written pointer, so the fixture cannot drift from the shape git
     actually produces.
     """
+    # Isolate from the developer's global and system git config (commit
+    # signing, hooks, templates).
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     calls = tmp_path / "uv-calls.txt"
     _fake_uv(
         tmp_path,
@@ -575,3 +581,38 @@ def test_check_layers_accepts_a_sibling_whose_name_only_starts_like_a_banned_one
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from aws_tui.services.s3.service import S3Service\n",
+        "from ..services import s3\n",
+    ],
+)
+def test_check_layers_rejects_a_view_that_imports_a_service(tmp_path: Path, source: str) -> None:
+    """docs/architecture.md forbids View -> Service plugins, but the script let it pass."""
+    repo = tmp_path / "repo"
+    scripts = repo / "scripts"
+    package = repo / "src" / "aws_tui" / "ui"
+    scripts.mkdir(parents=True)
+    package.mkdir(parents=True)
+    (scripts / "check-layers.sh").write_bytes(
+        (REPO_ROOT / "scripts" / "check-layers.sh").read_bytes()
+    )
+    (package / "view.py").write_text(source, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write_executable(bin_dir / "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+
+    result = subprocess.run(
+        ["/bin/bash", str(scripts / "check-layers.sh")],
+        cwd=repo,
+        env={**os.environ, "PATH": f"{bin_dir}:{BASE_PATH}"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "View layer rule violation in ui: must not import aws_tui.services" in result.stdout

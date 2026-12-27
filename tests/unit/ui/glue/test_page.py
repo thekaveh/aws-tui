@@ -34,7 +34,7 @@ from aws_tui.vm.glue.page_vm import GluePageVM
 from aws_tui.vm.nav_menu_vm import NavMenuVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 from aws_tui.vm.services_protocol import ServiceRegistry
-from tests.helpers import drain_workers, focus_and_settle, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
 from tests.unit.vm.glue._fake_glue import InMemoryGlue, seeded_glue
 from tests.unit.vm.glue.test_iceberg_vm import RecordingInspector
 
@@ -340,6 +340,51 @@ async def test_glue_view_switch_reprojects_focus_before_action_returns() -> None
         assert app.focus_coordinator.focused_slot is FocusSlot.GLUE_DETAIL
         assert app.focused is not None
         assert app.focused.id == "glue-crawler-detail-pane-scroll"
+
+
+@pytest.mark.asyncio
+async def test_a_view_switch_keeps_a_picker_the_user_opened_while_the_view_loaded() -> None:
+    """A clicked tab projected the old slot after the view loaded.
+
+    The focus left the run-state picker that the user opened during the load,
+    and the picker closed.
+    """
+    vm, _fake = _build_vm()
+    await vm.setup()
+    app = _GlueApp(vm)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        databases = app.query_one("#glue-databases-pane", ResourceListPane).option_list
+        await focus_and_settle(databases)
+        await wait_until(
+            lambda: app.focus_coordinator.focused_slot is FocusSlot.GLUE_PRIMARY,
+            what="the databases pane's focus reached the coordinator",
+        )
+        page = app.query_one(GluePage)
+        entered, release = asyncio.Event(), asyncio.Event()
+        setup = vm.jobs.setup
+
+        async def gated_setup() -> None:
+            entered.set()
+            await release.wait()
+            await setup()
+
+        vm.jobs.setup = gated_setup  # type: ignore[method-assign]
+        switch = asyncio.create_task(page.action_select_view("jobs"))
+        await wait_until(entered.is_set, what="the Jobs view started to load")
+        picker = app.query_one("#glue-run-state-filter", ContextPicker)
+        await focus_and_settle(picker)
+        picker.open()
+        await wait_until(lambda: picker.is_open, what="the run-state picker opened")
+
+        release.set()
+        await switch
+
+        assert picker.is_open
+        assert app.focus_coordinator.focused_slot is FocusSlot.GLUE_FILTER
+        await wait_for_queued_callbacks(picker)
+        assert picker.is_open
 
 
 @pytest.mark.asyncio
@@ -1607,6 +1652,55 @@ async def test_selected_job_detail_is_retained_when_filter_has_no_matching_runs(
         assert "Script          s3://scripts/nightly.py" in detail_text
         assert run_placeholder.id == PLACEHOLDER_OPTION_ID
         assert str(run_placeholder.prompt) == "no runs"
+
+
+@pytest.mark.asyncio
+async def test_selected_job_detail_is_retained_when_its_runs_fail_to_load() -> None:
+    """A failed run listing replaced the loaded job definition with the runs error.
+
+    The runs pane shows the error; the detail pane keeps the job it already has.
+    """
+    from aws_tui.domain.filesystem import PermissionDeniedError
+
+    class _RunsDenied(InMemoryGlue):
+        async def list_job_runs_page(self, job_name, **kwargs):  # type: ignore[no-untyped-def]
+            raise PermissionDeniedError("glue:GetJobRuns denied")
+
+    fake = _RunsDenied()
+    fake.add_job("nightly")
+    vm, _fake = _build_vm(fake)
+    await vm.setup()
+    app = _GlueApp(vm)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        page = app.query_one(GluePage)
+        await page.action_select_view("jobs")
+        await drain_workers(app)
+        runs = app.query_one("#glue-runs-pane", ResourceListPane)
+        await wait_until(
+            lambda: (
+                vm.jobs.runs_error_text is not None
+                and runs.option_list.option_count == 1
+                and "denied" in str(runs.option_list.get_option_at_index(0).prompt)
+            ),
+            what="runs error shown in the runs pane",
+        )
+        detail = app.query_one("#glue-job-detail-pane", DetailRows)
+        # The children that a replace removes leave the DOM after it returns.
+        await wait_until(
+            lambda: (
+                bool(detail.query(".glue-detail-row"))
+                != bool(detail.query(".glue-detail-placeholder"))
+            ),
+            what="detail pane settled",
+        )
+        detail_text = " ".join(str(static.render()) for static in detail.query(".glue-detail-row"))
+
+        assert vm.jobs.selected_job_name == "nightly"
+        assert "Job             nightly" in detail_text
+        assert "Role            GlueRole" in detail_text
+        assert not detail.query(".glue-detail-placeholder")
 
 
 @pytest.mark.asyncio

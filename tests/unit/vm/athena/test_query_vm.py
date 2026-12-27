@@ -1808,6 +1808,266 @@ async def test_a_mid_flight_poll_tick_does_not_erase_a_failed_stop_error() -> No
     vm.dispose()
 
 
+@pytest.mark.asyncio
+async def test_a_successful_stop_clears_the_error_of_an_earlier_failed_stop() -> None:
+    """A stop that lands ends the failed-stop report it answers.
+
+    A failed Stop sets ``error_text``; the next RUNNING tick returns the pane to
+    IDLE but keeps the text (pinned above). A second Stop that succeeded then
+    left CANCELLED + IDLE + the stale text, which the snapshot check rejects:
+    export raised "Athena query snapshot is invalid" and the composition root
+    refused every Glue and S3 handoff until the next Run or context change.
+    """
+    fake = seeded_athena([QueryState.RUNNING])
+    ticked = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated_sleep(_: float) -> None:
+        ticked.set()
+        await release.wait()
+        release.clear()
+
+    vm = make_query_vm(fake, sleep=gated_sleep)
+    vm.set_sql("SELECT 1")
+    execution = asyncio.create_task(vm.execute())
+    try:
+        await asyncio.wait_for(ticked.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        ticked.clear()
+        fake.stop_error = ProviderError("throttled")
+        await vm.cancel()
+        assert vm.error_text == "Athena query request failed"
+
+        release.set()
+        await asyncio.wait_for(ticked.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text == "Athena query request failed"
+
+        fake.stop_error = None
+        await vm.cancel()
+
+        assert fake.stop_calls == ["q-app-1", "q-app-1"]
+        assert vm.state is QueryState.CANCELLED
+        assert vm.export_snapshot().state is QueryState.CANCELLED
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text is None, "a successful stop kept the earlier stop failure"
+    finally:
+        release.set()
+        await vm.shutdown()
+        await asyncio.gather(execution, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_stop_retried_before_the_next_poll_tick_clears_the_failed_stop_error() -> None:
+    """A retry that lands before any poll tick still ends the failed-stop report.
+
+    The failed Stop leaves the pane AUTH_REQUIRED with its text, and the poll
+    pause grows to 5 s, so a quick retry comes in with no RUNNING tick between.
+    The successful retry then left "CANCELLED" beside a red "AWS authentication
+    is required" until the next Run or context change.
+    """
+    from aws_tui.domain.filesystem import AuthRequiredError
+
+    fake = seeded_athena([QueryState.RUNNING])
+    sleep_started = asyncio.Event()
+
+    async def blocking_sleep(_: float) -> None:
+        sleep_started.set()
+        await asyncio.Event().wait()
+
+    vm = make_query_vm(fake, sleep=blocking_sleep)
+    vm.set_sql("SELECT 1")
+    execution = asyncio.create_task(vm.execute())
+    try:
+        await asyncio.wait_for(sleep_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        fake.stop_error = AuthRequiredError("fixture authentication expired")
+        await vm.cancel()
+        assert vm.pane_state is PaneState.AUTH_REQUIRED
+        assert vm.error_text is not None
+
+        fake.stop_error = None
+        await vm.cancel()
+
+        assert fake.stop_calls == ["q-app-1", "q-app-1"]
+        assert vm.state is QueryState.CANCELLED
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text is None, "a successful retry kept the earlier stop failure"
+        assert vm.export_snapshot().state is QueryState.CANCELLED
+    finally:
+        await vm.shutdown()
+        await asyncio.gather(execution, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_state", [QueryState.SUCCEEDED, QueryState.FAILED])
+@pytest.mark.parametrize("stop_accepted", [True, False], ids=["stop-accepted", "stop-rejected"])
+async def test_a_query_that_finishes_while_its_stop_is_in_flight_keeps_its_final_state(
+    final_state: QueryState,
+    stop_accepted: bool,
+) -> None:
+    """The poll takes no lock, so it can apply the final detail during the Stop request.
+
+    Cancel then marked the finished query CANCELLED and cleared its results, so
+    a SUCCEEDED query lost its rows and a FAILED one kept ``query_error`` beside
+    CANCELLED, which made export raise "Athena query snapshot is invalid". A
+    rejected late Stop put an ERROR pane beside the finished query.
+    """
+    error = AthenaQueryError(2, 1001, False, "boom") if final_state is QueryState.FAILED else None
+    fake = InMemoryAthena(
+        executions=(
+            [_detail("q-app-1", QueryState.RUNNING), _detail("q-app-1", final_state, error=error)],
+        ),
+        result_pages={("q-app-1", None): ResultPage((_COLUMN,), (("1",),), None)},
+    )
+    ticked = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated_sleep(_: float) -> None:
+        ticked.set()
+        await release.wait()
+
+    vm = make_query_vm(fake, sleep=gated_sleep)
+    vm.set_sql("SELECT 1")
+    execution = asyncio.create_task(vm.execute())
+    try:
+        await asyncio.wait_for(ticked.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        fake.block_stop = True
+        cancel = asyncio.create_task(vm.cancel())
+        await asyncio.wait_for(fake.stop_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        release.set()
+        expected_rows = (("1",),) if final_state is QueryState.SUCCEEDED else ()
+        await _wait_until(
+            lambda: (
+                vm.state is final_state
+                and not vm.owns_active_query
+                and vm.results.rows == expected_rows
+            )
+        )
+        if not stop_accepted:
+            fake.stop_error = ProviderError("query already finished")
+        fake.release_stop.set()
+        await asyncio.wait_for(cancel, timeout=EVENT_TIMEOUT_SECONDS)
+        await asyncio.wait_for(execution, timeout=EVENT_TIMEOUT_SECONDS)
+
+        assert fake.stop_calls == ["q-app-1"]
+        assert vm.state is final_state, "a query that already finished was marked CANCELLED"
+        assert vm.results.rows == expected_rows
+        assert (vm.query_error is not None) is (final_state is QueryState.FAILED)
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text is None, "a late stop failure was reported for a finished query"
+        assert vm.export_snapshot().state is final_state
+    finally:
+        release.set()
+        fake.release_stop.set()
+        await vm.shutdown()
+        await asyncio.gather(execution, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_successful_stop_after_a_failed_status_read_clears_the_read_error() -> None:
+    """A failed status read ends the poll; a Stop that lands then settles the page."""
+    from aws_tui.domain.filesystem import AuthRequiredError
+
+    class FailingReadAthena(InMemoryAthena):
+        reads = 0
+
+        async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+            self.reads += 1
+            if self.reads >= 2:
+                raise AuthRequiredError("fixture authentication expired")
+            return await super().get_query_execution(execution_id)
+
+    fake = FailingReadAthena(executions=((_detail("q-app-1", QueryState.RUNNING),),))
+    vm = make_query_vm(fake)
+    vm.set_sql("SELECT 1")
+    try:
+        await vm.execute()
+        assert vm.pane_state is PaneState.AUTH_REQUIRED
+        assert vm.owns_active_query
+
+        await vm.cancel()
+
+        assert fake.stop_calls == ["q-app-1"]
+        assert vm.state is QueryState.CANCELLED
+        assert vm.pane_state is PaneState.IDLE
+        assert vm.error_text is None, "a successful stop kept the failed status read"
+        assert vm.export_snapshot().state is QueryState.CANCELLED
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_history_results_stay_exportable_after_a_reported_stop_failure() -> None:
+    """History results are not judged against the cancelled execution.
+
+    A cancel whose own stop lands but whose held cleanup stop fails leaves
+    CANCELLED + ERROR + the stop-failure text, a state the snapshot check
+    accepts. That branch alone had no History exemption, so opening History
+    results then made every export raise and blocked the S3 and Glue handoffs.
+    """
+
+    class PerExecutionStopAthena(InMemoryAthena):
+        def __init__(self) -> None:
+            super().__init__(
+                executions=(
+                    (_detail("q-app-1", QueryState.RUNNING),),
+                    (_detail("q-app-2", QueryState.RUNNING),),
+                ),
+                result_pages={("hist-1", None): ResultPage((_COLUMN,), (("h",),), None)},
+            )
+            self.stop_errors: dict[str, Exception] = {}
+
+        async def stop_query(self, execution_id: str) -> None:
+            await super().stop_query(execution_id)
+            error = self.stop_errors.get(execution_id)
+            if error is not None:
+                raise error
+
+    fake = PerExecutionStopAthena()
+    fake.stop_errors["q-app-1"] = ProviderError("throttled")
+    sleep_started = asyncio.Event()
+
+    async def blocking_sleep(_: float) -> None:
+        sleep_started.set()
+        await asyncio.Event().wait()
+
+    vm = make_query_vm(fake, sleep=blocking_sleep)
+    vm.set_sql("SELECT 1")
+    execution = asyncio.create_task(vm.execute())
+    try:
+        await asyncio.wait_for(sleep_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        # The context change cannot stop q-app-1, so the VM holds it for cleanup.
+        await vm.set_context(replace(_CONTEXT, workgroup="other"))
+        await execution
+        await vm.set_context(_CONTEXT)
+        assert "q-app-1" in vm._pending_cleanup_refs
+
+        sleep_started.clear()
+        execution = asyncio.create_task(vm.execute())
+        await asyncio.wait_for(sleep_started.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+        await vm.cancel()
+
+        assert fake.stop_calls[-2:] == ["q-app-2", "q-app-1"]
+        assert vm.state is QueryState.CANCELLED
+        assert vm.pane_state is PaneState.ERROR
+        assert vm.error_text == "Athena query request failed"
+        vm.export_snapshot()
+
+        await vm.results.load("hist-1", from_history=True)
+
+        snapshot = vm.export_snapshot()
+        assert snapshot.results.execution_id == "hist-1"
+        assert snapshot.results.from_history
+    finally:
+        fake.stop_errors.clear()
+        await vm.shutdown()
+        await asyncio.gather(execution, return_exceptions=True)
+        vm.dispose()
+
+
 async def test_draft_query_hooks_are_off_by_default_without_storage(tmp_path):
     from tests.athena_drafts_helpers import runtime_at
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -10,10 +11,13 @@ from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.dom import DOMNode
 from textual.events import Click
 from textual.widgets import Input, OptionList, Select, Static, Switch
 
+from aws_tui.ui import notifications
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import _PrivateSqlInput, _SqlPrompt
 from aws_tui.ui.widgets.modal_button import ModalButton
@@ -95,9 +99,13 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                     yield button
 
     def on_mount(self) -> None:
+        # The export VM outlives this dialog; its last status is about an earlier one.
+        self._vm.clear_status()
         self._sub = self._page.on_property_changed.subscribe(self._on_page_changed)
         self._export_sub = self._vm.on_property_changed.subscribe(self._on_page_changed)
-        self._refresh()
+        # Not _refresh: Textual reports the dialog as mounted only after on_mount
+        # returns, so _refresh would skip the initial state. The children exist here.
+        self._refresh_controls()
         self.query_one("#athena-export-path", Input).focus()
 
     def _on_page_changed(self, _name: str) -> None:
@@ -115,6 +123,14 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
     def _refresh(self) -> None:
         if not self.is_mounted:
             return
+        try:
+            self._refresh_controls()
+        except NoMatches:
+            # Leaving the page removes this dialog's children one at a time, so a
+            # refresh queued before can find the dialog mounted with a control gone.
+            return
+
+    def _refresh_controls(self) -> None:
         busy = self._working or self._vm.busy
         reviewed = self._review is not None
         self.query_one("#athena-export-form").display = not reviewed
@@ -184,7 +200,20 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                 self.query_one("#athena-export-replace", Switch).value = False
                 if self._review is not None and not self._invalidated:
                     review = self._review
-                    source = review.context
+                    # A provider name or a local name can hold ESC, a C1 control or a
+                    # line feed.
+                    connection, region, workgroup, execution, catalog, database, destination = (
+                        escape_controls(part)
+                        for part in (
+                            review.context.connection_name,
+                            review.context.region,
+                            review.context.workgroup,
+                            review.execution_id,
+                            review.context.catalog,
+                            review.context.database,
+                            str(review.destination.path),
+                        )
+                    )
                     count = (
                         str(review.row_count)
                         if review.row_count is not None
@@ -192,11 +221,11 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                     )
                     self.query_one("#athena-export-summary", Static).update(
                         f"{'Loaded view (filtered/sorted)' if review.scope == 'loaded' else 'Complete execution (ignores filters)'}\n"
-                        f"Source: {source.connection_name} / {source.region}\n"
-                        f"Workgroup: {source.workgroup} · Execution: {review.execution_id}\n"
-                        f"Catalog / database: {source.catalog} / {source.database}\n"
+                        f"Source: {connection} / {region}\n"
+                        f"Workgroup: {workgroup} · Execution: {execution}\n"
+                        f"Catalog / database: {catalog} / {database}\n"
                         f"Rows: {count} · Format: {review.format}\n"
-                        f"Destination: {review.destination.path}\n"
+                        f"Destination: {destination}\n"
                         f"{'Existing file: explicit replacement required' if review.destination.version is not None else 'New file: competing files will not be replaced'}"
                     )
             elif self._review is not None:
@@ -208,9 +237,12 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                 self.query_one("#athena-export-summary", Static).update(
                     "Review a new export before writing again."
                 )
-                if receipt is not None:
-                    self.app.notify(
-                        f"Athena export completed ({receipt.bytes_written} bytes).", title="Athena"
+                # Toasts use the shared helpers; a host without an app context has no stack.
+                if receipt is not None and hasattr(self.app, "app_ctx"):
+                    notifications.success(
+                        self.app.app_ctx.root_vm.chrome.toast_stack,
+                        subject="Transfer",
+                        message=f"Athena export completed ({receipt.bytes_written} bytes)",
                     )
         finally:
             self._working = False
@@ -219,6 +251,22 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
                     self.dismiss(None)
                 else:
                     self._refresh()
+                    if action == "review" and self._review is None:
+                        # The check disabled the form, which took the focus away.
+                        # A refused review keeps the form open: focus the path again.
+                        with suppress(NoMatches):
+                            self.query_one("#athena-export-path", Input).focus()
+                    elif action == "review":
+                        # A ready review hides the form: focus the next step,
+                        # Replace for an existing file and Edit otherwise. Never
+                        # Export, so that Enter twice cannot write an unread review.
+                        existing = self._review is not None and (
+                            self._review.destination.version is not None
+                        )
+                        with suppress(NoMatches):
+                            self.query_one(
+                                "#athena-export-replace" if existing else "#athena-export-review"
+                            ).focus()
 
     def invalidate(self) -> None:
         self._invalidated = True
@@ -244,10 +292,16 @@ class AthenaExportModal(DeferredWorkerMixin, _SqlPrompt):
 
     def action_commit_focused(self) -> None:
         expanded = self._expanded_select()
+        focused = self.focused
         if expanded is not None:
             expanded.query_one(OptionList).action_select()
-        elif isinstance(self.focused, Select):
-            self.focused.action_show_overlay()
+        elif isinstance(focused, Select):
+            focused.action_show_overlay()
+        elif isinstance(focused, Switch):
+            focused.toggle()
+        elif isinstance(focused, Input):
+            # Enter in the path field does what a click on Review does.
+            self.query_one("#athena-export-review", ModalButton).press()
 
     def action_cancel(self) -> None:
         self._vm.cancel()

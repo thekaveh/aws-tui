@@ -32,6 +32,7 @@ from aws_tui.domain.filesystem import (
     ThrottledError,
     ValidationError,
 )
+from aws_tui.version import __version__
 
 if TYPE_CHECKING:
     import aioboto3
@@ -45,6 +46,7 @@ _EMR_BOTO_CONFIG: BotoConfig = BotoConfig(
     connect_timeout=10,
     read_timeout=60,
     retries={"total_max_attempts": 6, "mode": "adaptive"},
+    user_agent_extra=f"aws-tui/{__version__}",
 )
 EMR_BOTO_CONFIG: BotoConfig = _EMR_BOTO_CONFIG
 
@@ -114,7 +116,7 @@ class ApplicationSummary:
     id: str
     name: str
     state: ApplicationState
-    type: str  # Service-reported application type, currently SPARK or HIVE.
+    type: str  # Service application type, upper-cased: currently SPARK or HIVE.
     created_at: datetime
 
 
@@ -322,7 +324,7 @@ def _map_boto_error(exc: BaseException) -> ProviderError | None:
     typed domain error instead of a crash modal."""
     if isinstance(exc, AWS_CREDENTIAL_EXCEPTIONS):
         if isinstance(exc, botocore.exceptions.CredentialRetrievalError):
-            return AuthRequiredError("credential process failed")
+            return AuthRequiredError("could not get credentials; check credential_process")
         return AuthRequiredError(str(exc) or "no AWS credentials")
     if isinstance(exc, _TRANSPORT_FAILURE_EXCEPTIONS):
         return ProviderUnreachableError(str(exc) or "endpoint unreachable")
@@ -334,6 +336,9 @@ def _map_boto_error(exc: BaseException) -> ProviderError | None:
         return cls(exc.response.get("Error", {}).get("Message", str(exc)))
     if isinstance(exc, botocore.exceptions.ParamValidationError):
         return ValidationError(str(exc))
+    if isinstance(exc, botocore.exceptions.InvalidRegionError):
+        # A ValueError raised while the client is built, before any response.
+        return ValidationError(f"the configured AWS region is not valid: {exc}")
     if isinstance(exc, ValueError | KeyError):
         return ValidationError(f"malformed EMR Serverless response: {exc}")
     return None
@@ -480,7 +485,8 @@ class EmrServerlessClient:
                         id=a["id"],
                         name=a.get("name", a["id"]),
                         state=ApplicationState(a["state"]),
-                        type=a.get("type", "SPARK"),
+                        # The service reports "Spark" or "Hive"; the VMs gate on upper case.
+                        type=str(a.get("type") or "SPARK").upper(),
                         created_at=a["createdAt"],
                     )
                     for a in items

@@ -72,7 +72,9 @@ def test_settings_view_empty_renders_title_and_section_header(theme: str) -> Non
     )
     # Normalise non-breaking spaces (U+00A0 / &#160;) before asserting.
     svg = p.read_text().replace("&#160;", " ")
-    assert "Settings" in svg, f"title 'Settings' missing for theme {theme!r}"
+    # A whole text element: the SVG window title is the app's class name,
+    # ``SettingsViewEmptyApp``, so a bare "Settings" is always present.
+    assert ">Settings<" in svg, f"title 'Settings' missing for theme {theme!r}"
     assert "S3-Compatible Connections" in svg, (
         f"Connections section header missing for theme {theme!r}"
     )

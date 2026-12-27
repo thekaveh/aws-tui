@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import importlib.util
 import subprocess
 import sys
 import textwrap
@@ -21,9 +20,6 @@ from tests.unit.vm.athena.test_query_vm import InMemoryAthena, make_query_vm
 
 
 def api():
-    assert importlib.util.find_spec("aws_tui.vm.athena.authoring_vm") is not None, (
-        "The authoring document owner is missing"
-    )
     return importlib.import_module("aws_tui.vm.athena.authoring_vm")
 
 
@@ -34,7 +30,6 @@ def make_authoring(tmp_path, *, files=None, snippets=None, **kwargs):
     hub = kwargs.pop("hub", None) or MessageHub()
     vm = m.AthenaAuthoringVM(
         query=query,
-        client=client,
         hub=hub,
         dispatcher=NULL_DISPATCHER,
         files=files,
@@ -632,7 +627,7 @@ def test_owned_actions_cannot_form_a_shutdown_join_cycle(tmp_path):
         async def main():
             client = InMemoryAthena()
             query = make_query_vm(client)
-            vm = AthenaAuthoringVM(query=query, client=client, hub=MessageHub(), dispatcher=NULL_DISPATCHER, snippets=SqlSnippetStore(path=Path(sys.argv[1])))
+            vm = AthenaAuthoringVM(query=query, hub=MessageHub(), dispatcher=NULL_DISPATCHER, snippets=SqlSnippetStore(path=Path(sys.argv[1])))
             query.set_sql("SELECT 1")
             entered = asyncio.Event()
             never = asyncio.Event()

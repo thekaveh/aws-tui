@@ -116,6 +116,11 @@ async def test_zero_run_application_can_review_and_submit_new_spark_job(
 
 async def review_valid(app, pilot):
     modal = app.screen
+    # The dialog is the active screen before its controls are mounted.
+    await wait_until(
+        lambda: modal.is_mounted and all(node.is_mounted for node in modal.query("*")),
+        what="the job form's controls to mount",
+    )
     modal.query_one("#clone-role", Input).value = "arn:aws:iam::123456789012:role/Synthetic"
     modal.query_one("#clone-entry", Input).value = "s3://synthetic/job.py"
     await focus_and_settle(modal.query_one("#clone-review-button"))
@@ -424,9 +429,7 @@ async def test_closing_a_form_after_an_inline_failure_disposes_its_view_model(
             assert not vm._disposed
 
             await pilot.press("escape")
-            await drain_workers(app)
-
-            assert vm._disposed
+            await wait_until(lambda: vm._disposed, what="the form's view model disposed")
     finally:
         ctx.root_vm.dispose()
         fake.dispose()
@@ -466,9 +469,7 @@ async def test_closing_a_clone_after_an_inline_failure_disposes_its_view_model(
             assert not vm._disposed
 
             await pilot.press("escape")
-            await drain_workers(app)
-
-            assert vm._disposed
+            await wait_until(lambda: vm._disposed, what="the form's view model disposed")
     finally:
         ctx.root_vm.dispose()
         fake.dispose()

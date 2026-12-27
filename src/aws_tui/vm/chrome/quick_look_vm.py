@@ -1,6 +1,6 @@
 """QuickLookVM — modal file-preview overlay.
 
-The VM owns the overlay state (open, content, ``find_query``) and exposes
+The VM owns the overlay state (open and content) and exposes
 commands the view layer binds to. The actual streamed bytes live on
 :class:`QuickLookContent`; consuming them is the view layer's job (so we
 don't pull file-I/O concerns into the VM tier).
@@ -52,7 +52,6 @@ class QuickLookVM(IsolatedComponentVM):
 
         self._content: QuickLookContent | None = None
         self._is_open: bool = False
-        self._find_query: str = ""
 
         self._open_command: RelayCommandOf[QuickLookContent] = (
             RelayCommandOf[QuickLookContent]
@@ -66,14 +65,6 @@ class QuickLookVM(IsolatedComponentVM):
             RelayCommand.builder().predicate(lambda: self._is_open).task(self._close).build()
         )
         self._own(self._close_command)
-        self._find_command: RelayCommandOf[str] = (
-            RelayCommandOf[str]
-            .builder()
-            .predicate(lambda _q: self._is_open)
-            .task(self._find)
-            .build()
-        )
-        self._own(self._find_command)
 
     # ── Properties ──────────────────────────────────────────────────────────
 
@@ -86,10 +77,6 @@ class QuickLookVM(IsolatedComponentVM):
         return self._content
 
     @property
-    def find_query(self) -> str:
-        return self._find_query
-
-    @property
     def open_command(self) -> RelayCommandOf[QuickLookContent]:
         return self._open_command
 
@@ -97,26 +84,17 @@ class QuickLookVM(IsolatedComponentVM):
     def close_command(self) -> RelayCommand:
         return self._close_command
 
-    @property
-    def find_command(self) -> RelayCommandOf[str]:
-        return self._find_command
-
     # ── Command implementations ────────────────────────────────────────────
 
     def _open(self, content: QuickLookContent | None) -> None:
         if content is None:
             return
         self._set_content(content)
-        self._set_find_query("")
         self._set_open(True)
 
     def _close(self) -> None:
         self._set_open(False)
         self._set_content(None)
-        self._set_find_query("")
-
-    def _find(self, query: str | None) -> None:
-        self._set_find_query(query or "")
 
     # ── State helpers ──────────────────────────────────────────────────────
 
@@ -131,12 +109,6 @@ class QuickLookVM(IsolatedComponentVM):
             return
         self._content = value
         self._publish("content")
-
-    def _set_find_query(self, value: str) -> None:
-        if self._find_query == value:
-            return
-        self._find_query = value
-        self._publish("find_query")
 
 
 __all__ = ["QuickLookContent", "QuickLookVM"]

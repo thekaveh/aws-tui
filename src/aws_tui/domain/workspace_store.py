@@ -25,8 +25,10 @@ from aws_tui.domain.navigation_workspace import (
 from aws_tui.domain.navigation_workspace import (
     WorkspaceError as WorkspaceError,
 )
+from aws_tui.fsync import fsync_directory, fsync_directory_descriptor
 from aws_tui.infra.config_store import ConfigError, ConfigStore
 from aws_tui.infra.paths import config_home
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 MAX_LIBRARY_BYTES = 1_048_576
 
@@ -323,8 +325,11 @@ class WorkspaceStore:
         try:
             permit.check()
             self._check_parent(parent_identity)
+            # A writer killed between staging and the rename leaves its stage behind;
+            # sweep the stages whose owning process has exited before adding one.
+            sweep_orphaned_stages(self.path.parent, ".workspace-", ".json.tmp")
             if directory_fd is not None:
-                name = f".workspace-{secrets.token_hex(16)}"
+                name = f"{stage_prefix('.workspace-')}{secrets.token_hex(16)}.json.tmp"
                 fd = os.open(
                     name,
                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -333,7 +338,9 @@ class WorkspaceStore:
                 )
                 stage = name
             else:
-                fd, name = tempfile.mkstemp(prefix=".workspace-", dir=self.path.parent)
+                fd, name = tempfile.mkstemp(
+                    prefix=stage_prefix(".workspace-"), suffix=".json.tmp", dir=self.path.parent
+                )
                 stage = Path(name)
             with os.fdopen(fd, "wb") as output:
                 owned = os.fstat(output.fileno())
@@ -373,6 +380,11 @@ class WorkspaceStore:
                     raise
             permit.mark_published()
             stage = None
+            # Flush the directory entry so the new name survives a crash.
+            if directory_fd is not None:
+                fsync_directory_descriptor(directory_fd, full=False)
+            else:
+                fsync_directory(self.path.parent)
             self._check_parent(parent_identity)
         finally:
             if stage is not None:

@@ -16,7 +16,6 @@ from aws_tui.domain.query import (
     QueryContext,
     QueryState,
     ResultColumn,
-    ResultPage,
 )
 from aws_tui.domain.s3_uri import parse_s3_uri
 from aws_tui.vm._component import IsolatedComponentVM
@@ -40,7 +39,6 @@ from aws_tui.vm.messages import OpenS3LocationRequest
 from aws_tui.vm.service_diagnostics import report_unexpected_service_error
 
 _RESULTS_ERROR = "Athena results request failed"
-_RESULTS_LIMIT_ERROR = "Athena result row safety limit reached"
 _COLUMN_ERROR = "Athena returned inconsistent result columns"
 _SNAPSHOT_ERROR = "Athena results snapshot is invalid"
 _SNAPSHOT_ERROR_STATES = frozenset(
@@ -321,11 +319,8 @@ class AthenaResultsVM(IsolatedComponentVM):
             self._publish("error_text")
             return
         except PagerCollectionLimitError:
-            if not self._is_current_worker(worker):
-                return
-            self._error_text = _RESULTS_LIMIT_ERROR
-            self._set_state(PaneState.ERROR)
-            self._publish("error_text")
+            if self._is_current_worker(worker):
+                self._settle_at_row_limit()
             return
         except ProviderError as exc:
             if not self._is_current_worker(worker):
@@ -599,11 +594,8 @@ class AthenaResultsVM(IsolatedComponentVM):
             self._publish("error_text")
             return
         except PagerCollectionLimitError:
-            if not self._is_current_worker(worker):
-                return
-            self._error_text = _RESULTS_LIMIT_ERROR
-            self._set_state(PaneState.ERROR)
-            self._publish("error_text")
+            if self._is_current_worker(worker):
+                self._settle_at_row_limit()
             return
         except ProviderError as exc:
             if not self._is_current_worker(worker):
@@ -640,6 +632,15 @@ class AthenaResultsVM(IsolatedComponentVM):
         self._publish("has_more")
         self._set_state(PaneState.IDLE if self.rows else PaneState.EMPTY)
 
+    def _settle_at_row_limit(self) -> None:
+        # The row ceiling is a scope warning, as in the history and saved lists:
+        # the pager dropped the page that would cross it, and ``limit_reached``
+        # tells the view. The rows already loaded stay valid.
+        self._error_text = None
+        self._notify_all()
+        self._publish("limit_reached")
+        self._set_state(PaneState.IDLE if self.rows else PaneState.EMPTY)
+
     def _can_load_more(self, worker: _PagerGeneration) -> bool:
         return (
             not self._is_disposed()
@@ -667,25 +668,18 @@ class AthenaResultsVM(IsolatedComponentVM):
         self,
         execution_id: str | None,
         generation: int,
-        *,
-        restored_page: ResultPage | None = None,
     ) -> _PagerGeneration:
         worker = _PagerGeneration(generation, execution_id)
 
         async def fetch(token: str | None) -> tuple[list[ResultRow], str | None]:
-            nonlocal restored_page
             task = worker.track_current_task()
             try:
-                if token is None and restored_page is not None:
-                    page = restored_page
-                    restored_page = None
-                elif execution_id is None:
+                if execution_id is None:
                     return [], None
-                else:
-                    page = await self._client.get_results_page(
-                        execution_id,
-                        start_token=token,
-                    )
+                page = await self._client.get_results_page(
+                    execution_id,
+                    start_token=token,
+                )
                 if not self._is_current_worker(worker):
                     return [], None
                 if token is None:
@@ -712,8 +706,6 @@ class AthenaResultsVM(IsolatedComponentVM):
         self,
         execution_id: str | None,
         generation: int,
-        *,
-        restored_page: ResultPage | None = None,
     ) -> _PagerGeneration:
         self._filter_text = ""
         self._sort_column = None
@@ -721,11 +713,7 @@ class AthenaResultsVM(IsolatedComponentVM):
         self._selection = None
         old_worker = self._worker
         self._finish_loading_more(old_worker)
-        worker = self._make_worker(
-            execution_id,
-            generation,
-            restored_page=restored_page,
-        )
+        worker = self._make_worker(execution_id, generation)
         self._worker = worker
         self._pager = worker.pager
         self._retire_worker(old_worker)

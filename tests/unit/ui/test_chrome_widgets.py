@@ -625,6 +625,43 @@ async def test_hint_legend_holds_compositor_frame_until_replacement_finishes(
 
 
 @pytest.mark.asyncio
+async def test_hint_legend_requeues_a_rebuild_lost_with_a_closed_dialog() -> None:
+    """Textual drops a rebuild queued on a dialog's screen when the dialog closes first.
+
+    The pending flag then blocked every later rebuild, so the legend kept the chips
+    of the previous service.
+    """
+    from textual.screen import ModalScreen
+
+    vm, hub = _athena_hint_vm()
+    try:
+        async with App[None]().run_test(size=(80, 24)) as pilot:
+            legend = HintLegend(vm, hub=hub)
+            await pilot.app.mount(legend)
+            await wait_until(
+                lambda: legend._initialized and not legend._rebuild_scheduled,
+                what="first chips",
+            )
+            legend._rebuild_scheduled = True  # its queued rebuild was lost
+            vm.set_current_service("glue")
+            assert _visible_hint_ids(legend) != _expected_hint_ids(legend)
+
+            pilot.app.push_screen(ModalScreen[None]())
+            pilot.app.pop_screen()
+
+            await wait_until(
+                lambda: (
+                    not legend._rebuild_scheduled
+                    and _visible_hint_ids(legend) == _expected_hint_ids(legend)
+                ),
+                what="rebuild queued again",
+            )
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
 async def test_hint_legend_coalesces_resize_and_vm_rebuild_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

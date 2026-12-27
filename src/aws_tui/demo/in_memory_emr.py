@@ -2,7 +2,7 @@
 
 Lives in ``src/aws_tui/demo/`` so it's reachable from demo mode
 (``AwsTuiApp`` consumes it when ``AWS_TUI_DEMO=1``) AND the test
-suite (via the shim at ``tests/unit/domain/_in_memory_emr.py``).
+suite, which imports it from ``aws_tui.demo.in_memory_emr``.
 
 Conforms to the surface of
 :class:`aws_tui.domain.emr_serverless.EmrServerlessClient`. Three

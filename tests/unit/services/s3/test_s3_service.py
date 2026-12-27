@@ -186,7 +186,7 @@ def test_aioboto3_session_factory_rejects_missing_compatible_credentials() -> No
         source="explicit",
         endpoint_url="http://localhost:9000",
     )
-    with pytest.raises(AuthRequiredError, match="requires an access key and secret key"):
+    with pytest.raises(AuthRequiredError, match="requires both an access key and its secret"):
         _aioboto3_session_for(connection)
 
 

@@ -20,6 +20,8 @@ from tests.snapshot.conftest import THEMES
 
 TERMINAL_SIZE = (120, 30)
 RESPONSIVE_SIZES = ((100, 30), (80, 24))
+# A logs pane under 75 cells keeps a compact filter state after the caption.
+NARROW_FILTER_ROW = "filter:&#160;loaded&#160;data&#160;only&#160;·&#160;on&#160;·&#160;f&#160;edit"
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -148,6 +150,7 @@ def test_emr_page_responsive_states_keep_context_visible(theme: str, terminal_in
     for snapshot in (populated, empty, opened):
         assert snapshot.is_file(), f"expected snapshot {snapshot.name} on disk"
         assert len(snapshot.read_text()) > 500, f"snapshot {snapshot.name} appears blank"
+        assert NARROW_FILTER_ROW in snapshot.read_text(), f"filter state missing: {snapshot.name}"
 
     populated_svg = populated.read_text()
     assert "etl-" in populated_svg
@@ -175,6 +178,7 @@ def test_emr_page_open_source_picker_keeps_profiles_distinguishable(theme: str) 
         snapshot = root / f"test_emr_page_open_source_picker_{width}_snapshot[{theme}].raw"
         assert snapshot.is_file(), f"expected snapshot {snapshot.name} on disk"
         svg = snapshot.read_text()
+        assert NARROW_FILTER_ROW in svg, f"filter state missing: {snapshot.name}"
         if width == "narrow":
             assert "demo-prod-e" in svg
             assert "demo-prod-w" in svg

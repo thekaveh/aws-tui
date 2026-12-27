@@ -340,7 +340,7 @@ async def test_stat_denied_ambiguity_probe_stays_fail_closed():
     assert not client.mutations
 
 
-@pytest.mark.parametrize("operation", ["list", "copy", "move"])
+@pytest.mark.parametrize("operation", ["list", "copy", "move", "delete"])
 async def test_empty_common_prefix_component_cannot_publish_incomplete_transfer(
     tmp_path, operation
 ):
@@ -366,14 +366,29 @@ async def test_empty_common_prefix_component_cannot_publish_incomplete_transfer(
             await fs.list(path)
         elif operation == "copy":
             await CrossFsCopy(source=fs, destination=destination).copy(path, path)
-        else:
+        elif operation == "move":
             await CrossFsMove(source=fs, destination=destination).move(path, path)
+        else:
+            await fs.delete(path)
 
     with pytest.raises(ProviderError, match=r"empty.*component"):
         await invoke()
     assert client.objects == original
     assert not client.mutations
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("hidden", ["daily//child", "daily/sub//child", "daily/sub//"])
+async def test_recursive_delete_refuses_empty_path_component_before_any_deletion(hidden):
+    # A key with an empty component has no row in the pane, so the user cannot
+    # see that the delete would remove it.
+    original = {"daily/a.csv": '"a"', hidden: '"hidden"', "other/x": '"x"'}
+    client = DirectoryClient(original)
+    fs = S3FS(session=client, bucket="b")
+    with pytest.raises(ProviderError, match=r"empty.*component"):
+        await fs.delete(PathRef(("daily",)))
+    assert client.objects == original
+    assert not client.mutations
 
 
 @pytest.mark.parametrize("operation", ["copy", "move"])

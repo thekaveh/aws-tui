@@ -838,6 +838,50 @@ async def test_copy_helper_failure_keeps_truthful_safe_outcome(
         assert app.screen is screen
 
 
+@pytest.mark.parametrize(
+    ("ok", "mechanism", "expected", "toast_id"),
+    [
+        (True, "fixture-helper", "Value copied to the system clipboard.", "clipboard-"),
+        (
+            False,
+            "fixture-helper",
+            "Value not copied to the system clipboard: the helper failed.",
+            "clipboard-failed-",
+        ),
+        (
+            False,
+            "none",
+            "Value sent via OSC 52 only; your terminal may ignore it.",
+            "clipboard-osc52-",
+        ),
+    ],
+    ids=["native", "helper-failed", "terminal-only"],
+)
+async def test_copy_outcome_shows_in_the_details_status_line(
+    app_context_factory, ok, mechanism, expected, toast_id
+):
+    """The outcome toast is on the base screen, under this dialog, so the dialog says it itself."""
+    value = "private-property-secret=雪"
+    clipboard = InMemoryClipboard(ok=ok, mechanism=mechanism, error_type=None if ok else "OSError")
+    app, fs, ctx = await make_app(app_context_factory, clipboard=clipboard)
+    fs.queue_details(S3ObjectDetails(bucket="bucket", key="a.txt", content_type=value))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await select_file(app, pilot)
+        screen = await opened(app, pilot)
+        status = screen.query_one("#s3-details-status")
+        assert str(status.render()) == "Read-only · values reported by S3"
+        await pilot.press("ctrl+c")
+        await wait_until(lambda: str(status.render()) == expected, what="dialog copy outcome")
+        assert clipboard.last == value
+        assert value not in str(status.render())
+        assert status.region.width >= len(expected)
+        assert any(
+            toast.model.id == f"{toast_id}S3-object-detail"
+            for toast in ctx.root_vm.chrome.toast_stack.toasts
+        )
+        assert app.screen is screen
+
+
 async def test_close_before_mount_starts_no_details_read(app_context_factory):
     from aws_tui.vm.file_manager.s3_object_details_vm import S3ObjectDetailsState
 

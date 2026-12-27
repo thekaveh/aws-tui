@@ -1,0 +1,68 @@
+# The project opening: the one source for the block at the top of each entry page.
+#
+# `make docs-opening` stamps it between the opening markers of README.md and of
+# docs/index.md. The site landing page and the wiki Home are generated from
+# docs/index.md, so they carry the same block. `make docs-check` fails when a
+# page differs from this file, and tests/docs/test_opener.py checks the length.
+# The title is not a key here: scripts/docs/opener.py sets it to the display name.
+tagline: A terminal interface for AWS and S3-compatible storage
+summary: |
+  aws-tui brings S3 file management, EMR Serverless, AWS Glue and Amazon Athena
+  into one keyboard-driven terminal interface. Two independent panes browse S3
+  or S3-compatible storage beside your local files, so you can copy, move,
+  rename, delete and preview entries without leaving the keyboard. AWS
+  connections use your existing profiles, and each S3 pane keeps its own
+  source. Destructive operations ask for confirmation first.
+
+  Inspect EMR Serverless applications, job runs and logs, and browse AWS Glue
+  databases, tables, jobs, crawlers and Iceberg metadata. The services are
+  integrated rather than side by side: EMR Serverless, AWS Glue and Amazon
+  Athena share one active AWS connection, and Athena runs only allowed
+  read-only SQL. A Glue table or Iceberg snapshot opens in Athena as a
+  prefilled query that runs only when you choose to execute it.
+poster: assets/aws-tui-poster.png
+poster_alt: A wireframe cloud of teal light anchored by golden tethers to a glowing point on a dark sea, the AWS-TUI wordmark seated at its luminous core.
+badges:
+  - group: Runtime and tools
+    items:
+      - alt: Python 3.11, 3.12 and 3.13
+        src: https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white
+        href: https://www.python.org/
+      - alt: uv
+        src: https://img.shields.io/badge/uv-installer-DE5FE9
+        href: https://docs.astral.sh/uv/
+  - group: Frameworks
+    items:
+      - alt: Textual
+        src: https://img.shields.io/badge/Textual-TUI%20framework-2F6FED
+        href: https://textual.textualize.io/
+      - alt: VMx MVVM framework
+        src: https://img.shields.io/badge/VMx-MVVM%20framework-5a4fcf
+        href: https://github.com/thekaveh/VMx
+  - group: AWS services and data
+    items:
+      - alt: aioboto3 AWS SDK
+        src: https://img.shields.io/badge/aioboto3-AWS%20SDK-FF9900?logo=amazonaws&logoColor=white
+      - alt: Amazon S3
+        src: https://img.shields.io/badge/Amazon%20S3-object%20storage-569A31?logo=amazons3&logoColor=white
+        href: https://aws.amazon.com/s3/
+      - alt: Amazon EMR Serverless
+        src: https://img.shields.io/badge/EMR%20Serverless-Spark-FF9900?logo=amazonaws&logoColor=white
+        href: https://aws.amazon.com/emr/serverless/
+      - alt: AWS Glue
+        src: https://img.shields.io/badge/AWS%20Glue-data%20catalog-8C4FFF?logo=amazonaws&logoColor=white
+        href: https://aws.amazon.com/glue/
+      - alt: Amazon Athena
+        src: https://img.shields.io/badge/Amazon%20Athena-SQL-8C4FFF?logo=amazonaws&logoColor=white
+        href: https://aws.amazon.com/athena/
+      - alt: Apache Iceberg
+        src: https://img.shields.io/badge/Apache%20Iceberg-table%20metadata-1F6FB4
+        href: https://iceberg.apache.org/
+      - alt: DuckDB
+        src: https://img.shields.io/badge/DuckDB-optional%20Peek-FFF000?logo=duckdb&logoColor=black
+        href: https://duckdb.org/
+  - group: Status
+    kind: status
+    items:
+      - alt: Apache-2.0 licensed
+        src: https://img.shields.io/badge/license-Apache--2.0-3DA639

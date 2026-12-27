@@ -69,7 +69,7 @@ class ServiceMountPorts:
     mount_local_fallback: Callable[[Connection], Awaitable[bool]]
     begin_retry: Callable[[Connection], None]
     report_retry_failure: Callable[[Connection, str], None]
-    report_local_fallback: Callable[[], None]
+    report_local_fallback: Callable[[Connection], None]
     restore_navigation: Callable[[str], None]
     refresh_hints: Callable[[], None]
 
@@ -233,7 +233,7 @@ class ServiceNavigation:
                 self._fallback_connection = None
                 return True
             ports.report_retry_failure(retry_connection, outcome)
-            ports.report_local_fallback()
+            ports.report_local_fallback(retry_connection)
             self.remember_local_fallback(retry_connection)
             return await ports.mount_local_fallback(retry_connection)
         try:

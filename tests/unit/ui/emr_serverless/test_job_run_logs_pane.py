@@ -25,7 +25,16 @@ from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import (
     _format_log_file_label,
 )
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogsState
-from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    terminal_frame,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 
 
 def _make_vm() -> tuple[JobRunLogsVM, MessageHub[Message], _InMemoryEmr]:
@@ -116,6 +125,37 @@ async def test_after_set_target_renders_press_enter() -> None:
         await pilot.pause()
         text = _placeholder_text(pane)
         assert "(press Enter to load logs)" in text
+
+
+async def test_unknown_log_locations_render_the_detail_retry_instead_of_enter() -> None:
+    """Before the run detail names the log locations, Enter cannot load them.
+
+    The pane does not offer Enter; it names the key that rereads the run detail.
+    """
+    vm, hub, _fake = _make_vm()
+
+    def placeholder() -> str:
+        body = pilot.app.query_one(JobRunLogsPane).query_one("#logs-body", VerticalScroll)
+        return " ".join(str(item.render()) for item in body.query(".logs-placeholder"))
+
+    async with _PaneApp(vm, hub).run_test() as pilot:
+        pane = pilot.app.query_one(JobRunLogsPane)
+        vm.set_target("app-123", "run-456", None, metadata_known=False)
+        await wait_until(
+            lambda: "(no run selected)" not in placeholder() and not pane._body_refresh_pending,
+            what="logs body painted for the unread run detail",
+        )
+        text = _placeholder_text(pane)
+        assert "press Enter" not in text
+        assert "log locations not known yet" in text
+        assert "press r in the detail pane" in text
+        assert not pane.can_load
+        vm.set_target("app-123", "run-456", "s3://bucket/logs/")
+        await wait_until(
+            lambda: "(press Enter to load logs)" in placeholder(),
+            what="logs body painted once the run detail names the log location",
+        )
+        assert pane.can_load
 
 
 async def test_no_log_config_renders_correct_placeholder() -> None:
@@ -330,6 +370,27 @@ async def test_filter_row_uses_the_configured_filter_key() -> None:
         await pilot.pause()
         pane = pilot.app.query_one(JobRunLogsPane)
         assert "ctrl+f edit" in str(pane.query_one("#logs-filter").render())
+
+
+@pytest.mark.parametrize(("mode", "indicator"), [("match", "on"), ("passthrough", "off")])
+async def test_narrow_filter_row_keeps_the_filter_state_after_the_caption(
+    mode: str, indicator: str
+) -> None:
+    """Under 75 cells the row dropped the active patterns or "off" altogether."""
+    from textual.widgets import Static
+
+    from aws_tui.domain.emr_logs import DEFAULT_LOG_FILTER, FilterMode, LogFilter
+
+    vm, hub, _fake = _make_vm()
+    vm.set_filter(LogFilter(DEFAULT_LOG_FILTER.patterns, mode=FilterMode(mode)))
+    app = _PaneApp(vm, hub)
+    async with app.run_test(size=(60, 24)) as pilot:
+        await pilot.pause()
+        pane = pilot.app.query_one(JobRunLogsPane)
+        assert pane.size.width < 75
+        text = str(pane.query_one("#logs-filter", Static).render())
+        assert text.startswith(f"filter: loaded data only · {indicator} · "), text
+        assert text.endswith("edit · F reset"), text
 
 
 async def test_left_and_right_select_exact_duplicate_kind_log_files() -> None:
@@ -579,6 +640,34 @@ async def test_log_view_preserves_blank_lines_and_supports_keyboard_horizontal_s
         vm.dispose()
 
 
+async def test_log_lines_show_control_sequences_as_escapes() -> None:
+    """A log line with ESC or an 8-bit CSI reached the terminal as written.
+
+    Textual's ``Log`` replaces only U+0000-U+0014, so a job could write a hyperlink,
+    colour the screen or move the cursor with what it logged.
+    """
+    vm, hub, _fake = _make_vm()
+    vm._lines = (f"[INFO]\t{DATA_CONTROL_SEQUENCES}", "plain line")
+    vm._set_state(LogsState.READY)
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(120, 40)):
+            content = app.query_one("#logs-content", Log)
+            await wait_until(
+                lambda: content.line_count == 2 and content.region.height > 0,
+                what="the log lines painted",
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+            assert content.lines[1] == "plain line"
+            assert vm.lines[0] == f"[INFO]\t{DATA_CONTROL_SEQUENCES}"
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
 async def _log_width_settled(app: App[None], content: Log) -> None:
     """Wait for Log's width worker and the scroll restore that the new width queues.
 
@@ -634,3 +723,97 @@ async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> No
         pilot.app.pop_screen()
 
         await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")
+
+
+async def test_a_log_file_chip_shows_control_sequences_in_its_key_as_escapes() -> None:
+    """A chip label built from an S3 log key wrote the key's control characters as written.
+
+    The attempt segment of the key comes from S3, so an escape sequence in it reached
+    the terminal through the file selector.
+    """
+    vm, hub, _fake = _make_vm()
+    key = f"logs/applications/a/jobs/r/attempts/{DATA_CONTROL_SEQUENCES}/SPARK_DRIVER/stdout.gz"
+    log_file = LogFile(key, LogFileKind.DRIVER_STDOUT)
+    vm._available_files = (log_file,)
+    vm._current_file = log_file
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(120, 24)):
+            await wait_until(
+                lambda: "DRIVER stdout" in terminal_frame(app), what="the log file chip painted"
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+            assert vm.current_file is not None
+            assert vm.current_file.key == key
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+async def test_a_log_error_placeholder_shows_control_sequences_as_escapes() -> None:
+    """The log body's error placeholder wrote the error text's control characters as written."""
+    vm, hub, _fake = _make_vm()
+    vm._error_text = f"read failed: {DATA_CONTROL_SEQUENCES}"
+    vm._set_state(LogsState.ERROR)
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(120, 24)):
+            await wait_until(
+                lambda: "read failed" in terminal_frame(app), what="the error placeholder painted"
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+            assert vm.error_text == f"read failed: {DATA_CONTROL_SEQUENCES}"
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+async def test_the_active_s3_log_file_chip_scrolls_into_view() -> None:
+    """Choosing an S3 log file past the right edge left its chip out of view.
+
+    Only the CloudWatch chips scrolled the active chip into view, so on a
+    narrow pane the user could not see which S3 file was open.
+    """
+    from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import _LogFileChip
+
+    vm, hub, _fake = _make_vm()
+    files = [
+        LogFile("logs/SPARK_DRIVER/stdout.gz", LogFileKind.DRIVER_STDOUT),
+        LogFile("logs/SPARK_DRIVER/stderr.gz", LogFileKind.DRIVER_STDERR),
+    ]
+    for worker in range(1, 5):
+        files.append(
+            LogFile(f"logs/SPARK_EXECUTOR/{worker}/stdout.gz", LogFileKind.EXECUTOR_STDOUT)
+        )
+        files.append(
+            LogFile(f"logs/SPARK_EXECUTOR/{worker}/stderr.gz", LogFileKind.EXECUTOR_STDERR)
+        )
+    vm._available_files = tuple(files)
+    vm._current_file = files[0]
+    try:
+        app = _PaneApp(vm, hub)
+        async with app.run_test(size=(50, 20)):
+            pane = app.query_one(JobRunLogsPane)
+            row = pane.query_one(".logs-chip-row")
+
+            def active_chip_visible() -> bool:
+                active = [chip for chip in row.query(_LogFileChip) if chip.has_class("-active")]
+                return (
+                    len(active) == 1
+                    and active[0].key == files[-1].key
+                    and active[0].region.width > 0
+                    and row.region.contains_region(active[0].region)
+                )
+
+            await wait_until(lambda: row.region.width > 0, what="the chip row laid out")
+            vm.select_log_file_key(files[-1].key)
+            await wait_until(active_chip_visible, what="the active S3 log file chip in view")
+    finally:
+        await vm.shutdown()
+        vm.dispose()

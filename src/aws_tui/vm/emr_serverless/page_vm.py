@@ -1,6 +1,7 @@
 """EmrServerlessPageVM — orchestration root for the EMR page.
 
-Owns four child VMs (applications / job runs / detail / job run logs) and wires
+Owns five child VMs (applications / job runs / detail / job run logs /
+dashboards) and wires
 the master-detail reactivity between them. The auto-refresh
 pollers live in the widget layer (``EmrServerlessPage.on_mount``)
 via Textual's ``set_interval`` — there's no domain-tier
@@ -409,7 +410,7 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         if isinstance(error, AuthRequiredError):
             return CancelJobRunResult(
                 "auth_required",
-                "authentication is required to request cancellation; refresh credentials before a deliberate retry",
+                "authentication is required to request cancellation; before a deliberate retry, refresh credentials",
             )
         if isinstance(error, ValidationError):
             return CancelJobRunResult(
@@ -533,6 +534,19 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         if self.applications.selected_id != app_id:
             return
         self._selection_store.set(self._selection_scope, "application_id", app_id)
+        if self.job_runs.application_id == app_id:
+            # The picker also commits the application already shown. Refresh its
+            # runs but keep the selected run, its loaded log lines and follow.
+            await self.refresh_job_runs(application_id=app_id)
+            # A commit cancelled during the detail read leaves the selected
+            # run's detail LOADING; read it now, not at the next detail tick.
+            if (
+                self.applications.selected_id == app_id
+                and self.job_runs.selected_id is not None
+                and self.job_run_detail.state is PaneState.LOADING
+            ):
+                await self.refresh_job_run_detail()
+            return
         if app_id != self.job_run_logs.application_id:
             self.job_run_logs.set_target(app_id, None, None, metadata_known=False)
         self.job_runs.set_application(app_id)
@@ -704,11 +718,13 @@ class EmrServerlessPageVM(IsolatedComponentVM):
         """Restore the exact live read target in an off-screen candidate."""
         self.job_runs.set_state_filter(snapshot.run_state_filter)
         await self.setup()
+        # A failed re-read returns its own state, so the guidance names the
+        # cause. A bare ERROR is left for a target that is gone. Every later
+        # read depends on the application list, so check it with or without
+        # a selected application.
+        if self.applications.state in _READ_FAILURE_STATES:
+            return self.applications.state
         if snapshot.application_id is not None:
-            # A failed re-read returns its own state, so the guidance names
-            # the cause. A bare ERROR is left for a target that is gone.
-            if self.applications.state in _READ_FAILURE_STATES:
-                return self.applications.state
             if not any(app.id == snapshot.application_id for app in self.applications.applications):
                 return PaneState.ERROR
             if self.applications.selected_id != snapshot.application_id:
@@ -732,6 +748,10 @@ class EmrServerlessPageVM(IsolatedComponentVM):
             if self.job_runs.selected_id != snapshot.job_run_id:
                 await self.select_job_run(snapshot.job_run_id)
         self.job_run_logs.set_filter(snapshot.log_filter)
+        # The log source comes from the run detail, so a failed detail re-read
+        # says why recovery failed before any log-source check can.
+        if focus == "logs" and self.job_run_detail.state in _READ_FAILURE_STATES:
+            return self.job_run_detail.state
         if focus == "logs" and snapshot.log_source is not None:
             if snapshot.log_source is LogSource.CLOUDWATCH:
                 current = self.job_run_logs.cloudwatch_configuration

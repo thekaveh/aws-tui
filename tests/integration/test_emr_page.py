@@ -29,7 +29,7 @@ from aws_tui.ui.widgets.emr_serverless.page import EmrServerlessPage
 from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import drain_workers, focus_and_settle, wait_until
 
 
 def _prep(tmp_path: Path, toml_text: str) -> Path:
@@ -458,19 +458,24 @@ async def test_emr_left_cursor_move_repoints_right_detail(tmp_path: Path) -> Non
 
             # First run is auto-selected by the page VM's setup().
             detail_vm = ctx.root_vm.content_host.current.job_run_detail
-            initial_run_id = detail_vm.detail.job_run_id if detail_vm.detail else None
+            await wait_until(
+                lambda: detail_vm.detail is not None,
+                what="EMR detail to load the auto-selected first run",
+            )
+            assert detail_vm.detail is not None
+            assert detail_vm.detail.job_run_id == "r-001"
             # Drive a cursor move.
             await pilot.press("down")
-            await drain_workers(app)
-            await pilot.pause()
-            # The detail should now point at the OTHER run, even
-            # without Enter being pressed.
-            new_run_id = detail_vm.detail.job_run_id if detail_vm.detail else None
-            assert new_run_id != initial_run_id, (
-                f"Detail pane did not follow the cursor: still showing "
-                f"{new_run_id!r} after pressing Down (was {initial_run_id!r}). "
-                f"Master-detail wiring broken — cursor-fires-RunSelected "
-                f"missing from JobRunsPane.action_cursor_down."
+            # The detail should now load the OTHER run, even without
+            # Enter being pressed. A cleared detail that never loads
+            # again is the bug, not a pass.
+            await wait_until(
+                lambda: detail_vm.detail is not None and detail_vm.detail.job_run_id == "r-002",
+                what=(
+                    "EMR detail to load r-002 after Down (cursor-fires-RunSelected "
+                    "missing from JobRunsPane.action_cursor_down, or the detail "
+                    "never refreshed for the new run)"
+                ),
             )
     finally:
         with contextlib.suppress(Exception):
@@ -879,18 +884,20 @@ async def test_emr_shift_s_switches_profile_and_shift_a_cycles_application(
             await _await_emr_mount(pilot, app)
 
             page = ctx.root_vm.content_host.current
+            prod_applications = {"prod-app-a", "prod-app-b"}
             assert page.source.connection_key != initial_source
-            assert page.applications.selected_id != initial_application
-            selected_after_source_switch = page.applications.selected_id
+            await wait_until(
+                lambda: page.applications.selected_id in prod_applications,
+                what="EMR page to select a prod application after the source switch",
+            )
+            other_prod_application = (prod_applications - {page.applications.selected_id}).pop()
 
             await pilot.press("A")
             await drain_workers(app)
             await wait_until(
-                lambda: page.applications.selected_id != selected_after_source_switch,
-                what="application-cycle shortcut to change the selected EMR application",
+                lambda: page.applications.selected_id == other_prod_application,
+                what="application-cycle shortcut to select the other prod EMR application",
             )
-
-            assert page.applications.selected_id != selected_after_source_switch
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()
@@ -1060,6 +1067,89 @@ async def test_emr_detail_focus_refreshes_detail_pane(tmp_path: Path) -> None:
             )
 
             assert page_vm.job_run_detail.detail.entry_point == "s3://bucket/refreshed.py"
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+
+
+@pytest.mark.parametrize("target", ["application-picker", "source-header"])
+@pytest.mark.asyncio
+async def test_r_on_the_emr_context_row_refreshes_the_application_list(
+    tmp_path: Path, target: str
+) -> None:
+    """r on the application picker or the source header refreshed the runs.
+
+    Neither control is a runs pane, and the runs refresh never re-read
+    ListApplications, so a new application (or a list that failed to load)
+    stayed as it was until the five-minute poll.
+    """
+    config_dir = _prep(tmp_path, _MULTI_PROFILE_AWS_TOML)
+    ctx, fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await drain_workers(app)
+            await pilot.pause()
+            ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
+            await _await_emr_mount(pilot, app)
+            page_vm = ctx.root_vm.content_host.current
+            widget = (
+                app.query_one(ApplicationPicker)
+                if target == "application-picker"
+                else app.query_one(ServiceSourceHeader)
+            )
+            await focus_and_settle(widget, require_focusable=True)
+            await wait_until(lambda: app.focused is widget, what=f"{target} to take focus")
+            fake.add_application(app_id="01new", name="new")
+            reads_before = sum(1 for name, _args in fake.calls if name == "list_applications")
+
+            await pilot.press("r")
+            await drain_workers(app)
+
+            reads = sum(1 for name, _args in fake.calls if name == "list_applications")
+            assert reads == reads_before + 1
+            assert "01new" in {application.id for application in page_vm.applications.applications}
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_r_on_the_navigation_rail_refreshes_the_emr_runs(tmp_path: Path) -> None:
+    """r on the navigation rail re-read the application list, not the runs.
+
+    Only the application picker and the source header show the application
+    list. Other focus outside the three panes keeps the runs refresh.
+    """
+    config_dir = _prep(tmp_path, _AWS_TOML)
+    ctx, fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    fake.add_job_run(application_id="00emr", job_run_id="r-001", name="test-run")
+    app = AwsTuiApp(ctx)
+
+    def reads(*names: str) -> int:
+        return sum(1 for name, _args in fake.calls if name in names)
+
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await drain_workers(app)
+            await pilot.pause()
+            ctx.root_vm.services_menu.switch_service_command.execute("emr-serverless")
+            await _await_emr_mount(pilot, app)
+            nav = app.query_one(NavMenu)
+            await focus_and_settle(nav)
+            await wait_until(lambda: nav.has_focus_within, what="the navigation rail to take focus")
+            await drain_workers(app)
+            runs_before = reads("list_job_runs", "list_job_runs_page")
+            applications_before = reads("list_applications")
+
+            await pilot.press("r")
+            await drain_workers(app)
+            await wait_until(
+                lambda: reads("list_job_runs", "list_job_runs_page") > runs_before,
+                what="r on the navigation rail to re-read the runs",
+            )
+
+            assert reads("list_applications") == applications_before
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()

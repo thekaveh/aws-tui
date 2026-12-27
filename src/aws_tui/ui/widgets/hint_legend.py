@@ -16,6 +16,7 @@ from textual.widgets import Static
 from vmx import Message, MessageHub
 
 from aws_tui.ui.actions import ActionDispatcher
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._worker import run_owned_awaitable
 from aws_tui.vm.chrome.hint_legend_vm import HintAction, HintLegendVM
 
@@ -169,6 +170,9 @@ class HintLegend(Widget):
 
     def on_mount(self) -> None:
         self._vm_sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._rebuild_scheduled, self._rebuild_if_still_pending
+        )
         self._request_rebuild()
 
     def on_unmount(self) -> None:
@@ -197,6 +201,11 @@ class HintLegend(Widget):
         self._rebuild_generation += 1
         if self._initialized:
             self._schedule_rebuild()
+
+    async def _rebuild_if_still_pending(self) -> None:
+        """Run the re-queued rebuild only if the original callback was really lost."""
+        if self._rebuild_scheduled:
+            await self._rebuild_chips()
 
     def _schedule_rebuild(self) -> None:
         if self._rebuild_scheduled or not self.is_attached:

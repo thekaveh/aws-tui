@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 from aws_tui.domain._operation_names import is_operation_name
+from aws_tui.domain.filesystem import ProviderError
 from aws_tui.domain.local_fs import restore_overwrite_backup
 from aws_tui.domain.transfer_journal import InterruptedBackup, TransferJournal
 from aws_tui.infra.staging import owner_has_exited
@@ -79,7 +80,8 @@ def _restore(record: InterruptedBackup) -> tuple[Outcome, str]:
         return "refused", "the record does not name an aws-tui backup beside its destination"
     try:
         return restore_overwrite_backup(record.backup, record.destination), ""
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ProviderError) as exc:
+        # ProviderError: this file system cannot move a folder back without risking a replace.
         return "failed", str(exc)
 
 

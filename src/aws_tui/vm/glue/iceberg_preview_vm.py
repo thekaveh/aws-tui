@@ -19,11 +19,11 @@ scan is. The earlier version hand-rolled that state machine over a bare
 
 Offloads with ``anyio.to_thread.run_sync`` -- never ``asyncio.to_thread``,
 because this repo runs blocking work through anyio's limiter. The caller must
-additionally reach ``load`` through ``_run_lifecycle_worker``: one offload
+additionally reach ``load`` through ``_run_lifecycle_worker``
+(``DeferredWorkerMixin`` in ``src/aws_tui/ui/widgets/_worker.py``): one offload
 keeps the scan off the event loop, the other keeps it off the App's message
-pump, and the pump is where the next keypress is dequeued
-(``src/aws_tui/app.py:2386``). A local scan is CPU-bound and will freeze the
-pump harder than a network wait.
+pump, and the pump is where the next keypress is dequeued. A local scan is
+CPU-bound and will freeze the pump harder than a network wait.
 
 MVVM: the pane binds to this VM's own ``on_property_changed`` observable and
 nothing pushes state into it. Unlike most sibling VMs in this package, nothing
@@ -262,18 +262,6 @@ class IcebergPreviewVM(IsolatedComponentVM):
         return self.available and (
             not self._load_requested or self._requested_snapshot_id != snapshot_id
         )
-
-    @property
-    def needs_load(self) -> bool:
-        """True when this binding has never been asked to load.
-
-        The pane polls this so it can start the first scan for a newly bound
-        table without the user re-selecting the tab. Keeping the once-per-binding
-        policy here rather than in the view is what stops the pane looping on a
-        state that stays EMPTY, such as a scan that was cancelled before it
-        returned any rows.
-        """
-        return self.available and not self._load_requested
 
     # ── Behaviour ───────────────────────────────────────────────────────────
 

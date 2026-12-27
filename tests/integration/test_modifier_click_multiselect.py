@@ -180,10 +180,11 @@ async def test_modifier_click_marks_the_row(
 ) -> None:
     """Pilot click + a shift/meta/ctrl modifier on a row must mark it.
 
-    Background: on macOS Terminal.app, Shift+Click is intercepted by
-    the terminal for native text-selection and never reaches the app;
-    Cmd+Click (meta) is the documented workaround on that platform
-    (see docs/keybindings.md). This test verifies that the view-side
+    Background: many terminals, macOS Terminal.app among them, keep
+    Shift+Click for native text selection and never forward it. The
+    xterm mouse protocol reports Shift, Ctrl and Alt (meta; Option on
+    macOS) but never Cmd, so Cmd+Click cannot reach the app (see
+    docs/keybindings.md). This test verifies that the view-side
     modifier dispatch in pane.py recognises any of the three flags —
     so when the terminal DOES forward the event, the row gets marked.
     """
@@ -229,7 +230,7 @@ async def test_modifier_click_marks_the_row(
         after = sum(1 for e in focused.vm.filtered_entries if e.is_marked)
         assert after == before + 1, (
             f"Ctrl+Click didn't mark a row (was {before}, now {after}). "
-            "If this regresses, shift+click and cmd+click will silently break too."
+            "If this regresses, shift+click and alt+click will silently break too."
         )
 
 

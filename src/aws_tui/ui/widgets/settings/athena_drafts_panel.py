@@ -9,6 +9,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.drafts_modal import ask_draft_confirmation
 from aws_tui.vm.athena.drafts_vm import AthenaDraftsVM
@@ -98,15 +99,22 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
         ):
             return
         event.stop()
+        # Disabling the button during the change drops the focus from it.
+        # Remember it, so the keyboard user can press Enter again afterwards.
+        refocus = event.button.id if event.button.has_focus else None
         self._pending = True
         self._refresh()
         cleanup_only = event.button.id == "athena-drafts-cleanup"
         retry_enable = event.button.id == "athena-drafts-retry-enable"
         self._run_lifecycle_worker(
-            lambda: self._toggle(cleanup_only, retry_enable), group="athena-drafts-setting"
+            lambda: self._toggle(cleanup_only, retry_enable, refocus=refocus),
+            group="athena-drafts-setting",
         )
 
-    async def _toggle(self, cleanup_only: bool, retry_enable: bool = False) -> None:
+    async def _toggle(
+        self, cleanup_only: bool, retry_enable: bool = False, *, refocus: str | None = None
+    ) -> None:
+        after_dialog = False
         try:
             if retry_enable:
                 await self._vm.set_enabled(True)
@@ -115,6 +123,7 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
                 await self._vm.set_enabled(False)
                 return
             enabled = self._vm.enabled or not self._vm.preference_confirmed
+            after_dialog = enabled
             if enabled and not await ask_draft_confirmation(
                 self,
                 drafts=self._vm,
@@ -132,3 +141,30 @@ class AthenaDraftsPanel(DeferredWorkerMixin, Widget):
             self._pending = False
             if self.is_mounted:
                 self._refresh()
+                self._restore_focus(refocus, after_dialog=after_dialog)
+
+    def _settings_default(self) -> Widget | None:
+        # The Settings page hosts this panel; ask it where its default focus goes.
+        for node in self.ancestors:
+            target = getattr(node, "focus_default_target", None)
+            if callable(target):
+                result = target()
+                return result if isinstance(result, Widget) else None
+        return None
+
+    def _restore_focus(self, button_id: str | None, *, after_dialog: bool = False) -> None:
+        # Only when the change dropped the focus: a user who moved it elsewhere,
+        # or opened a dialog over Settings, keeps it there. A successful cleanup
+        # or retry hides its button, so the focus then goes to the toggle. When
+        # this change asked for confirmation, Settings puts the focus on its first
+        # section as the dialog closes; the user confirmed through this button, so
+        # the focus comes back from there, but not from a place the user chose.
+        focused = self.app.focused if self.is_running else None
+        moved = focused is not None and not (after_dialog and focused is self._settings_default())
+        if button_id is None or not self.is_running or not is_on_active_screen(self) or moved:
+            return
+        buttons = [*self.query(f"#{button_id}").results(Button)]
+        if not buttons or not buttons[0].display:
+            buttons = [*self.query("#athena-drafts-toggle").results(Button)]
+        for button in buttons:
+            button.focus()

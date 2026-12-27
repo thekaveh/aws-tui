@@ -436,7 +436,7 @@ async def test_inspector_quotes_identifiers_and_maps_snapshots() -> None:
             "list_files",
             "files",
             (
-                "content, file_path, file_format, spec_id, partition, record_count, "
+                "content, file_path, file_format, spec_id, record_count, "
                 "file_size_in_bytes, equality_ids, sort_order_id"
             ),
             "file_path",
@@ -515,15 +515,14 @@ async def test_inspector_maps_history_manifests_files_and_refs_strictly() -> Non
                     "file_path",
                     "file_format",
                     "spec_id",
-                    "partition",
                     "record_count",
                     "file_size_in_bytes",
                     "equality_ids",
                     "sort_order_id",
                 ),
-                (("0", "s3://lake/f.parquet", "PARQUET", "2", "{day=1}", "7", "8", None, None),),
+                (("0", "s3://lake/f.parquet", "PARQUET", "2", "7", "8", None, None),),
             ),
-            IcebergDataFile(0, "s3://lake/f.parquet", "PARQUET", 2, "{day=1}", 7, 8, None, None),
+            IcebergDataFile(0, "s3://lake/f.parquet", "PARQUET", 2, None, 7, 8, None, None),
         ),
         (
             "list_refs",
@@ -545,6 +544,37 @@ async def test_inspector_maps_history_manifests_files_and_refs_strictly() -> Non
     for method, result, expected in cases:
         inspector = IcebergInspector(runner=RecordingRunner(result), context=CONTEXT)
         assert (await getattr(inspector, method)(TABLE)).rows == (expected,)
+
+
+@pytest.mark.asyncio
+async def test_files_of_an_unpartitioned_table_are_read_without_a_partition_column() -> None:
+    """The files query selected ``partition``, which ``$files`` has only for a partitioned table.
+
+    On an unpartitioned table Athena rejects a query for a column that is not
+    there, so the Files pane showed an error for every unpartitioned table.
+    """
+    columns = (
+        "content",
+        "file_path",
+        "file_format",
+        "spec_id",
+        "record_count",
+        "file_size_in_bytes",
+        "equality_ids",
+        "sort_order_id",
+    )
+    runner = RecordingRunner(
+        _query_result(
+            columns, (("0", "s3://lake/f.parquet", "PARQUET", "0", "7", "8", None, None),)
+        )
+    )
+
+    files = await IcebergInspector(runner=runner, context=CONTEXT).list_files(TABLE)
+
+    assert "partition" not in runner.sql
+    assert files.rows == (
+        IcebergDataFile(0, "s3://lake/f.parquet", "PARQUET", 0, None, 7, 8, None, None),
+    )
 
 
 _PARTITION_COLUMNS = (
@@ -597,10 +627,8 @@ async def test_partitions_derive_dynamic_spec_and_validate_fixed_metrics() -> No
     runner = RecordingRunner(result)
     inspector = IcebergInspector(runner=runner, context=CONTEXT)
 
-    spec = await inspector.partition_spec(TABLE)
     rows = await inspector.list_partitions(TABLE)
 
-    assert spec == IcebergPartitionSpec(("event_date", "region_bucket"))
     assert rows.rows == (
         IcebergPartition(
             values=(("event_date", "2026-07-26"), ("region_bucket", "7")),
@@ -688,7 +716,6 @@ async def test_unpartitioned_table_omits_partition_and_spec_id() -> None:
     )
     inspector = IcebergInspector(runner=RecordingRunner(result), context=CONTEXT)
 
-    assert await inspector.partition_spec(TABLE) == IcebergPartitionSpec(())
     assert (await inspector.list_partitions(TABLE)).rows == (
         IcebergPartition(
             values=(),
@@ -928,7 +955,7 @@ async def test_inspector_propagates_runner_cancellation_without_retry() -> None:
         ),
     ],
 )
-@pytest.mark.parametrize("method", ["list_partitions", "partition_spec"])
+@pytest.mark.parametrize("method", ["list_partitions"])
 @pytest.mark.asyncio
 async def test_partition_queries_reject_a_table_outside_the_active_context(
     foreign: TableRef, why: str, method: str
@@ -938,7 +965,7 @@ async def test_partition_queries_reject_a_table_outside_the_active_context(
     `_inspect`'s identical `_validate_table` call IS covered, so the protection
     looked tested. Deleting the one in `_partition_result` left the whole repo
     suite green while a foreign `TableRef` built and submitted
-    `SELECT * FROM "OtherCatalog"."finance"."payroll$partitions" LIMIT 500`
+    `SELECT * FROM "AwsDataCatalog"."finance"."payroll$partitions" LIMIT 501`
     through the CURRENT connection's workgroup — reading another catalog's
     metadata under this connection's credentials.
     """
@@ -951,7 +978,7 @@ async def test_partition_queries_reject_a_table_outside_the_active_context(
     assert runner.calls == [], f"a query was submitted for a foreign {why}: {runner.calls!r}"
 
 
-@pytest.mark.parametrize("method", ["list_partitions", "partition_spec"])
+@pytest.mark.parametrize("method", ["list_partitions"])
 @pytest.mark.asyncio
 async def test_partition_queries_submit_for_a_table_in_the_active_context(method: str) -> None:
     """Positive control: the guard must not reject the legitimate case.
@@ -1030,8 +1057,8 @@ _COVERAGE_FIXTURES = {
     ),
     "files": (
         1000,
-        "content file_path file_format spec_id partition record_count file_size_in_bytes equality_ids sort_order_id",
-        ("0", "s3://f", "PARQUET", "0", None, "1", "1", None, None),
+        "content file_path file_format spec_id record_count file_size_in_bytes equality_ids sort_order_id",
+        ("0", "s3://f", "PARQUET", "0", "1", "1", None, None),
     ),
     "partitions": (
         500,
@@ -1100,15 +1127,6 @@ async def test_inspector_rejects_over_bound_result(view) -> None:
     runner = RecordingRunner(_query_result(tuple(columns.split()), (row,) * (cap + 2)))
     with pytest.raises(IcebergMetadataShapeError):
         await getattr(IcebergInspector(runner=runner, context=CONTEXT), f"list_{view}")(TABLE)
-
-
-@pytest.mark.asyncio
-async def test_partition_spec_trims_sentinel_before_shape_mapping() -> None:
-    cap, columns, row = _COVERAGE_FIXTURES["partitions"]
-    runner = RecordingRunner(_query_result(tuple(columns.split()), (row,) * cap + (("bad",),)))
-    assert await IcebergInspector(runner=runner, context=CONTEXT).partition_spec(
-        TABLE
-    ) == IcebergPartitionSpec(())
 
 
 @pytest.mark.asyncio

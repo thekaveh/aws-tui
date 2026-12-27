@@ -63,6 +63,18 @@ def test_set_target_without_log_uri_transitions_to_no_config() -> None:
     vm.dispose()
 
 
+def test_unknown_log_locations_cannot_be_loaded_until_the_run_detail_names_them() -> None:
+    """Enter has no source to read while the run detail is unread; the state stays IDLE."""
+    vm = _make()
+    vm.set_target("a1", "r1", None, metadata_known=False)
+    assert vm.state is LogsState.IDLE
+    assert not vm.can_load
+    vm.set_target("a1", "r1", "s3://b/logs/")
+    assert vm.state is LogsState.IDLE
+    assert vm.can_load
+    vm.dispose()
+
+
 def test_set_target_to_none_returns_to_empty_target() -> None:
     vm = _make()
     vm.set_target("a1", "r1", "s3://b/")
@@ -1104,6 +1116,38 @@ async def test_follow_owned_dedup_freshness_stop_and_overlap(monkeypatch):
     vm.dispose()
 
 
+async def test_a_reload_with_no_stream_drops_the_previous_read_error(monkeypatch):
+    """NO_FILES kept the throttling error of the read before it, and the pane showed it."""
+    from aws_tui.domain.filesystem import ThrottledError
+
+    vm, fake, _ = _cw_vm(monkeypatch)
+    await vm.load()
+    kept = vm.lines
+    real_list = fake.list_cloudwatch_streams
+
+    async def throttled(**_kwargs):
+        raise ThrottledError("slow down")
+
+    async def no_streams(**_kwargs):
+        return ()
+
+    monkeypatch.setattr(fake, "list_cloudwatch_streams", throttled)
+    await vm.load(use_cache=False)
+    assert vm.state is LogsState.ERROR
+    assert vm.failure_kind == "throttled"
+
+    monkeypatch.setattr(fake, "list_cloudwatch_streams", no_streams)
+    await vm.load(use_cache=False)
+
+    assert vm.state is LogsState.NO_FILES
+    assert vm.failure_kind is None
+    assert vm.error_text is None
+    assert vm.lines == kept, "NO_FILES keeps the lines already read"
+    monkeypatch.setattr(fake, "list_cloudwatch_streams", real_list)
+    await vm.shutdown()
+    vm.dispose()
+
+
 @pytest.mark.parametrize(
     "kind", ["auth", "denied", "throttle", "unreachable", "missing", "invalid", "unexpected"]
 )
@@ -1222,6 +1266,38 @@ async def test_cloudwatch_event_and_display_retention_exact_limits(monkeypatch):
     assert vm.matched_count == 1024 * 1024
     assert len(vm.lines) == 5_000
     assert vm.buffer_capped
+    await vm.shutdown()
+    vm.dispose()
+
+
+async def test_cloudwatch_display_cap_follows_the_current_filter(monkeypatch):
+    """A filter change re-projects the same events, so a display cap from Show all must not stay."""
+    from aws_tui.domain.emr_cloudwatch_logs import CloudWatchLogEvent, CloudWatchLogSnapshot
+    from aws_tui.domain.emr_logs import FilterMode, LogFilter
+
+    vm, fake, _ = _cw_vm(monkeypatch)
+    snapshot = CloudWatchLogSnapshot(
+        tuple(
+            CloudWatchLogEvent(str(i), 1000 + i, 1000 + i, f"ERROR {i}\nINFO {i}")
+            for i in range(3_000)
+        ),
+        1,
+        100_000,
+    )
+
+    async def read(**kwargs):
+        return snapshot
+
+    monkeypatch.setattr(fake, "read_cloudwatch_events", read)
+    narrow = LogFilter(patterns=("ERROR",))
+    vm.set_filter(narrow)
+    await vm.load()
+    assert len(vm._raw_events) == 3_000
+    assert (vm.matched_count, len(vm.lines), vm.buffer_capped) == (3_000, 3_000, False)
+    vm.set_filter(LogFilter(patterns=(), mode=FilterMode.PASSTHROUGH))
+    assert (vm.matched_count, len(vm.lines), vm.buffer_capped) == (6_000, 5_000, True)
+    vm.set_filter(narrow)
+    assert (vm.matched_count, len(vm.lines), vm.buffer_capped) == (3_000, 3_000, False)
     await vm.shutdown()
     vm.dispose()
 

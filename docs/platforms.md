@@ -10,11 +10,30 @@ capabilities also differ by platform.
 
 | OS | Recommended terminal | Recommended font | Config dir | Cache dir |
 |---|---|---|---|---|
-| **macOS** | Terminal.app, iTerm2, Warp, kitty | SF Mono (default), Fira Code, JetBrains Mono | `~/Library/Application Support/aws-tui` (new installs) or `~/.config/aws-tui` (existing) | `~/Library/Caches/aws-tui` or `~/.cache/aws-tui` |
+| **macOS** | Terminal.app, iTerm2, Warp, kitty | SF Mono (default), Fira Code, JetBrains Mono | `~/Library/Application Support/aws-tui` (new installs), `$XDG_CONFIG_HOME/aws-tui` when that is set and platformdirs supports it ([macOS](#3-macos)), or `~/.config/aws-tui` (existing) | `~/Library/Caches/aws-tui`, `$XDG_CACHE_HOME/aws-tui` when that is set and platformdirs supports it, or `~/.cache/aws-tui` (existing) |
 | **Linux** | GNOME Terminal, Konsole, Alacritty, kitty, WezTerm | Any Nerd Font / Powerline-aware font | `$XDG_CONFIG_HOME/aws-tui` (defaults to `~/.config/aws-tui`) | `$XDG_CACHE_HOME/aws-tui` (defaults to `~/.cache/aws-tui`) |
 | **Windows** | **Windows Terminal 1.18+** hosting **PowerShell** (5.1 or 7+) | Cascadia Code (Windows Terminal default) | `%APPDATA%\aws-tui` | `%LOCALAPPDATA%\aws-tui\Cache` |
 
 The legacy `~/.config/aws-tui` location is preferred when it already exists on disk (macOS / Linux upgrade path). Thus, an existing install is never silently abandoned for the new platform-native slot.
+
+### 1.1. Keyboard shortcuts and terminal input
+
+Letters and named keys work in every terminal. Some shortcuts combine
+modifiers. They include `Ctrl+Enter`, `Ctrl+Space`, `Ctrl` with a digit,
+`Alt+Enter`, `Ctrl+Alt` with a letter, and `Ctrl+Alt+Shift+S`. aws-tui receives these only when the terminal reports
+them through the kitty keyboard protocol, which aws-tui requests at startup.
+Other terminals send some of them as another key. For example, `Ctrl+Enter`
+arrives as `Enter`, `Ctrl+2` arrives as `Ctrl+@`, and `Ctrl+Alt+F` arrives as
+`Ctrl+F`.
+
+On macOS, `Alt` shortcuts such as `Alt+E` and `Alt+U` also need the Option
+key to send Meta (in some terminals, "Esc+"). Otherwise Option types a
+character, for example `ç` for Option+C.
+
+Every keymap action stays available from the command palette (`:` or `Ctrl+K`). In
+Athena, the **SQL** menu and the Run button (`▶`) also give the SQL actions.
+Inside the Glue comparison, `Ctrl+1` / `Ctrl+2` have no palette command; `Tab`
+reaches both source selectors.
 
 ## 2. Windows — the supported launch path
 
@@ -75,15 +94,27 @@ Configuration Reference.
 
 ## 3. macOS
 
-Any modern terminal works: Terminal.app, iTerm2, Warp, kitty, Alacritty.
-The default SF Mono font has the full box-drawing range; Fira Code or
-JetBrains Mono are popular alternatives.
+Any modern terminal displays aws-tui: Terminal.app, iTerm2, Warp, kitty,
+Alacritty. The default SF Mono font has the full box-drawing range; Fira Code
+or JetBrains Mono are popular alternatives.
+
+Some shortcuts need more than display support. `Alt` shortcuts need the
+Option key to send Meta, and shortcuts such as `Ctrl+Enter` need the kitty
+keyboard protocol. See
+[Keyboard shortcuts and terminal input](#11-keyboard-shortcuts-and-terminal-input).
+
+If you set `$XDG_CONFIG_HOME` or `$XDG_CACHE_HOME`, aws-tui follows them on
+macOS too, in place of the `~/Library` folders. This works when the installed
+platformdirs supports it: the locked 4.16.0 does, but 4.4.0 and earlier always
+use `~/Library`. An existing legacy
+`~/.config/aws-tui` or `~/.cache/aws-tui` directory still wins, as on
+[Linux](#4-linux).
 
 ### 3.1. Window resize
 
-A terminal has two ways to tell a full-screen app its window changed size:
-the kernel's `SIGWINCH` signal, and the newer in-band window-resize
-protocol (DEC private mode 2048). Textual 8.2.8 stops listening to
+A terminal has two ways to tell a full-screen app that its window changed
+size. One is the kernel's `SIGWINCH` signal; the other is the newer in-band
+window-resize protocol (DEC private mode 2048). Textual 8.2.8 stops listening to
 `SIGWINCH` altogether the moment a terminal accepts mode 2048, leaving the
 in-band report as the only channel.
 
@@ -138,8 +169,9 @@ them through `platformdirs` on fresh installs. One upgrade caveat: an existing l
 
 ## 6. Reporting a rendering bug
 
-If the banner gradient or box-drawing chars look wrong on your stack,
-please file an issue with:
+If the banner gradient or box-drawing chars look wrong on your stack, file
+an issue in the issue tracker of the thekaveh/aws-tui GitHub repository.
+Include:
 
 - OS + version
 - Terminal emulator + version

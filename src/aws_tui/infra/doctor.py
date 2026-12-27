@@ -23,6 +23,7 @@ from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlsplit, urlunsplit
 
+from aws_tui.infra.aws_config_sections import config_profile_name, config_section_name
 from aws_tui.infra.aws_session import (
     _SKEW_BUFFER,
     AwsSession,
@@ -207,19 +208,16 @@ def _profile_metadata(
             invalid.add(source)
             continue
         for section in parser.sections():
-            if is_config and section.startswith("sso-session "):
-                name = section[len("sso-session ") :].strip()
-                sso_sessions[name] = dict(parser.items(section))
+            # Config headers are parsed as botocore parses them; credentials
+            # sections are profile names as written.
+            if is_config and section.startswith("sso-session"):
+                session_name = config_section_name(section, "sso-session")
+                if session_name is not None:
+                    sso_sessions[session_name] = dict(parser.items(section))
                 continue
-            if is_config:
-                if section == "default":
-                    name = section
-                elif section.startswith("profile "):
-                    name = section[len("profile ") :].strip()
-                else:
-                    continue
-            else:
-                name = section
+            name = config_profile_name(section) if is_config else section
+            if name is None:
+                continue
             fields = (
                 "sso_session",
                 "sso_start_url",
@@ -234,9 +232,13 @@ def _profile_metadata(
                 "aws_access_key_id",
                 "aws_secret_access_key",
             )
-            profiles.setdefault(name, {}).update(
-                (key, value) for key, value in parser.items(section) if key in fields
-            )
+            selected = {key: value for key, value in parser.items(section) if key in fields}
+            if is_config:
+                # As botocore does: a later config section for the same profile replaces it.
+                profiles[name] = selected
+            else:
+                # The credentials file merges over the config file, as botocore's full_config does.
+                profiles.setdefault(name, {}).update(selected)
     return profiles, sso_sessions, invalid
 
 
@@ -246,12 +248,12 @@ def _has_keys(access: str | None, secret: str | None) -> bool:
 
 def _auth_check(result: str, context: Mapping[str, str]) -> DoctorCheck:
     guidance = {
-        "ok": "Local credentials are present; permissions remain unverified. Use a named probe to check access.",
-        "missing_credentials": "Add credentials in Settings or configure the AWS profile; for SSO, run aws sso login for that profile.",
+        "ok": "Found local credentials; permissions remain unverified. Use a named probe to check access.",
+        "missing_credentials": "In Settings, add credentials, or configure the AWS profile; for SSO, run aws sso login for that profile.",
         "expired_sso": "Run aws sso login for the affected profile, then rerun doctor.",
         "unreadable_sso": "Repair the affected SSO cache or run aws sso login for that profile, then rerun doctor.",
         "invalid_config": "Repair the AWS profile configuration, including SSO fields and source_profile chains; remove cycles and reference an existing profile.",
-        "unverified": "Offline checks cannot verify this credential provider. Use a named probe to check access.",
+        "unverified": "Offline checks cannot verify this source's provider of credentials; use a named probe to check access.",
     }
     return DoctorCheck(
         "auth", result, context, guidance[result], result not in {"ok", "unverified"}
@@ -465,7 +467,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
                 "config",
                 "invalid_config",
                 {"path": str(paths.config_file)},
-                "Repair config.toml syntax, unknown or misspelled keys, and connection fields, including required static credential keys, and ensure it is readable. Settings in the app names the entry.",
+                "Repair config.toml syntax, unknown or misspelled keys, and connection fields, including the required key fields for static credentials, and ensure it is readable. Settings in the app names the entry.",
                 True,
             )
         )
@@ -527,7 +529,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
             {"count": str(len(connections))},
             "Inspect local authentication checks; source discovery does not verify permissions."
             if connections
-            else "Add a connection in Settings or add an AWS profile to the shared AWS config/credentials files.",
+            else "Add a connection in Settings, or add an AWS profile to the shared AWS files (config and credentials).",
             not connections,
         )
     )
@@ -557,7 +559,7 @@ def collect_local_diagnostics(paths: DoctorPaths | None = None) -> DoctorReport:
             "offline",
             "unverified",
             {},
-            "Offline checks inspect local presence and SSO freshness only. Permissions and dynamic credential providers require a named probe.",
+            "Offline checks inspect local presence and SSO freshness only. A named probe checks permissions and dynamic providers of credentials.",
         )
     )
     checks.append(

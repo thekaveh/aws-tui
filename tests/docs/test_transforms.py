@@ -100,6 +100,41 @@ def test_rewrite_leaves_external_and_anchor_links():
     assert out == md
 
 
+def test_rewrite_leaves_links_in_code_untouched():
+    code = (
+        "```markdown\n"
+        "Tap for [aws-tui](https://github.com/thekaveh/aws-tui) and [arch](architecture.md).\n"
+        "```\n"
+        "\n"
+        "1. Run it:\n"
+        "\n"
+        "    ~~~~\n"
+        "    [todo](recording-todo.md)\n"
+        "    ~~~\n"
+        "    ~~~~\n"
+        "\n"
+        "Inline `[repo](https://github.com/thekaveh/aws-tui)` stays.\n"
+    )
+    prose = "See [the repo](https://github.com/thekaveh/aws-tui/blob/main/x.py).\n"
+    for surface in ("site", "wiki"):
+        out = rewrite_for_surface(code + prose, surface, build_source_map(MANIFEST, surface))
+        assert out == code + "See the repo.\n"
+
+
+def test_rewrite_reads_backtick_span_at_line_start_as_inline_code():
+    # CommonMark refuses a backtick in a backtick fence's info string, so a
+    # line that starts with ```x``` is an inline span, not a fence opener.
+    # Links after it are prose and the rewriter still rewrites them.
+    span = "```[todo](recording-todo.md)``` is an inline span.\n\n"
+    tilde = "~~~ info with ` backtick\n[todo](recording-todo.md)\n~~~\n\n"
+    for surface in ("site", "wiki"):
+        source_map = build_source_map(MANIFEST, surface)
+        out = rewrite_for_surface(span + "See [todo](recording-todo.md).\n", surface, source_map)
+        assert out == span + "See todo.\n"
+        # A tilde fence's info string may hold a backtick: it stays a fence.
+        assert rewrite_for_surface(tilde, surface, source_map) == tilde
+
+
 def test_stripped_issue_reference_does_not_become_a_heading():
     import markdown
 

@@ -156,4 +156,23 @@ def _classify(result: ClipboardResult, *, terminal_written: bool) -> ClipboardWr
     return ClipboardWrite(channel=ClipboardChannel.NONE, mechanism=result.mechanism)
 
 
-__all__ = ["ClipboardChannel", "ClipboardVM", "ClipboardWrite"]
+def status_line(channel: ClipboardChannel, subject: str) -> str:
+    """One short sentence that a dialog shows for the outcome of its copy.
+
+    The outcome toast is on the base screen, and an open dialog covers it, so
+    a dialog that stays open after a copy also shows the outcome itself. The
+    sentence names ``subject`` and never the copied value, which can be secret.
+    """
+    return {
+        ClipboardChannel.NATIVE: f"{subject} copied to the system clipboard.",
+        ClipboardChannel.HELPER_FAILED: (
+            f"{subject} not copied to the system clipboard: the helper failed."
+        ),
+        ClipboardChannel.TERMINAL_ONLY: (
+            f"{subject} sent via OSC 52 only; your terminal may ignore it."
+        ),
+        ClipboardChannel.NONE: f"{subject} not copied: no clipboard helper, and OSC 52 failed.",
+    }[channel]
+
+
+__all__ = ["ClipboardChannel", "ClipboardVM", "ClipboardWrite", "status_line"]

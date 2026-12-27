@@ -659,3 +659,110 @@ async def test_valid_dotted_hyphenated_glue_prefix_opens_as_directory(
     finally:
         with contextlib.suppress(Exception):
             ctx.root_vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_glue_prefix_with_an_empty_segment_opens_that_exact_prefix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``events-data//orders/`` opened ``events-data/orders/``: the empty key segment was
+    dropped, so the pane showed another, empty prefix and the handoff still succeeded."""
+    location = "s3://warehouse.prod-2026/events-data//orders/"
+    monkeypatch.setitem(
+        seeds._PROFILE_OBJECTS,  # type: ignore[attr-defined]
+        "demo-dev",
+        (
+            *seeds._PROFILE_OBJECTS["demo-dev"],  # type: ignore[attr-defined]
+            ("warehouse.prod-2026/events-data//orders/part-0000.parquet", 128),
+            # The prefix without the empty segment exists too, so opening it reads as success.
+            ("warehouse.prod-2026/events-data/orders/other.parquet", 64),
+        ),
+    )
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            vm = await _open_demo_glue(ctx, app, pilot)
+            detail = vm.catalog.table_detail
+            assert detail is not None
+            vm.catalog._table_detail = replace(  # type: ignore[attr-defined]
+                detail,
+                storage=replace(detail.storage, location=location),
+            )
+
+            await _invoke_open_s3(app)
+            await _wait_for_service_setup(ctx, app, pilot)
+
+            dual = _assert_visible_s3(ctx, app)
+            assert dual.left.path.segments == ("warehouse.prod-2026", "events-data", "", "orders")
+            names = {row.entry.name for row in dual.left.filtered_entries}
+            assert "part-0000.parquet" in names
+            assert "other.parquet" not in names
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+
+
+@pytest.mark.parametrize("view", ["jobs", "crawlers"])
+@pytest.mark.asyncio
+async def test_catalog_table_actions_are_unavailable_off_the_catalog_view(
+    tmp_path: Path, view: str
+) -> None:
+    """The palette offered Open S3 location and Iceberg info on Jobs and Crawlers.
+
+    They acted on the hidden catalog table: S3 opened its location, and Iceberg
+    info opened over the jobs or crawlers list.
+    """
+    from aws_tui.ui.widgets.glue.iceberg_info import IcebergInfoModal
+    from tests.helpers import wait_until
+
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+
+    def offered() -> dict[str, bool]:
+        rows = app._project_discovery_actions(app._capture_discovery_origin())  # type: ignore[attr-defined]
+        return {row.id: row.available for row in rows}
+
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            glue = await _open_demo_glue(ctx, app, pilot)
+            await glue.open_table(
+                TableRef(
+                    "AwsDataCatalog", "dev_analytics", "dev_events_iceberg", "demo-dev", "us-east-1"
+                )
+            )
+            assert await glue.catalog.iceberg.select_view("snapshots")
+            assert glue.catalog.iceberg.select_snapshot(4201)
+            await _wait_for_service_setup(ctx, app, pilot)
+            await wait_until(
+                lambda: offered()["glue.open_s3_location"] and offered()["glue.iceberg_info"],
+                what="both actions offered on the Catalog view",
+            )
+
+            await glue.select_view(view)  # type: ignore[arg-type]
+            await _wait_for_service_setup(ctx, app, pilot)
+            assert glue.active_view == view
+            assert not offered()["glue.open_s3_location"]
+            assert not offered()["glue.iceberg_info"]
+            assert not glue.open_s3_location()
+
+            await _invoke_open_s3(app)
+            app.action_dispatch("glue.iceberg_info")
+            await _wait_for_service_setup(ctx, app, pilot)
+            _assert_visible_glue(ctx, app)
+            assert not isinstance(app.screen, IcebergInfoModal)
+            assert "glue-s3-location-invalid" not in {
+                toast.model.id for toast in ctx.root_vm.chrome.toast_stack.toasts
+            }
+    finally:
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()

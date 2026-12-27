@@ -12,16 +12,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from textual.widgets import TextArea
 from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.app import _MODAL_ROUTED_ACTIONS, AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.domain.data_catalog import TableFormat
+from aws_tui.infra.keymap_store import KeymapStore
+from aws_tui.ui.widgets.athena.page import AthenaPage
+from aws_tui.ui.widgets.command_palette import CommandPalette
 from aws_tui.ui.widgets.help_modal import HelpModal
 from aws_tui.vm.chrome.action_catalog import ACTION_SPECS
 from aws_tui.vm.glue.iceberg_vm import GlueIcebergVM
 from aws_tui.vm.messages import OpenAthenaTableRequest
-from tests.helpers import wait_until
+from tests.helpers import focus_and_settle, seed_athena_sql, wait_until
+from tests.integration.test_glue_page import open_service
 from tests.unit.vm.glue.test_iceberg_vm import ICEBERG_REF, RecordingInspector
 
 # The full set the App must install under the default keymap: our
@@ -457,3 +462,59 @@ def test_ctrl_g_overlay_requires_explicitly_freeing_comparison_key() -> None:
     remapped = KeymapStore(overlay={"emr.clone": "ctrl+g", "glue.compare_tables": "alt+g"})
     assert remapped.resolve("emr.clone") == ("ctrl+g",)
     assert remapped.resolve("glue.compare_tables") == ("alt+g",)
+
+
+@pytest.mark.asyncio
+async def test_ctrl_p_opens_no_palette_when_fuzzy_find_is_remapped(app_context_factory) -> None:  # type: ignore[no-untyped-def]
+    """Textual's Ctrl+P must not survive when the keymap moves fuzzy find off it."""
+    keymap = KeymapStore(overlay={"pane.fuzzy_find": "ctrl+f"})
+    app = AwsTuiApp(app_context_factory(keymap=keymap))
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press("ctrl+p")
+        assert not any(isinstance(screen, CommandPalette) for screen in app.screen_stack)
+
+    assert all(key != "ctrl+p" for key, *_ in _installed(app))
+
+
+def _quit_hints(ctx) -> list[str]:  # type: ignore[no-untyped-def]
+    return [
+        toast.model.text
+        for toast in ctx.root_vm.chrome.toast_stack.toasts
+        if toast.model.id == "quit-from-text-field"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_ctrl_c_in_a_text_field_shows_the_quit_hint_and_keeps_running(tmp_path: Path) -> None:
+    """Ctrl+C with nothing selected is Textual's copy, which a field skips. It must not quit."""
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await open_service(ctx, pilot, "athena")
+        editor = app.query_one(AthenaPage).query_one("#athena-editor", TextArea)
+        await focus_and_settle(editor, require_focusable=True)
+        assert app.focused is editor
+        await pilot.press("ctrl+c")
+        await wait_until(lambda: bool(_quit_hints(ctx)), what="the quit hint for a text field")
+        assert "press q to quit" in _quit_hints(ctx)[-1]
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_ctrl_c_with_selected_text_copies_and_does_not_quit(tmp_path: Path) -> None:
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await open_service(ctx, pilot, "athena")
+        page = app.query_one(AthenaPage)
+        editor = page.query_one("#athena-editor", TextArea)
+        await focus_and_settle(editor, require_focusable=True)
+        await seed_athena_sql(pilot, page.vm.query, editor, "SELECT 1")
+        editor.select_all()
+        assert editor.selected_text == "SELECT 1"
+        await pilot.press("ctrl+c")
+        assert app.is_running
+        assert _quit_hints(ctx) == []

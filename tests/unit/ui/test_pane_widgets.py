@@ -27,8 +27,15 @@ from aws_tui.ui.widgets.pane import _BODY_REFRESH_PROPS, EntryRow, Pane
 from aws_tui.vm._observable import ObserverSafeSubject
 from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM, FocusedPane
 from aws_tui.vm.file_manager.entry_vm import EntryVM
-from aws_tui.vm.file_manager.pane_vm import PaneVM
-from tests.helpers import temporary_directory, wait_until
+from aws_tui.vm.file_manager.pane_vm import PaneState, PaneVM
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    temporary_directory,
+    terminal_frame,
+    wait_until,
+)
 
 
 async def _astream(data: bytes) -> AsyncIterator[bytes]:
@@ -68,6 +75,41 @@ def test_filename_rows_keep_metadata_in_fixed_terminal_columns(name: str, trunca
         if truncated:
             assert name in str(row.tooltip)
         assert vm.name == name
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_file_name_with_control_sequences_shows_them_as_escapes() -> None:
+    """ESC and 8-bit CSI in an S3 or local file name reached the terminal as written.
+
+    The name could write a hyperlink, colour the screen or move the cursor. The
+    controls count as zero cells, so they also threw off the truncated name column.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    vm = EntryVM(
+        entry=FileEntry(name=DATA_CONTROL_SEQUENCES, kind=EntryKind.FILE, size=1, modified=None),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+
+    class _RowApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield EntryRow(vm)
+
+    try:
+        app = _RowApp()
+        async with app.run_test(size=(80, 5)):
+            row = app.query_one(EntryRow)
+            await wait_until(lambda: row.region.width > 0, what="the row laid out")
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            assert f"{DATA_CONTROL_SEQUENCES_SHOWN[:23]}…" in frame
+            assert DATA_CONTROL_SEQUENCES_SHOWN in str(row.tooltip)
+            assert vm.name == DATA_CONTROL_SEQUENCES
     finally:
         vm.dispose()
         hub.dispose()
@@ -180,7 +222,9 @@ async def test_pane_reconciles_viewmodel_change_between_compose_and_mount() -> N
 
 @pytest.mark.asyncio
 async def test_pane_renders_loading_placeholder_for_state() -> None:
-    """Asserts the empty-state placeholder lands when the pane has no entries."""
+    """The pane swaps its placeholder for 'loading...' when its view model
+    enters LOADING. The pane starts EMPTY, so the test first waits for the
+    empty placeholder and then proves the swap."""
     hub: MessageHub[Message] = MessageHub()
     dispatcher = NULL_DISPATCHER
     fs = InMemoryFS()  # empty
@@ -202,6 +246,12 @@ async def test_pane_renders_loading_placeholder_for_state() -> None:
             # No rows; instead, a placeholder.
             rows = app.query(EntryRow)
             assert len(rows) == 0
+
+            vm._set_state(PaneState.LOADING)
+            await wait_until(
+                lambda: [str(p.render()) for p in app.query(".pane-placeholder")] == ["loading..."],
+                what="loading placeholder replaced the empty one",
+            )
     finally:
         vm.dispose()
         hub.dispose()
@@ -614,7 +664,8 @@ async def test_border_row_hover_offers_the_path_and_click_copies_it() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_bracketed_path_still_renders_literally_in_the_border() -> None:
+@pytest.mark.parametrize("folder", ["[draft]", "[Draft]", "[_old]", "[$HOME]", "[WIP v2]"])
+async def test_a_bracketed_path_still_renders_literally_in_the_border(folder: str) -> None:
     """Dropping the glyph must not take the markup escape with it.
 
     Textual's ``_BorderTitle`` descriptor runs every assigned value through
@@ -625,15 +676,17 @@ async def test_a_bracketed_path_still_renders_literally_in_the_border() -> None:
     instead of an f-string, which is exactly the shape somebody
     "simplifies" by inlining the raw value.
 
-    The folder is named for the docstring's own example. A numeric one
+    The first folder is named for the docstring's own example. A numeric one
     (``releases[2025]``) would not discriminate: an all-digit tag name is
-    invalid markup and survives verbatim either way.
+    invalid markup and survives verbatim either way. ``rich.markup.escape``
+    escapes ``[`` only before a lowercase letter, ``#``, ``/`` or ``@``, so
+    the other folders were swallowed even with the escape in place.
     """
     hub: MessageHub[Message] = MessageHub()
     dispatcher = NULL_DISPATCHER
     fs = InMemoryFS()
-    await fs.mkdir(PathRef(("[draft]",)))
-    await fs.write_stream(PathRef(("[draft]", "notes.txt")), _astream(b"n"))
+    await fs.mkdir(PathRef((folder,)))
+    await fs.write_stream(PathRef((folder, "notes.txt")), _astream(b"n"))
     vm = PaneVM(provider=fs, hub=hub, dispatcher=dispatcher, id_prefix="pane.test")
     vm.construct()
     await vm.setup()
@@ -647,24 +700,78 @@ async def test_a_bracketed_path_still_renders_literally_in_the_border() -> None:
         async with app.run_test(size=(80, 20)) as pilot:
             await pilot.pause()
             await pilot.pause()
-            await vm.navigate_to(PathRef(("[draft]",)))
+            await vm.navigate_to(PathRef((folder,)))
             await wait_until(
                 lambda: (
-                    Content.from_markup(app.query_one(Pane).border_title or "").plain == "/[draft]"
-                    and bool(app.query_one("#pane-body", VerticalScroll).query(EntryRow))
+                    vm.viewmodel.border_title == f"/{folder}"
+                    and any(row.entry_vm.name == "notes.txt" for row in app.query(EntryRow))
                 ),
                 what="bracketed path title and listing projected",
             )
 
-            pane = app.query_one(Pane)
-            assert vm.viewmodel.border_title == "/[draft]"
-            # ``__get__`` hands back markup, so parse it to get the text the
-            # border paints. Drop the escape in ``_apply_border_title`` and
-            # ``[draft]`` is consumed as a style tag: this reads ``/``.
-            title = pane.border_title
+            assert vm.viewmodel.border_title == f"/{folder}"
+            # Read the Content that the border paints. ``__get__`` hands back
+            # markup that Textual re-escapes only before a lowercase letter, so
+            # parsing it again loses ``[Draft]`` even when the border shows it.
+            # Drop the escape in ``_apply_border_title`` and ``[draft]`` is
+            # consumed as a style tag: this reads ``/``.
+            title = app.query_one(Pane)._border_title
             assert title is not None
-            assert Content.from_markup(title).plain == "/[draft]"
+            assert title.plain == f"/{folder}"
             assert app.query_one("#pane-body", VerticalScroll).query(EntryRow)
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_path_and_identity_with_control_sequences_show_them_as_escapes() -> None:
+    """ESC and 8-bit CSI in a folder or connection name reached the terminal as written.
+
+    The border title, the border subtitle, the error placeholder (``str(exc)``
+    names the path) and the path tooltip all wrote them raw. The copy action
+    keeps the real path.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(
+        provider=InMemoryFS(),
+        initial_path=PathRef((DATA_CONTROL_SEQUENCES,)),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        id_prefix="pane.test",
+        identity_label=DATA_CONTROL_SEQUENCES,
+    )
+    vm.construct()
+    await vm.setup()
+    try:
+
+        class _ThemedApp(App[None]):
+            CSS = ThemeStore().load_builtin("carbon")
+            TOOLTIP_DELAY = 0.01
+
+            def compose(self) -> ComposeResult:
+                yield Pane(vm, hub=hub, id="pane")
+
+        app = _ThemedApp()
+        async with app.run_test(size=(100, 20), tooltips=True) as pilot:
+            await wait_until(
+                lambda: any(p.region.width > 0 for p in app.query(".pane-placeholder")),
+                what="error placeholder laid out",
+            )
+            frame = terminal_frame(app)
+
+            assert_no_data_control_sequences(frame)
+            # Title, subtitle and the placeholder that names the missing path.
+            assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) == 3
+
+            await pilot.hover(Pane, offset=(4, 0))
+            tooltip = app.screen.query_one(Tooltip)
+            await wait_until(lambda: tooltip.display, what="path tooltip displayed")
+            assert_no_data_control_sequences(terminal_frame(app))
+            rendered = tooltip.render()
+            assert isinstance(rendered, Content)
+            assert rendered.plain.startswith(f"/{DATA_CONTROL_SEQUENCES_SHOWN}\n\n")
+            assert vm.viewmodel.copy_path == f"/{DATA_CONTROL_SEQUENCES}"
     finally:
         vm.dispose()
         hub.dispose()
@@ -863,6 +970,119 @@ async def test_click_on_the_cursor_row_activates_it_once(
 
     assert vm.selected_entry is row.entry_vm
     assert activations == [1]
+
+
+@pytest.mark.asyncio
+async def test_first_click_on_the_other_panes_cursor_row_only_switches_focus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first click on the unfocused pane's cursor row also opened that row."""
+    hub: MessageHub[Message] = MessageHub()
+    left = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="left")
+    right = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="right")
+    dual = DualPaneVM(
+        left=left,
+        right=right,
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        transfer_journal=TransferJournal(base_dir=tmp_path / "journal"),
+    )
+    dual.construct()
+    activations: list[int] = []
+
+    async def record_activation(index: int) -> None:
+        activations.append(index)
+
+    monkeypatch.setattr(right, "activate", record_activation)
+    await dual.setup()
+    try:
+
+        class _App(App[None]):
+            def compose(self) -> ComposeResult:
+                yield DualPane(dual, hub=hub)
+
+        app = _App()
+        async with app.run_test(size=(120, 40)) as pilot:
+            right_pane = app.query_one("#pane-right", Pane)
+            await wait_until(
+                lambda: (
+                    len(right_pane.query(EntryRow)) == len(right.filtered_entries)
+                    and all(r.is_mounted and r.size.width > 0 for r in right_pane.query(EntryRow))
+                ),
+                what="right pane entry rows mounted and laid out",
+            )
+            row = next(r for r in right_pane.query(EntryRow) if r.entry_vm is right.selected_entry)
+            assert dual.focused is FocusedPane.LEFT
+
+            assert await pilot.click(row)
+            await pilot.pause()
+
+            assert dual.focused_pane is right
+            assert right.selected_entry is row.entry_vm
+            assert activations == []
+
+            assert await pilot.click(row)
+            await pilot.pause()
+
+            assert activations == [right.cursor_index]
+    finally:
+        dual.dispose()
+        hub.dispose()
+
+
+@pytest.mark.asyncio
+async def test_clicking_the_other_panes_header_moves_textual_focus_with_the_pane(
+    tmp_path: Path,
+) -> None:
+    """The VM switched panes but Textual focus stayed in the other pane's body.
+
+    Space, c and the other pane keys follow Textual focus first, so they acted
+    on the pane the user had just left.
+    """
+    hub: MessageHub[Message] = MessageHub()
+    left = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="left")
+    right = PaneVM(provider=await _seed(), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="right")
+    dual = DualPaneVM(
+        left=left,
+        right=right,
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+        transfer_journal=TransferJournal(base_dir=tmp_path / "journal"),
+    )
+    dual.construct()
+    await dual.setup()
+    try:
+
+        class _App(App[None]):
+            def compose(self) -> ComposeResult:
+                yield DualPane(dual, hub=hub)
+
+        app = _App()
+        async with app.run_test(size=(120, 40)) as pilot:
+            left_pane = app.query_one("#pane-left", Pane)
+            right_pane = app.query_one("#pane-right", Pane)
+            await wait_until(
+                lambda: (
+                    len(left_pane.query(EntryRow)) == len(left.filtered_entries)
+                    and all(r.is_mounted and r.size.width > 0 for r in left_pane.query(EntryRow))
+                ),
+                what="left pane entry rows mounted and laid out",
+            )
+            assert await pilot.click(left_pane.query(EntryRow)[1])
+            await wait_until(
+                lambda: app.focused is not None and left_pane in app.focused.ancestors,
+                what="Textual focus in the left pane body",
+            )
+
+            assert await pilot.click(right_pane.query_one(".column-header"))
+            await wait_until(lambda: dual.focused is FocusedPane.RIGHT, what="right pane focus")
+            await wait_until(
+                lambda: app.focused is not None and right_pane in app.focused.ancestors,
+                what="Textual focus in the right pane",
+            )
+    finally:
+        dual.dispose()
+        hub.dispose()
 
 
 @pytest.mark.asyncio
@@ -2105,6 +2325,63 @@ async def test_name_column_fits_the_pane_width_without_a_resize_event(
         hub.dispose()
 
 
+@pytest.mark.asyncio
+async def test_a_scrolling_listing_keeps_the_time_in_the_modified_column() -> None:
+    """A listing taller than the pane cut the HH:MM off every row.
+
+    The column budget leaves one cell beside the theme's border for the
+    vertical scrollbar, which was two cells wide, so each row wrapped before
+    the time. A pane 60 cells wide is half of a 120-column terminal, where the
+    NAME column is not capped.
+    """
+    from aws_tui.ui.widgets.pane import _MAX_NAME_WIDTH, _name_width_for
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=await _seed_n(60), hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="p")
+    vm.construct()
+    await vm.setup()
+    try:
+
+        class _ThemedApp(App[None]):
+            CSS = ThemeStore().load_builtin("carbon")
+
+            def compose(self) -> ComposeResult:
+                yield Pane(vm, hub=hub, id="pane")
+
+        app = _ThemedApp()
+        async with app.run_test(size=(60, 30)):
+            pane = app.query_one(Pane)
+            body = pane.query_one("#pane-body", VerticalScroll)
+
+            def visible() -> list[EntryRow]:
+                return [row for row in pane.query(EntryRow) if row.region.height]
+
+            def shown_rows() -> list[str]:
+                return [
+                    "".join(segment.text for segment in row.render_line(0)).rstrip()
+                    for row in visible()
+                ]
+
+            await wait_until(
+                lambda: (
+                    body.show_vertical_scrollbar
+                    and pane.outer_size.width == 60
+                    and pane.name_column_width == _name_width_for(60)
+                    and len(visible()) > 2
+                    and all(
+                        row.size.width == body.scrollable_content_region.width for row in visible()
+                    )
+                ),
+                what="scrolling listing laid out beside its scrollbar",
+            )
+            assert pane.name_column_width < _MAX_NAME_WIDTH, "precondition: NAME is not capped"
+            rows = shown_rows()
+            assert all(re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", row) for row in rows), rows
+    finally:
+        vm.dispose()
+        hub.dispose()
+
+
 async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> None:
     """Textual drops a refresh queued on a dialog's screen when the dialog closes first.
 
@@ -2127,3 +2404,46 @@ async def test_a_lost_body_refresh_is_queued_again_after_a_screen_change() -> No
         app.pop_screen()
 
         await wait_until(lambda: not pane._body_refresh_pending, what="body refresh queued again")
+
+
+@pytest.mark.asyncio
+async def test_find_results_show_control_sequences_in_names_as_escapes() -> None:
+    """The Find dialog listed each matching name as written.
+
+    ESC and 8-bit CSI reached the terminal, and a line feed split one result over
+    two lines. A search lists the matches again, and they stay escaped.
+    """
+    from textual.widgets import Input, OptionList
+
+    from aws_tui.ui.widgets.pane_listing_controls import FindPaneModal
+
+    name = f"{DATA_CONTROL_SEQUENCES}\nforged.txt"
+    fs = InMemoryFS()
+    await fs.write_stream(PathRef((name,)), _astream(b"x"))
+    await fs.write_stream(PathRef(("other.txt",)), _astream(b"x"))
+    hub: MessageHub[Message] = MessageHub()
+    vm = PaneVM(provider=fs, hub=hub, dispatcher=NULL_DISPATCHER, id_prefix="p")
+    vm.construct()
+    await vm.setup()
+    try:
+        app = _single_pane_app(vm, hub)
+        async with app.run_test(size=(100, 30)):
+            modal = FindPaneModal(vm)
+            app.push_screen(modal)
+            await wait_until(lambda: modal.is_mounted, what="find dialog mounted")
+            choices = modal.query_one(OptionList)
+            await wait_until(lambda: choices.option_count == 2, what="find results listed")
+            shown = f"{DATA_CONTROL_SEQUENCES_SHOWN}\\nforged.txt"
+
+            assert_no_data_control_sequences(terminal_frame(app))
+            prompts = [str(choices.get_option_at_index(i).prompt) for i in range(2)]
+            assert shown in prompts
+
+            modal.query_one(Input).value = "forged"
+            await wait_until(lambda: choices.option_count == 1, what="search listed again")
+            assert_no_data_control_sequences(terminal_frame(app))
+            assert str(choices.get_option_at_index(0).prompt) == shown
+            assert modal.results[0].name == name
+    finally:
+        vm.dispose()
+        hub.dispose()

@@ -161,13 +161,61 @@ async def test_custom_prefix_uses_only_discovered_run_relative_identity(cw, pref
     streams = await discover(cw, stub, prefix=prefix)
     assert [s.name for s in streams] == [good]
     assert streams[0].component == "UNKNOWN"
-    assert stub.describe_log_streams.await_args.kwargs["logStreamNamePrefix"] == prefix
+    # The run's own prefix is queried first, so the shared prefix is not listed when it finds streams.
+    assert stub.describe_log_streams.await_args.kwargs["logStreamNamePrefix"] == (
+        prefix.rstrip("/") + ROOT
+    )
 
 
 async def test_prefix_ending_slash_accepts_root_without_duplicate_slash(cw):
     name = "custom/" + ROOT.lstrip("/") + "SPARK_DRIVER"
     stub = LogsStub(listings=[{"logStreams": [{"logStreamName": name}]}])
     assert [s.name for s in await discover(cw, stub, prefix="custom/")] == [name]
+
+
+def _listing_by_prefix(listings):
+    """A ``describe_log_streams`` stand-in that answers each literal prefix with its own names."""
+
+    def describe(**request):
+        names = listings.get(request["logStreamNamePrefix"], [])
+        return {"logStreams": [{"logStreamName": name} for name in names]}
+
+    return describe
+
+
+async def test_custom_prefix_asks_for_the_run_first_so_other_runs_cannot_reach_the_cap(cw):
+    """Streams of every run that shares the prefix count against the 200-stream cap."""
+    run = "literal/applications/a/jobs/r/"
+    own = [run + "SPARK_DRIVER", run + "SPARK_EXECUTOR/1/stderr"]
+    others = [f"literal/applications/b/jobs/{index}/SPARK_DRIVER" for index in range(250)]
+    stub = LogsStub()
+    stub.describe_log_streams = AsyncMock(
+        side_effect=_listing_by_prefix({run: own, "literal": others})
+    )
+
+    streams = await discover(cw, stub, prefix="literal")
+
+    assert {stream.name for stream in streams} == set(own)
+    assert stub.describe_log_streams.await_count == 1
+    assert stub.describe_log_streams.await_args.kwargs["logStreamNamePrefix"] == run
+
+
+async def test_custom_prefix_falls_back_to_the_bare_prefix_when_the_run_lists_nothing(cw):
+    """A run with no streams under its own prefix is found under the bare prefix, as before."""
+    old = [
+        "literal-old/applications/a/jobs/r/SPARK_DRIVER",
+        "literal/applications/b/jobs/r/SPARK_DRIVER",
+    ]
+    stub = LogsStub()
+    stub.describe_log_streams = AsyncMock(side_effect=_listing_by_prefix({"literal": old}))
+
+    streams = await discover(cw, stub, prefix="literal")
+
+    assert [stream.name for stream in streams] == [old[0]]
+    queried = [
+        call.kwargs["logStreamNamePrefix"] for call in stub.describe_log_streams.await_args_list
+    ]
+    assert queried == ["literal/applications/a/jobs/r/", "literal"]
 
 
 @pytest.mark.parametrize("enabled", [False, None])

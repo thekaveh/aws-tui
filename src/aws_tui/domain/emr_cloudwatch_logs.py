@@ -188,6 +188,12 @@ def cloudwatch_location(
     return parsed.log_group_name or DEFAULT_LOG_GROUP, prefix
 
 
+def _run_scoped_prefix(prefix: str, application_id: str, job_run_id: str) -> str:
+    """Return the configured prefix followed by this run's root, without a doubled slash."""
+    root = f"/applications/{application_id}/jobs/{job_run_id}/"
+    return prefix + (root[1:] if prefix.endswith("/") else root)
+
+
 def classify_cloudwatch_stream(
     name: str,
     *,
@@ -260,6 +266,33 @@ def cloudwatch_stream_listing(
     return tuple(sorted(streams.values(), key=_stream_order))
 
 
+async def _describe_stream_names(client: Any, group: str, prefix: str) -> list[str]:
+    """List every stream name under ``prefix``, within the stream and page caps."""
+    names: list[str] = []
+    token = None
+    seen: set[str] = set()
+    for _ in range(MAX_DISCOVERY_PAGES):
+        request: dict[str, Any] = dict(
+            logGroupName=group,
+            logStreamNamePrefix=prefix,
+            orderBy="LogStreamName",
+            limit=50,
+        )
+        if token is not None:
+            request["nextToken"] = token
+        response = await client.describe_log_streams(**request)
+        for row in _rows(response, "logStreams"):
+            if len(names) >= MAX_STREAMS:
+                raise _SafetyLimit("CloudWatch log stream limit exceeded")
+            if not isinstance(row, dict):
+                raise ValidationError("CloudWatch log response invalid")
+            names.append(_stream_name(row.get("logStreamName")))
+        token = _next_token(response, seen)
+        if token is None:
+            return names
+    raise _SafetyLimit("CloudWatch log page limit exceeded")
+
+
 async def list_cloudwatch_streams(
     *,
     session: aioboto3.Session,
@@ -274,31 +307,18 @@ async def list_cloudwatch_streams(
         options: dict[str, Any] = {"region_name": region_name}
         if boto_config is not None:
             options["config"] = boto_config
+        queries = [prefix]
+        if configuration.log_stream_name_prefix is not None:
+            # A custom prefix is shared by every run. The run's own prefix is listed first, so
+            # other runs' streams do not count against the cap; the shared prefix is the fallback.
+            run_prefix = _stream_name(_run_scoped_prefix(prefix, application_id, job_run_id))
+            queries = [run_prefix, prefix]
         names: list[str] = []
-        token = None
-        seen: set[str] = set()
         async with session.client("logs", **options) as client:
-            for _ in range(MAX_DISCOVERY_PAGES):
-                request: dict[str, Any] = dict(
-                    logGroupName=group,
-                    logStreamNamePrefix=prefix,
-                    orderBy="LogStreamName",
-                    limit=50,
-                )
-                if token is not None:
-                    request["nextToken"] = token
-                response = await client.describe_log_streams(**request)
-                for row in _rows(response, "logStreams"):
-                    if len(names) >= MAX_STREAMS:
-                        raise _SafetyLimit("CloudWatch log stream limit exceeded")
-                    if not isinstance(row, dict):
-                        raise ValidationError("CloudWatch log response invalid")
-                    names.append(_stream_name(row.get("logStreamName")))
-                token = _next_token(response, seen)
-                if token is None:
+            for query in queries:
+                names = await _describe_stream_names(client, group, query)
+                if names:
                     break
-            else:
-                raise _SafetyLimit("CloudWatch log page limit exceeded")
         return cloudwatch_stream_listing(
             names, configuration=configuration, application_id=application_id, job_run_id=job_run_id
         )

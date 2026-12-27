@@ -33,9 +33,7 @@ class _Coordinator:
         self.fail = False
         self.drain_on_cancel = False
         self.finished = asyncio.Event()
-        self.outcome = DashboardOutcome(
-            "copy_requested", "Link delivery requested; check clipboard outcome."
-        )
+        self.outcome = DashboardOutcome("copied", "Link copied to the system clipboard.")
 
     def available(self, target: DashboardTarget) -> bool:
         return self.page.target == target
@@ -153,7 +151,9 @@ async def test_each_review_action_delegates_options_and_keeps_review_for_fresh_r
             assert options["access_system_profile_logs"] == bool(index)
             assert options["browser"] is app.browser
             assert options["copy_link"] == app.copy
-        assert "clipboard outcome" in str(modal.query_one("#emr-dashboard-status", Static).content)
+        assert str(modal.query_one("#emr-dashboard-status", Static).content) == (
+            "Link copied to the system clipboard."
+        )
         assert not app.copied
 
 
@@ -192,6 +192,30 @@ async def test_duplicate_press_is_single_flight_and_escape_closes_pending_review
             assert page.dashboards.cancelled
         finally:
             page.dashboards.release.set()
+
+
+async def test_a_delivery_holds_no_focus_and_gives_it_back_to_the_control_that_started_it() -> None:
+    """Disabling the focused button moved the focus to Close, so Enter during or after a delivery closed the review."""
+    page = _Page()
+    page.dashboards.release.clear()
+    app = _Host(page)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.modal
+        copy = modal.query_one("#emr-dashboard-copy")
+        try:
+            copy.focus()
+            await pilot.pause()
+            copy.press()
+            await asyncio.wait_for(page.dashboards.started.wait(), 5)
+            assert modal._working
+            assert modal.focused is None
+        finally:
+            page.dashboards.release.set()
+        await wait_until(
+            lambda: not modal._working and modal.focused is copy, what="focus back on Copy"
+        )
+        assert app.screen is modal
 
 
 async def test_stale_capture_cannot_be_retargeted_or_delivered() -> None:

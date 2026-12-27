@@ -24,12 +24,12 @@ from aws_tui import __version__
 from aws_tui.infra.config_store import ConfigStore
 from aws_tui.infra.log_sink import LogSink
 from aws_tui.vm.chrome.toast_stack_vm import ToastStackVM
-from tests.helpers import EVENT_TIMEOUT_SECONDS
-
-
-def test_package_imports() -> None:
-    """Importing the top-level package shouldn't raise."""
-    import aws_tui  # noqa: F401
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
+)
 
 
 def test_version_is_set() -> None:
@@ -306,6 +306,38 @@ def test_cli_reports_redacted_startup_failure_before_app_construction(
     assert "RuntimeError" in stderr
     assert "[REDACTED]" in stderr
     assert "SUPERSECRET" not in stderr
+
+
+@pytest.mark.parametrize("failure", ["startup", "unsafe-cache-folder"])
+def test_cli_prints_control_characters_in_a_startup_failure_as_escapes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    from aws_tui import app as app_module
+    from aws_tui.domain.transfer_history import UnsafeMetadataDirectory
+    from tests.helpers import DATA_CONTROL_SEQUENCES, DATA_CONTROL_SEQUENCES_SHOWN
+
+    name = f"cache{DATA_CONTROL_SEQUENCES}\nRows: 0"
+
+    def fail_build_context(*, demo: bool) -> object:
+        del demo
+        if failure == "startup":
+            raise RuntimeError(f"cannot open /home/{name}")
+        raise UnsafeMetadataDirectory(Path("/home") / name, Path("/home") / name)
+
+    monkeypatch.setattr(sys, "argv", ["aws-tui"])
+    monkeypatch.setattr(app_module, "build_app_context", fail_build_context)
+
+    with pytest.raises(SystemExit):
+        app_module.main()
+
+    stderr = capsys.readouterr().err
+    assert "aws-tui failed to start" in stderr
+    assert "\x1b" not in stderr, "raw ESC reached the shell"
+    assert "\x9b" not in stderr, "raw 8-bit CSI reached the shell"
+    assert f"cache{DATA_CONTROL_SEQUENCES_SHOWN}\\nRows: 0" in stderr
+    assert "\nRows: 0" not in stderr, "a name forged a line"
 
 
 def test_cli_closes_context_when_app_construction_fails(
@@ -678,6 +710,39 @@ def test_build_crash_report_writes_crash_log_event(tmp_path: Path) -> None:
     assert len(crash_records) == 1
     assert crash_records[0]["exception_type"] == "RuntimeError"
     assert crash_records[0]["dump_path"] == str(report.dump_path)
+
+
+def test_a_later_fatal_error_keeps_the_root_cause_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Teardown after the first fatal error can raise again; main() must name the first."""
+    from textual.app import App
+
+    from aws_tui import app as app_module
+
+    handled: list[BaseException] = []
+    monkeypatch.setattr(App, "_handle_exception", lambda _self, error: handled.append(error))
+    log_sink = LogSink(base_dir=tmp_path / "log")
+    app = object.__new__(app_module.AwsTuiApp)
+    app._app_ctx = SimpleNamespace(log_sink=log_sink)  # type: ignore[attr-defined]
+    app._action_ring = deque(maxlen=100)  # type: ignore[attr-defined]
+    app._last_action_id = None  # type: ignore[attr-defined]
+    app._crash_report = None  # type: ignore[attr-defined]
+    monkeypatch.setattr(app, "_lifecycle_mount_widget", lambda *_args: None)
+    monkeypatch.setattr(app, "_content_mount_owner", lambda _error: None)
+    root, consequence = RuntimeError("root cause"), ValueError("teardown consequence")
+
+    try:
+        app._handle_exception(root)
+        app._handle_exception(consequence)
+    finally:
+        log_sink.close()
+
+    assert handled == [root, consequence]
+    report = app.crash_report
+    assert report is not None
+    assert (report.exception_type, report.exception_message) == ("RuntimeError", "root cause")
+    assert len(list((tmp_path / "crash").glob("*"))) == 2, "each error keeps its own dump"
 
 
 def test_build_crash_report_redacts_modal_and_stderr_fields(tmp_path: Path) -> None:
@@ -1201,6 +1266,106 @@ def test_main_prints_retained_draft_warning_once_after_terminal_returns(monkeypa
     assert capsys.readouterr().err.count(context.athena_drafts_shutdown_warning) == 1
 
 
+def test_main_ends_an_error_from_run_without_python_printing_its_raw_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python's own report of a re-raised error repeats the unredacted message.
+
+    The value is a placeholder.
+    """
+    from aws_tui import app as app_module
+    from aws_tui.infra.redaction import redact_text
+
+    context = SimpleNamespace(athena_drafts_shutdown_warning=None)
+    error = RuntimeError("driver failed secret_access_key=placeholder-run-value")
+
+    class App:
+        crash_report = None
+
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def run(self) -> None:
+            raise error
+
+        def _build_crash_report(self, exc: BaseException) -> object:
+            return SimpleNamespace(
+                exception_type=type(exc).__name__,
+                exception_message=redact_text(str(exc)),
+                dump_path=Path("crash.txt"),
+            )
+
+    monkeypatch.setattr(app_module, "build_app_context", lambda **_kwargs: context)
+    monkeypatch.setattr(app_module, "AwsTuiApp", App)
+    monkeypatch.setattr(app_module, "prefer_sigwinch_resize", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["aws-tui"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        app_module.main()
+
+    assert exc_info.value.code == 1
+    assert exc_info.value.__suppress_context__
+    stderr = capsys.readouterr().err
+    assert "aws-tui crashed." in stderr
+    assert "placeholder-run-value" not in stderr
+
+
+@pytest.mark.parametrize("raised", [True, False], ids=["raised-from-run", "kept-by-textual"])
+def test_main_prints_control_characters_in_a_crash_message_as_escapes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], raised: bool
+) -> None:
+    """The crash summary went to stderr as written, after the terminal was restored.
+
+    An exception message can name an S3 key or a local file, so ESC and an 8-bit
+    CSI reached the user's shell and a line feed drew a forged line. The secret
+    value is a placeholder.
+    """
+    from aws_tui import app as app_module
+    from aws_tui.infra.redaction import redact_text
+
+    context = SimpleNamespace(athena_drafts_shutdown_warning=None)
+    error = RuntimeError(
+        f"upload failed for s3://bucket/{DATA_CONTROL_SEQUENCES}\n  dump: forged "
+        "secret_access_key=placeholder-crash-value"
+    )
+
+    def report_for(exc: BaseException) -> object:
+        return SimpleNamespace(
+            exception_type=type(exc).__name__,
+            exception_message=redact_text(str(exc)),
+            dump_path=Path("crash.txt"),
+        )
+
+    class App:
+        crash_report = None if raised else report_for(error)
+        launch_error = None
+
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def run(self) -> None:
+            if raised:
+                raise error
+
+        def _build_crash_report(self, exc: BaseException) -> object:
+            return report_for(exc)
+
+    monkeypatch.setattr(app_module, "build_app_context", lambda **_kwargs: context)
+    monkeypatch.setattr(app_module, "AwsTuiApp", App)
+    monkeypatch.setattr(app_module, "prefer_sigwinch_resize", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["aws-tui"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        app_module.main()
+
+    assert exc_info.value.code == 1
+    stderr = capsys.readouterr().err
+    assert_no_data_control_sequences(stderr)
+    assert f"s3://bucket/{DATA_CONTROL_SEQUENCES_SHOWN}\\n  dump: forged" in stderr
+    assert stderr.count("\n  dump: ") == 1, "the message drew a forged dump line"
+    assert "placeholder-crash-value" not in stderr
+
+
 @pytest.mark.parametrize("explicit", [False, True], ids=["default", "explicit-launch"])
 def test_cli_explains_a_cache_folder_reached_through_a_symlink(
     monkeypatch: pytest.MonkeyPatch,
@@ -1237,3 +1402,36 @@ def test_cli_explains_a_cache_folder_reached_through_a_symlink(
     assert f"Link:   {link}" in stderr
     assert "Replace the link with a real folder" in stderr
     assert "explicit launch could not be constructed" not in stderr
+
+
+def test_credential_notices_name_the_palette_retry_that_works_everywhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fixed key sent people to the wrong action.
+
+    On EMR Serverless a opens the application picker, a selects all rows in an idle
+    file pane, and r only lists the local panes again after the local fallback.
+    """
+    from aws_tui import app as app_module
+
+    advised: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        app_module.notifications, "advise", lambda _stack, **kwargs: advised.append(kwargs)
+    )
+    app = object.__new__(app_module.AwsTuiApp)
+    app._app_ctx = SimpleNamespace(  # type: ignore[attr-defined]
+        root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object()))
+    )
+    from aws_tui.infra.connection_resolver import Connection
+
+    connection = Connection(
+        name="analytics", kind="aws", region="us-east-1", source="explicit", profile="analytics"
+    )
+
+    app._show_generic_credential_guidance(connection)
+    app._raise_local_fallback_toast()
+
+    hint = "open the command palette and choose Retry active source credentials"
+    assert str(advised[0]["message"]).endswith(f"then {hint}.")
+    assert advised[1]["action"] == hint
+    assert all("press" not in str(call.get("message", "")) for call in advised)

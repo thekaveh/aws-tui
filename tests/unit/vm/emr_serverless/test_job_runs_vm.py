@@ -875,3 +875,217 @@ async def test_job_runs_vm_isolated_component_publishes_and_completes() -> None:
     vm.dispose()
     assert vm.status is ConstructionStatus.DISPOSED
     assert completed == [True]
+
+
+@pytest.mark.asyncio
+async def test_poll_keeps_pages_loaded_with_load_more_and_their_selection() -> None:
+    """Each poll cut the list back to its first page and cleared a selection beyond it."""
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(5):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.RUNNING)
+    vm.set_application("a1")
+    await vm.refresh()
+    await vm.load_more()
+    await vm.load_more()
+    loaded = [run.job_run_id for run in vm.runs]
+    assert len(loaded) == 5
+    vm.select_by_id(loaded[-1])
+    selected_row = vm._inner.current
+    try:
+        fake.add_job_run(
+            application_id="a1",
+            job_run_id="r-new",
+            state=JobRunState.RUNNING,
+            created_at=DEMO_NOW + timedelta(seconds=1),
+        )
+        with record_properties(vm) as events:
+            await vm.refresh()
+
+        assert [run.job_run_id for run in vm.runs] == ["r-new", *loaded]
+        assert vm.selected_id == loaded[-1]
+        assert vm._inner.current is selected_row
+        assert "selected_id" not in events
+        assert vm.state is PaneState.IDLE
+        assert vm.has_more is False
+    finally:
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_poll_cancelled_during_its_page_reread_keeps_the_pages_for_the_next_poll(
+    monkeypatch,
+) -> None:
+    """A poll cancelled while it re-read the loaded pages left the next poll one page.
+
+    The next poll then cut the list to the pages it read and dropped a selection
+    beyond them.
+    """
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(6):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.RUNNING)
+    vm.set_application("a1")
+    await vm.refresh()
+    await vm.load_more()
+    await vm.load_more()
+    loaded = [run.job_run_id for run in vm.runs]
+    assert len(loaded) == 6
+    vm.select_by_id(loaded[-1])
+    selected_row = vm._inner.current
+    entered = asyncio.Event()
+    blocking = True
+    original_list = fake.list_job_runs_page
+
+    async def blocked_later_page(*args, **kwargs):
+        if blocking and kwargs.get("start_token") is not None:
+            entered.set()
+            await asyncio.Event().wait()
+        return await original_list(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "list_job_runs_page", blocked_later_page)
+    cancelled = asyncio.create_task(vm.refresh())
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        cancelled.cancel()
+        await asyncio.gather(cancelled, return_exceptions=True)
+        blocking = False
+
+        with record_properties(vm) as events:
+            await vm.refresh()
+
+        assert [run.job_run_id for run in vm.runs] == loaded
+        assert vm.selected_id == loaded[-1]
+        assert vm._inner.current is selected_row
+        assert "selected_id" not in events
+        assert vm.state is PaneState.IDLE
+    finally:
+        cancelled.cancel()
+        await asyncio.gather(cancelled, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_load_more_cancelled_after_its_page_landed_is_not_read_twice(monkeypatch) -> None:
+    """A load_more cancelled after the pager appended its page left the pager ahead of the rows.
+
+    The next poll kept that page with the first page's token, so the next
+    load_more read the second page again and listed its runs twice.
+    """
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(6):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.SUCCESS)
+    vm.set_application("a1")
+    await vm.refresh()
+    first_page = [run.job_run_id for run in vm.runs]
+    original_list = fake.list_job_runs_page
+    armed = True
+    task: asyncio.Task[None] | None = None
+
+    async def cancel_after_the_page(*args, **kwargs):
+        nonlocal armed
+        result = await original_list(*args, **kwargs)
+        if armed and kwargs.get("start_token") is not None:
+            armed = False
+            # The page lands in the pager; the caller is cancelled before it
+            # reconciles the rows.
+            assert task is not None
+            asyncio.get_running_loop().call_soon(task.cancel)
+        return result
+
+    monkeypatch.setattr(fake, "list_job_runs_page", cancel_after_the_page)
+    task = asyncio.create_task(vm.load_more())
+    try:
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+        assert [run.job_run_id for run in vm._reconciled_items] == first_page
+        assert len(vm._pager.items) > len(first_page)
+
+        await vm.refresh()
+        await vm.load_more()
+        await vm.load_more()
+
+        assert [run.job_run_id for run in vm.runs] == [f"r{index}" for index in range(6)]
+        assert vm.has_more is False
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_poll_reads_at_most_one_page_past_the_loaded_list_for_a_lost_selection() -> None:
+    """A selection that new runs pushed far down must not make every poll page the whole list.
+
+    The poll keeps the pages that were loaded and looks one page further for the
+    selected run; past that, the selection is dropped, as before the poll kept pages.
+    """
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.page_size = 2
+    for index in range(2):
+        fake.add_job_run(application_id="a1", job_run_id=f"r{index}", state=JobRunState.RUNNING)
+    vm.set_application("a1")
+    await vm.refresh()
+    vm.select_by_id([run.job_run_id for run in vm.runs][-1])
+    try:
+        for index in range(8):
+            fake.add_job_run(
+                application_id="a1",
+                job_run_id=f"new{index}",
+                state=JobRunState.RUNNING,
+                created_at=DEMO_NOW + timedelta(seconds=index + 1),
+            )
+        before = sum(1 for name, _ in fake.calls if name == "list_job_runs_page")
+
+        await vm.refresh()
+
+        pages = sum(1 for name, _ in fake.calls if name == "list_job_runs_page") - before
+        assert pages == 2
+        assert vm.selected_id is None
+        assert len(vm.runs) == 4
+        assert vm.state is PaneState.IDLE
+    finally:
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_superseded_load_more_page_does_not_publish_into_the_new_list(monkeypatch) -> None:
+    """An application switch and back during a page read left the stale read to publish rows."""
+    vm, fake = _make()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_application(app_id="b1", name="other")
+    fake.page_size = 1
+    fake.add_job_run(application_id="a1", job_run_id="r1", state=JobRunState.SUCCESS)
+    fake.add_job_run(application_id="a1", job_run_id="r2", state=JobRunState.SUCCESS)
+    vm.set_application("a1")
+    await vm.refresh()
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_list = fake.list_job_runs_page
+
+    async def blocked_list(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original_list(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "list_job_runs_page", blocked_list)
+    paging = asyncio.create_task(vm.load_more())
+    try:
+        await entered.wait()
+        vm.set_application("b1")
+        vm.set_application("a1")
+        with record_properties(vm) as events:
+            release.set()
+            await paging
+
+        assert events == []
+        assert vm.runs == ()
+        assert vm.state is PaneState.LOADING
+    finally:
+        release.set()
+        await asyncio.gather(paging, return_exceptions=True)
+        vm.dispose()

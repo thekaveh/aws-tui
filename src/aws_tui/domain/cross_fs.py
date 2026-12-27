@@ -22,7 +22,7 @@ and requires unsupported new-tree publication under ``RENAME``.
 An existing-directory merge is not whole-tree atomic: later failures,
 cancellation or races can leave earlier children published. Known ``ERROR``
 conflicts and unsupported directory topology are checked before payload starts.
-See ``docs/services/s3.md`` §2.
+See ``docs/services/s3.md`` §5.
 
 Conflict resolution is configurable per call:
 
@@ -60,6 +60,7 @@ from aws_tui.domain.filesystem import (
     MoveRevisionPreflight,
     NotFoundError,
     PathRef,
+    PosixFileModeProvider,
     ProgressCallback,
     ProviderError,
     StageManifestEntry,
@@ -531,6 +532,14 @@ class CrossFsCopy:
         overwrite: bool,
         stage_claim: Callable[[str], None] | None = None,
     ) -> None:
+        ownership: dict[str, Any] = {} if stage_claim is None else {"stage_claim": stage_claim}
+        if isinstance(self._source, PosixFileModeProvider) and isinstance(
+            self._destination, PosixFileModeProvider
+        ):
+            # Read before the destination file is created, so a missing source fails first.
+            file_mode = await self._source.posix_file_mode(src)
+            if file_mode is not None:
+                ownership["file_mode"] = file_mode
         stream = await self._source.read_stream(src)
         if progress is not None and self._file_progress_transform is not None:
             original_progress = progress
@@ -542,7 +551,6 @@ class CrossFsCopy:
             progress = transformed
         failure: BaseException | None = None
         try:
-            ownership: dict[str, Any] = {} if stage_claim is None else {"stage_claim": stage_claim}
             await self._destination.write_stream(
                 dst,
                 stream,
@@ -855,6 +863,20 @@ class CrossFsCopy:
                     published.error,
                     context="overwrite publish",
                     outcomes=[published, cleanup],
+                    ignore_not_found=True,
+                )
+                return
+
+            if staged.kind == EntryKind.FILE and destination_entry.kind != EntryKind.FILE:
+                # A folder took the target's name after the conflict check.
+                cleanup = await self._cleanup_owned_stage(staged)
+                _finish_durable(
+                    ConflictError(
+                        "cannot overwrite non-file destination with a file: "
+                        f"{destination.as_posix()}"
+                    ),
+                    context="overwrite stage cleanup",
+                    outcomes=[cleanup],
                     ignore_not_found=True,
                 )
                 return
@@ -1284,7 +1306,8 @@ class CrossFsCopy:
         depth: int,
     ) -> None:
         budget.enter(src, depth=depth)
-        claimed = await _durably_run(claimer.claim_directory(dst))
+        # Only the stage container stays owner-only; this folder is published as is.
+        claimed = await _durably_run(claimer.claim_directory(dst, private=False))
         if claimed.error is not None:
             _raise_durable(claimed, context="directory child claim")
         revision = claimed.value

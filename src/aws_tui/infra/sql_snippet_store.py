@@ -12,9 +12,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from aws_tui.fsync import fsync_directory
 from aws_tui.infra.config_store import ConfigError, ConfigStore
 from aws_tui.infra.paths import config_home, ensure_private_dir
 from aws_tui.infra.sql_authoring_store import SqlStorageError, SqlWritePermit
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 MAX_SNIPPETS = 100
 MAX_SNIPPET_BYTES = 65_536
@@ -194,7 +196,12 @@ class SqlSnippetStore:
         stage: Path | None = None
         try:
             permit.check()
-            fd, stage_name = tempfile.mkstemp(prefix=".snippet-", dir=self._path.parent)
+            # A writer killed between staging and the rename leaves its stage behind;
+            # sweep the stages whose owning process has exited before adding one.
+            sweep_orphaned_stages(self._path.parent, ".snippet-", ".json.tmp")
+            fd, stage_name = tempfile.mkstemp(
+                prefix=stage_prefix(".snippet-"), suffix=".json.tmp", dir=self._path.parent
+            )
             stage = Path(stage_name)
             with os.fdopen(fd, "wb") as target:
                 target.write(payload)
@@ -206,6 +213,8 @@ class SqlSnippetStore:
             with permit.publication():
                 stage.replace(self._path)
                 stage = None
+                # Flush the directory entry so the new name survives a crash.
+                fsync_directory(self._path.parent)
         finally:
             if stage is not None:
                 with contextlib.suppress(OSError):

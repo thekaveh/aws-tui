@@ -7,9 +7,14 @@ the Textual default Button ships with heavy built-in CSS (ansi colors,
 labels overflow on narrow widths. Static + a small CSS class gives us
 predictable layout + clean theme adoption.
 
-Enter accepts (confirm), Esc cancels. The App-level priority bindings
-for arrows + enter are forwarded to ``action_confirm`` / ``action_cancel``
-from ``AwsTuiApp`` (see ``_forward_to_modal``).
+Enter commits the focused button and Esc cancels. ``AwsTuiApp`` binds Enter,
+Up, Down, Tab and Backspace at priority, so it routes those keys:
+``action_descend`` presses the focused ``ModalButton`` (the press arrives here
+as a ``Click``) or else calls ``action_commit_focused``; Tab and Shift+Tab call
+``focus_next`` / ``focus_previous``; Backspace cancels; and
+``AwsTuiApp._consumed_by_modal`` swallows a key that the modal has no handler
+for, such as Up and Down. Left, Right and Esc reach this screen's own bindings:
+``action_focus_prev`` / ``action_focus_next`` and ``action_cancel``.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from vmx import (
     NotificationSeverity,
 )
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.chrome.confirm_vm import ConfirmationVM, ConfirmRequest
 
@@ -109,7 +115,9 @@ class ConfirmModal(ModalScreen[bool]):
             # keys (``[connections."minio[v2]"]``). R24 caught
             # body_lines and path; the title was the asymmetric
             # holdout.
-            yield Static(self._request.title, classes="modal-title", markup=False)
+            # ``escape_controls`` on every value too: a crafted first target
+            # of a delete could move the cursor and rewrite the title.
+            yield Static(escape_controls(self._request.title), classes="modal-title", markup=False)
             # ``markup=False`` on every user-/path-controlled Static.
             # Real filenames and S3 keys legally contain ``[`` and
             # ``]`` (``releases[2025].tar.gz``, ``report[draft].pdf``,
@@ -122,10 +130,15 @@ class ConfirmModal(ModalScreen[bool]):
             # service messages with bracketed content (S3 error
             # quotations, ARNs, etc.) that we don't fully control.
             for path_entry in self._request.paths:
-                yield Static(path_entry.label, classes="modal-path-label", markup=False)
-                yield Static(path_entry.path, classes="modal-path-value", markup=False)
+                label = escape_controls(path_entry.label)
+                yield Static(label, classes="modal-path-label", markup=False)
+                path = escape_controls(path_entry.path)
+                yield Static(path, classes="modal-path-value", markup=False)
             for line in self._request.body_lines:
-                yield Static(line, classes="modal-body", markup=False)
+                # A body line may hold a line break on purpose: the rename
+                # confirmation shows the connection above the path.
+                body = escape_controls(line, keep_newlines=True)
+                yield Static(body, classes="modal-body", markup=False)
             footer_classes = "modal-footer -danger" if self._request.danger else "modal-footer"
             with Horizontal(classes=footer_classes):
                 yield _ModalButton(
@@ -166,9 +179,13 @@ class ConfirmModal(ModalScreen[bool]):
         Click, and Enter then presses it. Focus events during mount are ignored
         until focus lands on the logical default, which stays hidden. Once a
         choice is shown, the user is navigating, so focus is always followed.
+
+        Each button's focus event arrives late, from that button's own queue.
+        An event for a button that no longer has focus is stale and is ignored:
+        after two quick Tab keys it arrived after focus was back on Cancel.
         """
         widget = event.widget
-        if not isinstance(widget, _ModalButton):
+        if widget is not self.focused or not isinstance(widget, _ModalButton):
             return
         if not self._focus_visible and widget.button_id == self._focused_button_id:
             self._mount_focus_settled = True

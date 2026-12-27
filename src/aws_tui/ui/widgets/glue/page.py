@@ -10,7 +10,7 @@ from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widget import Widget
-from textual.widgets import OptionList
+from textual.widgets import DataTable, OptionList
 from vmx import Message, MessageHub
 
 from aws_tui.infra.keymap_store import KeymapStore
@@ -238,7 +238,9 @@ class GluePage(DeferredWorkerMixin, Widget):
         )
         await self._vm.select_view(selected)
         self._sync_view()
-        self._maybe_focus_active(reference)
+        # The first visit loads the view, and meanwhile the user can move the
+        # focus into it (a click, an opened picker). Keep that focus.
+        self._deferred_maybe_focus_active(reference)
 
     async def action_refresh_active(self) -> None:
         # Dispatch rather than await. This runs inside the App's message
@@ -543,7 +545,9 @@ class GluePage(DeferredWorkerMixin, Widget):
         focused = self.app.focused
         if not self._contains_focus(focused):
             return
-        if isinstance(focused, OptionList):
+        # A DataTable is a ScrollView: its scroll actions move the viewport, so
+        # an overflowing Iceberg metadata table needs its row cursor here.
+        if isinstance(focused, DataTable | OptionList):
             if delta < 0:
                 focused.action_cursor_up()
             else:

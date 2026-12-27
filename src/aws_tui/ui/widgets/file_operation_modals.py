@@ -12,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from aws_tui.domain.filesystem import ProviderError
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.file_names import require_entry_name
 
@@ -28,6 +29,8 @@ class _FileOperationModal(ModalScreen[str | None]):
         Binding("enter", "commit_focused", "Choose"),
         Binding("tab", "focus_next", show=False),
         Binding("shift+tab", "focus_prev", show=False),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
     ]
     DEFAULT_CSS = """
     _FileOperationModal { align: center middle; }
@@ -89,7 +92,7 @@ class FileNameModal(_FileOperationModal):
         with Vertical():
             yield Static(self._title, classes="modal-title", markup=False)
             with VerticalScroll(classes="file-name-location"):
-                yield Static(self._location, markup=False)
+                yield Static(escape_controls(self._location, keep_newlines=True), markup=False)
             yield Input(self._initial, id="file-name-input")
             yield Static("", id="file-name-error", markup=False)
             with Horizontal(classes="modal-footer"):
@@ -149,13 +152,17 @@ class MoveReviewModal(_FileOperationModal):
 
     def compose(self) -> ComposeResult:
         count = len(self._source_paths)
+        # A connection line keeps the line break between the connection and its
+        # path. In every other line a line feed shows as ``\n``.
         lines = [
             f"{count} {'item' if count == 1 else 'items'}",
-            f"Source connection: {self._source_identity}",
+            escape_controls(f"Source connection: {self._source_identity}", keep_newlines=True),
             "Source paths:",
-            *self._source_paths,
-            f"Destination connection: {self._destination_identity}",
-            f"Destination directory: {self._destination_path}",
+            *(escape_controls(path) for path in self._source_paths),
+            escape_controls(
+                f"Destination connection: {self._destination_identity}", keep_newlines=True
+            ),
+            escape_controls(f"Destination directory: {self._destination_path}"),
             "Conflict policy: ERROR — stop on conflict; never overwrite.",
         ]
         with Vertical():

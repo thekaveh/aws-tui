@@ -152,6 +152,10 @@ class HelpModal(ModalScreen[None]):
                 )
             yield Static(Text("press ? / Esc to close"), id="help-footer")
 
+    def action_close(self) -> None:
+        """Close the dialog. The App forwards Backspace here."""
+        self.dismiss()
+
     def action_move_up(self) -> None:
         self._scroll_body(-1)
 

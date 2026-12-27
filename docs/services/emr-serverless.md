@@ -42,9 +42,10 @@ continue through the six page slots in either direction.
 Independent pollers refresh applications, runs, and active-run detail, with a
 slower cadence when no run is active and terminal-state suppression for
 detail. Application discovery requests at most 50 records per page and fails
-closed above 100 pages or 1,000 applications. The retained bulk job-run helper
-also requests at most 50 rows per page and stops above 100 pages. `r` refreshes
-the focused surface.
+closed above 100 pages or 1,000 applications. The runs list loads 50 runs per
+page. Load more adds pages up to 1,000 runs. At that limit, the last row shows
+`Showing first N runs · safety limit` instead of Load more. `r` refreshes the
+focused surface.
 
 Applications refresh every 60 seconds. Runs refresh every 60 seconds while
 active, or every sixth tick when none are active. Selected nonterminal run
@@ -99,9 +100,13 @@ CloudWatch requires `enabled: true`. An omitted group uses
 
 For a custom prefix, discovery
 conservatively accepts only names starting with that literal prefix followed
-by the same complete application/run path. It does not guess an undocumented
-AWS prefix join convention or search unrelated runs. Missing groups/streams
-show **not created yet** and can be retried. Left/Right selects an exact stream.
+by the same complete application/run path. It first lists the streams under the
+prefix followed by this run's `/applications/{applicationId}/jobs/{jobRunId}/`
+path, so streams of other runs that share the prefix do not count against the
+200-stream limit. Only when that lists nothing does it list the bare prefix, and
+it still accepts only this run's path, never another run's streams. Missing
+groups/streams show **not created yet** and can be retried. Left/Right selects
+an exact stream.
 
 `f` edits the regex filter and `Shift+F` restores its defaults.
 
@@ -115,7 +120,8 @@ or choose **Show all**.
 Matching uses the timeout-capable `regex` engine in VERSION0 mode. Unicode case
 folding can differ from Python's standard regex engine, including scoped ASCII
 flags. Brace expressions can also use engine-specific syntax, such as fuzzy
-matching. Both engines must accept a pattern before it can be applied.
+matching. Only the `regex` module validates and matches patterns, so a pattern
+that Python's standard `re` module rejects can still apply.
 
 Enable
 **Match case** when exact character case matters. For CloudWatch,
@@ -137,7 +143,9 @@ newlines. **buffer capped** identifies discarded loaded data. Existing S3
 limits remain 100 MiB compressed, 5,000 matched lines, and five cached reads.
 
 `Ctrl+Alt+L` or the pane's **Start follow** control explicitly starts follow for
-CloudWatch. **Stop follow** remains available during a pending read. Follow
+CloudWatch. `Ctrl+Alt+L` needs a terminal that reports it; see
+[Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+The **Start follow** control works in every terminal. **Stop follow** remains available during a pending read. Follow
 waits two seconds after each completed read, with no overlapping polls. Each
 poll rereads the last 60 seconds of event time. Every 15th poll also rereads
 the last five minutes, for events that CloudWatch stores some time after their
@@ -177,6 +185,9 @@ Select a run from a Spark or Hive application. Press `U` (`Shift+U`) for
 **Open EMR dashboard**, or `Alt+U` for **Copy EMR dashboard link**.
 Both actions open the same review dialog, with the requested action focused.
 Help and the command palette show these actions and their configured shortcuts.
+On macOS, `Alt+U` needs the Option key to send Meta; see
+[Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+The command palette works in every terminal.
 They are remappable as `emr.dashboard.open` and `emr.dashboard.copy`.
 
 Review the connection, profile, region, application and run before delivery.
@@ -184,7 +195,8 @@ Leave **Attempt** blank for the latest attempt, or enter a positive whole number
 **Access system profile logs** starts off. Enable it explicitly when you need
 system profile logs for a Lake Formation-enabled job.
 
-Choose **Open** or **Copy** after review. Each accepted action requests a fresh
+Choose **Open** or **Copy** after review. `Enter` in **Attempt** runs the
+action that the dialog opened with. Each accepted action requests a fresh
 link for that exact run; repeated actions do not reuse a cached link.
 AWS links expire one hour after generation. Request another link after expiry.
 The [AWS dashboard API reference](https://docs.aws.amazon.com/emr-serverless/latest/APIReference/API_GetDashboardForJobRun.html)
@@ -193,8 +205,9 @@ describes live Spark/Tez interfaces and persistent interfaces for completed jobs
 **Open** sends a browser request. Its acknowledgement does not confirm that the
 page loaded or that AWS accepted the link. If browser dispatch is unavailable
 or fails, aws-tui requests clipboard delivery of that fresh link.
-**Copy** requests clipboard delivery directly. Check the clipboard feedback:
-a delivery request alone does not confirm a native copy or terminal acceptance.
+**Copy** requests clipboard delivery directly. After a clipboard delivery, the
+status line of the review shows the outcome: a confirmed native copy, a failed
+clipboard helper, or an OSC 52 write that the terminal can ignore.
 
 Close or Escape cancels pending retrieval. Changing source, region, application
 or run prevents pending delivery to the old target. Returning to the same run

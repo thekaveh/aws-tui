@@ -126,3 +126,51 @@ def test_format_keys(keys, expected):
 def test_scope_format():
     assert scope_label(frozenset(), "s3") == "Global"
     assert scope_label(frozenset({"s3", "athena"}), "athena") == "Athena"
+
+
+def test_mark_and_move_labels_say_the_mark_toggles():
+    """The palette and Help said "Extend selection up/down".
+
+    Shift+Up and Shift+Down toggle the mark on the row the cursor leaves, so
+    moving back over marked rows unmarks them; nothing extends.
+    """
+    labels = {spec.id: spec.label for spec in ACTION_SPECS}
+
+    assert labels["pane.mark_up"] == "Toggle mark and move up"
+    assert labels["pane.mark_down"] == "Toggle mark and move down"
+
+
+def _rendered_chips() -> list[tuple[str, str]]:
+    from aws_tui.vm.chrome.hint_legend_vm import (
+        _ACTION_LABELS,
+        _GLOBAL_ACTIONS,
+        _SERVICE_ACTIONS,
+    )
+
+    ids = {*_GLOBAL_ACTIONS, *(a for actions in _SERVICE_ACTIONS.values() for a in actions)}
+    ids.discard("app.command_palette")  # its chip opens the palette itself
+    return sorted((_ACTION_LABELS[a], a) for a in ids if a in _ACTION_LABELS)
+
+
+@pytest.mark.parametrize(("query", "action_id"), _rendered_chips())
+def test_the_palette_finds_every_action_by_its_commands_legend_chip(
+    query: str, action_id: str
+) -> None:
+    """The chips said run, stop, themes or switch app; the palette search found none of them."""
+    from vmx import NULL_DISPATCHER
+
+    from aws_tui.vm.chrome.command_palette_vm import CommandPaletteVM, PaletteEntry
+    from tests.helpers import new_hub
+
+    palette = CommandPaletteVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    palette.construct()
+    for spec in ACTION_SPECS:
+        entry = PaletteEntry(
+            id=spec.id, label=spec.label, category=spec.category, keywords=spec.keywords
+        )
+        palette.register_entry(entry, lambda: None)
+    palette.open_command.execute()
+    palette.filter_text = query
+
+    assert action_id in {row.id for row in palette.filtered_entries}
+    palette.dispose()

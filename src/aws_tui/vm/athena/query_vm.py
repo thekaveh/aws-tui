@@ -140,7 +140,6 @@ class AthenaQueryVM(IsolatedComponentVM):
         self._request_intent_key: str | None = None
         self._request_intent_token: str | None = None
         self._last_execution_available = self._execution_context_available()
-        self._client = client
         self._runner = runner or AthenaQueryRunner(
             client,
             policy,
@@ -718,7 +717,9 @@ class AthenaQueryVM(IsolatedComponentVM):
             )
             if not cancelled_with_reported_stop_failure:
                 return False
-            return snapshot.query_error is None and snapshot.results.execution_id is None
+            return snapshot.query_error is None and (
+                snapshot.results.execution_id is None or history_results
+            )
         if snapshot.state is QueryState.SUCCEEDED:
             return snapshot.query_error is None and (
                 history_results
@@ -1082,8 +1083,39 @@ class AthenaQueryVM(IsolatedComponentVM):
             if not self._can_interrupt():
                 return
             ref = self._execution_ref
-            if self._owns_active_query and ref is not None and not await self._try_stop(ref):
-                return
+            if self._owns_active_query and ref is not None:
+
+                def finished() -> bool:
+                    # The poll takes no lock, so it can apply the final detail
+                    # while the stop request is in flight.
+                    return (
+                        self._execution_ref == ref
+                        and not self._owns_active_query
+                        and self._state in _TERMINAL_QUERY_STATES
+                    )
+
+                stopped = await self._try_stop(ref, settled=finished)
+                if finished():
+                    # That final detail cleared any earlier stop error. The
+                    # finished query keeps its state and its results.
+                    return
+                if not stopped:
+                    return
+                if self._error_text is not None:
+                    # This stop landed, so the text of an earlier failed stop or
+                    # failed status read is stale. A RUNNING tick may have
+                    # returned the pane to IDLE already; a quick retry finds it
+                    # still in the error state. A held cleanup stop that fails
+                    # below reports a fresh error.
+                    self._error_text = None
+                    if self._pane_state in {
+                        PaneState.AUTH_REQUIRED,
+                        PaneState.FORBIDDEN,
+                        PaneState.UNREACHABLE,
+                        PaneState.ERROR,
+                    }:
+                        self._pane_state = PaneState.IDLE
+                    self._publish("pane_state", "error_text")
             self._forget_request_intent()
             self._lifecycle_transition = True
             self._generation += 1
@@ -1123,8 +1155,11 @@ class AthenaQueryVM(IsolatedComponentVM):
         ref: QueryExecutionRef,
         *,
         report_error: bool = True,
+        settled: Callable[[], bool] | None = None,
     ) -> bool:
-        stopped, _retryable = await self._stop_outcome(ref, report_error=report_error)
+        stopped, _retryable = await self._stop_outcome(
+            ref, report_error=report_error, settled=settled
+        )
         return stopped
 
     async def _stop_outcome(
@@ -1132,8 +1167,12 @@ class AthenaQueryVM(IsolatedComponentVM):
         ref: QueryExecutionRef,
         *,
         report_error: bool = True,
+        settled: Callable[[], bool] | None = None,
     ) -> tuple[bool, bool]:
         """Attempt the stop; report ``(stopped, worth_retrying)``.
+
+        A failure is not reported when ``settled()`` is true: the query ended
+        while the request was in flight, so there was nothing left to stop.
 
         Only a *permission* denial is permanent. The role either has
         ``athena:StopQueryExecution`` or it does not, and retrying it on every
@@ -1147,18 +1186,22 @@ class AthenaQueryVM(IsolatedComponentVM):
         there abandoned the stop permanently, leaving the query scanning, and
         billing, with nothing left to cancel it.
         """
+
+        def reportable() -> bool:
+            return report_error and (settled is None or not settled())
+
         try:
             await self._runner.stop(ref)
         except PermissionDeniedError as exc:
-            if report_error:
+            if reportable():
                 self._apply_provider_error(exc)
             return False, False
         except ProviderError as exc:
-            if report_error:
+            if reportable():
                 self._apply_provider_error(exc)
             return False, True
         except Exception as exc:
-            if report_error:
+            if reportable():
                 self._apply_unexpected_error("stop_query_execution", exc)
             return False, True
         return True, True

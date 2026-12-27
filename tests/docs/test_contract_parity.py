@@ -21,7 +21,6 @@ _MODELED_OPERATIONS = {
         "ListQueryExecutions",
         "GetQueryExecution",
         "BatchGetQueryExecution",
-        "GetQueryRuntimeStatistics",
         "StartQueryExecution",
         "StopQueryExecution",
         "GetQueryResults",
@@ -333,17 +332,28 @@ def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
         "2026-11-09 dependency maintenance pass",
     )
 
-    for name in (
+    # Read the pins from the table rows only: the prose also names tools that
+    # uv.lock does not hold, such as the workflows' `uv==0.13.4`.
+    table = "\n".join(line for line in ledger.splitlines() if line.startswith("|"))
+    table_pins = dict(re.findall(r"`([A-Za-z0-9._-]+)==([^`]+)`", table))
+    assert table_pins == {name: versions.get(name) for name in table_pins}
+    missing = {
         "aiobotocore",
         "aiofiles",
         "aioboto3",
         "anyio",
         "botocore",
         "duckdb",
+        "fonttools",
         "hatchling",
         "keyring",
+        "mypy",
+        "pip",
         "platformdirs",
+        "pre-commit",
         "pyarrow",
+        "pytest",
+        "pytest-asyncio",
         "reactivex",
         "regex",
         "rich",
@@ -354,8 +364,8 @@ def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
         "textual-dev",
         "tomli-w",
         "vmx",
-    ):
-        assert f"`{name}=={versions[name]}`" in ledger
+    } - table_pins.keys()
+    assert not missing, f"locked versions absent from the ledger table: {sorted(missing)}"
 
     build_requirement = project["build-system"]["requires"][0]
     assert f"`build-system.requires` constrained to `{build_requirement}`" in ledger
@@ -367,6 +377,49 @@ def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
     assert f"`{harness_image}`" in ledger
     assert _s3mock_image_from(_text("scripts/test-services/s3/docker-compose.yml")) == harness_image
     assert harness_image in _text("docs/cookbook.md")
+
+
+def test_sqlglot_range_is_capped_at_the_newest_fuzzed_release() -> None:
+    """The read-only check is fuzzed per sqlglot release, so the range stops at the newest one.
+
+    The ledger must name the declared range, so raising the cap cannot land without the
+    ledger change that records the fuzz comparison of the new release.
+    """
+    project = tomllib.loads(_text("pyproject.toml"))
+    (requirement,) = [
+        dependency
+        for dependency in project["project"]["dependencies"]
+        if dependency.startswith("sqlglot")
+    ]
+    assert requirement == "sqlglot>=30.23.0,<30.42"
+    section = re.sub(
+        r"\s+",
+        " ",
+        _numbered_section(
+            _text("docs/contract-ledger.md"),
+            "2026-11-09 dependency maintenance pass",
+        ),
+    )
+    assert f"`{requirement}`" in section
+    assert "newest fuzzed release, 30.41.0" in section
+
+
+def test_sqlglot_fuzz_comparison_is_runnable_from_the_ledger() -> None:
+    """The ledger requires a fuzz comparison before a sqlglot update, so it must name a tool."""
+    assert (ROOT / "scripts" / "sqlglot_fuzz.py").is_file()
+    section = re.sub(
+        r"\s+",
+        " ",
+        _numbered_section(
+            _text("docs/contract-ledger.md"),
+            "2026-11-09 dependency maintenance pass",
+        ),
+    )
+    command = (
+        ".venv/bin/python -P scripts/sqlglot_fuzz.py --control <scratch>/control"
+        " --candidate <scratch>/candidate --count 250000"
+    )
+    assert command in section
 
 
 def test_pre_commit_revisions_are_recorded_in_the_current_ledger_pass() -> None:

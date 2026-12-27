@@ -119,8 +119,9 @@ class S3ConnectionsVM(ComponentVM):
         self._ensure_writable()
         with self._config_store.transaction():
             current = self._config_store.load()
+            # Metadata only: the name check must not read other sources' secrets.
             if entry.name in current.connections or entry.name in {
-                c.name for c in self._resolver.list()
+                c.name for c in self._resolver.list_metadata()
             }:
                 raise ValueError(f"connection {entry.name!r} already exists")
             service = app_keychain_service(entry.name)
@@ -406,8 +407,8 @@ class S3ConnectionsVM(ComponentVM):
     def _ensure_credential_service_available(self, entry: ConnectionEntry, service: str) -> None:
         if self._writes_keychain(entry) and self._service_is_still_referenced(service):
             raise ConfigError(
-                "credential service is referenced by another connection; "
-                "use an unshared credential reference"
+                "another connection uses this keychain entry; "
+                "give this connection its own entry for credentials"
             )
 
     def _ensure_writable(self) -> None:

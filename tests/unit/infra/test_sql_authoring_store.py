@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import errno
 import importlib
-import importlib.util
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -13,9 +13,6 @@ import pytest
 
 
 def api():
-    assert importlib.util.find_spec("aws_tui.infra.sql_authoring_store") is not None, (
-        "Bounded local SQL file storage is not implemented"
-    )
     return importlib.import_module("aws_tui.infra.sql_authoring_store")
 
 
@@ -190,6 +187,25 @@ def test_new_target_created_during_save_is_never_overwritten(tmp_path, monkeypat
         m.SqlFileStore().write(path, "SELECT 1")
     assert path.read_text() == "external writer"
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("error_name", ["EPERM", "EOPNOTSUPP", "ENOTSUP"])
+def test_a_new_file_on_a_volume_without_hard_links_fails_with_the_cause(
+    tmp_path, monkeypatch, error_name
+):
+    """FAT and exFAT volumes refuse ``os.link``; the save names that cause, and publishes nothing."""
+    m = api()
+    refused = getattr(errno, error_name)
+
+    def no_hard_links(source, target, *args, **kwargs):
+        raise OSError(refused, os.strerror(refused))
+
+    monkeypatch.setattr(m.os, "link", no_hard_links)
+    path = tmp_path / "query.sql"
+    with pytest.raises(m.SqlStorageError, match="does not support hard links") as caught:
+        m.SqlFileStore().write(path, "SELECT 1")
+    assert caught.value.code == "no_hard_links"
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_stale_version_after_external_edit_does_not_overwrite(tmp_path):

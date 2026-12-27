@@ -21,7 +21,7 @@ from aws_tui.app import AwsTuiApp
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.brand_banner import _THEME_PALETTES, BrandBanner
 from aws_tui.vm.messages import ThemeChangedMessage
-from tests.helpers import wait_until
+from tests.helpers import drain_workers, wait_until
 from tests.integration.conftest import AppContextBuilder
 from tests.snapshot.apps.athena import AthenaPageApp
 
@@ -262,6 +262,58 @@ async def test_invalid_overlay_starts_with_packaged_carbon_fallback(
             assert ctx.initial_theme == "amber"
     finally:
         subscription.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variable", ["border", "foreground", "surface"])
+async def test_overlay_with_an_invalid_palette_value_starts_with_carbon_and_new_folder_opens(
+    app_context_factory: AppContextBuilder,
+    tmp_path: Path,
+    variable: str,
+) -> None:
+    """An overlay that gives a Textual palette name an invalid value is refused.
+
+    Textual parses a widget's ``DEFAULT_CSS`` only when the class first mounts,
+    and that CSS takes the overlay's value of a Textual palette name. The check
+    must cover that CSS too: otherwise the app starts with the overlay and exits
+    when the New folder dialog mounts.
+    """
+    from aws_tui.ui.widgets.file_operation_modals import FileNameModal
+
+    overlay = tmp_path / "theme.tcss"
+    overlay.write_text(f"${variable}: c26-not-a-colour;\n", encoding="utf-8")
+    store = ThemeStore(user_themes_dir=tmp_path / "themes", user_overlay=overlay)
+    ctx = app_context_factory(initial_theme="amber")
+    ctx.theme_store = store
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await wait_until(
+            lambda: (
+                (ctx.initial_theme == ThemeStore.DEFAULT_NAME)
+                and (
+                    app.stylesheet.source[app._THEME_SOURCE_KEY].content
+                    == store.load_builtin(ThemeStore.DEFAULT_NAME)
+                )
+            ),
+            what=f"the overlay with an invalid ${variable} to be refused at startup",
+        )
+        ctx.log_sink.flush()
+        events = [
+            json.loads(line)["event"]
+            for line in ctx.log_sink.path.read_text(encoding="utf-8").splitlines()
+        ]
+        assert events.count("app.theme.initial_failed") == 1
+        assert events.count("app.theme.fallback_applied") == 1
+
+        await drain_workers(app)
+        await pilot.press("n")
+        await wait_until(
+            lambda: isinstance(app.screen, FileNameModal),
+            what="n to open the New folder dialog",
+        )
+        assert app.return_code is None
+        assert app._crash_report is None
 
 
 @pytest.mark.asyncio

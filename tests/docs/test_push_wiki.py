@@ -443,7 +443,10 @@ def _git(repo: Path, *args: str, env=None):
     )
 
 
-def test_repeated_wiki_sync_is_byte_stable_and_creates_no_commit(tmp_path):
+def test_repeated_wiki_sync_is_byte_stable_and_creates_no_commit(tmp_path, monkeypatch):
+    # Isolate from the developer's global and system git config.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     from scripts.docs.push_wiki import _commit_if_changed
 
     src, dst = _wiki_trees(tmp_path)
@@ -483,7 +486,10 @@ def test_push_wiki_commits_with_default_identity_when_unset(tmp_path, monkeypatc
     assert log.stdout.strip()  # a commit exists
 
 
-def test_commit_if_changed_is_noop_when_clean(tmp_path):
+def test_commit_if_changed_is_noop_when_clean(tmp_path, monkeypatch):
+    # Isolate from the developer's global and system git config.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     from scripts.docs.push_wiki import _commit_if_changed
 
     repo = tmp_path / "repo"

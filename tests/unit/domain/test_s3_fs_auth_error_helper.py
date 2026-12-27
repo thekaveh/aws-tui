@@ -90,7 +90,7 @@ def test_auth_error_masks_credential_process_stderr() -> None:
     mapped = _auth_error(exc)
     assert isinstance(mapped, AuthRequiredError)
     msg = str(mapped)
-    assert "credential process failed" in msg
+    assert "could not get credentials; check credential_process" in msg
     assert "SECRET_TOKEN" not in msg
     assert "leaked" not in msg
     assert _AUTH_HINT in msg
@@ -146,7 +146,7 @@ async def test_s3_list_masks_credential_process_stderr() -> None:
         await fs.list(PathRef(()))
 
     msg = str(exc_info.value)
-    assert "credential process failed" in msg
+    assert "could not get credentials; check credential_process" in msg
     assert "SECRET_TOKEN" not in msg
     assert "leaked" not in msg
     assert _AUTH_HINT in msg

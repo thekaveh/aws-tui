@@ -1,10 +1,10 @@
 """TransfersVM — composite of :class:`TransferVM` instances.
 
 Subscribes to :class:`TransferProgressMessage` on the hub and updates the
-matching :class:`TransferVM`. Exposes derived totals (active_count,
-total_bytes_done/total) consumed by the retained status VM and transfers
-overlay. Publishes "transfers" on the hub and on its own
-:attr:`TransfersVM.on_property_changed`, which the overlay binds to.
+matching :class:`TransferVM`. ``active_count`` is read by the app and by
+``cancel_all``. Publishes "transfers" on the hub and on its own
+:attr:`TransfersVM.on_property_changed`, which the overlay binds to; the overlay
+reads each row's own model for its byte counts.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from aws_tui.vm.file_manager.transfer_vm import (
     TransferState,
     TransferVM,
 )
-from aws_tui.vm.messages import TransferProgressMessage
+from aws_tui.vm.messages import TransferCancelRequestedMessage, TransferProgressMessage
 
 if TYPE_CHECKING:
     from reactivex.abc import DisposableBase
@@ -70,6 +70,9 @@ class TransfersVM:
         # Per-VM Observable: the overlay binds here instead of filtering the
         # shared hub, which carries every message in the app.
         self._on_property_changed: ObserverSafeSubject[str] = ObserverSafeSubject[str]()
+        # Ids of finished transfers in the order they were seen to finish. The
+        # rows keep their registration order; the trim uses this order.
+        self._finish_order: dict[str, None] = {}
 
         self._subscription: DisposableBase = hub.messages.subscribe(on_next=self._on_message)
 
@@ -95,17 +98,6 @@ class TransfersVM:
     @property
     def active_count(self) -> int:
         return sum(1 for t in self._rows() if t.is_active or t.state == TransferState.PENDING)
-
-    @property
-    def total_bytes_done(self) -> int:
-        return sum(t.model.bytes_done for t in self._rows())
-
-    @property
-    def total_bytes_total(self) -> int | None:
-        totals = [t.model.bytes_total for t in self._rows()]
-        if any(t is None for t in totals):
-            return None
-        return sum(t for t in totals if t is not None)
 
     @property
     def cancel_all_command(self) -> RelayCommand:
@@ -207,6 +199,12 @@ class TransfersVM:
     def _on_message(self, msg: Message) -> None:
         if self._disposed:
             return
+        if isinstance(msg, TransferCancelRequestedMessage):
+            # TransferVM sets CANCELLED before it sends this. Record the finish
+            # now, or a transfer that finishes later can be trimmed first.
+            if self._trim_finished():
+                self._notify_transfers()
+            return
         if not isinstance(msg, TransferProgressMessage):
             return
         target = self._find(msg.transfer_id)
@@ -264,14 +262,26 @@ class TransfersVM:
                 return t
         return None
 
-    def _trim_finished(self) -> None:
-        excess = len(self.finished) - _MAX_FINISHED_TRANSFERS
+    def _trim_finished(self) -> bool:
+        """Record newly finished transfers; drop the earliest past the cap.
+
+        Return whether a transfer was dropped.
+        """
+        finished = {item.id: item for item in self._rows() if item.is_finished}
+        # Known ids keep their place; newly finished ids go to the end.
+        order = dict.fromkeys(item for item in self._finish_order if item in finished)
+        order.update(dict.fromkeys(finished))
+        self._finish_order = order
+        excess = len(finished) - _MAX_FINISHED_TRANSFERS
         if excess <= 0:
-            return
-        for transfer in [item for item in self._rows() if item.is_finished][:excess]:
+            return False
+        for transfer_id in list(order)[:excess]:
+            order.pop(transfer_id, None)
+            transfer = finished[transfer_id]
             if transfer in self._inner:
                 self._inner.remove(transfer)
             transfer.dispose()
+        return True
 
 
 def _infer_direction(source_label: str, destination_label: str) -> TransferDirection:

@@ -9,6 +9,7 @@ an OS-wide compare-and-swap guarantee against arbitrary external writers.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 import tempfile
@@ -25,7 +26,16 @@ from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 MAX_SQL_BYTES = 1_048_576
 StorageCode = Literal[
-    "path", "missing", "permission", "limit", "encoding", "exists", "changed", "cancelled", "io"
+    "path",
+    "missing",
+    "permission",
+    "limit",
+    "encoding",
+    "exists",
+    "changed",
+    "cancelled",
+    "no_hard_links",
+    "io",
 ]
 _MESSAGES: dict[StorageCode, str] = {
     "path": "Choose a regular local .sql file (symlinks are not supported)",
@@ -36,8 +46,11 @@ _MESSAGES: dict[StorageCode, str] = {
     "exists": "SQL file exists; confirm its replacement first",
     "changed": "SQL file changed; review and confirm its current version",
     "cancelled": "SQL file write cancelled before publication",
+    "no_hard_links": "Cannot create this new file safely here: this volume does not support hard links",
     "io": "SQL file could not be read or saved",
 }
+# ``os.link`` refuses on volumes without hard links (FAT, exFAT, some network mounts).
+_NO_HARD_LINK_ERRNOS = frozenset({errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP})
 _FILE_LOCK = threading.RLock()
 
 
@@ -234,7 +247,12 @@ class SqlFileStore:
                 with permit.publication():
                     if expected is None:
                         # Exclusive publication prevents an existence-check race.
-                        os.link(stage, path)
+                        try:
+                            os.link(stage, path)
+                        except OSError as error:
+                            if error.errno in _NO_HARD_LINK_ERRNOS:
+                                raise SqlStorageError("no_hard_links") from None
+                            raise
                         # Removing the staging hard link changes inode ctime;
                         # finish normal cleanup before capturing its version.
                         with contextlib.suppress(OSError):

@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, ubuntu-24.04, windows-latest]
+        os: [macos-15, ubuntu-24.04, windows-latest]
         python: ["3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,10 +145,8 @@ jobs:
         run: uv python install 3.11
       - name: sync
         run: uv sync --locked --python 3.12
-      # Surfaces every hook defined in .pre-commit-config.yaml:
-      # ruff, ruff-format, mypy, check-layers, end-of-file-fixer,
-      # trailing-whitespace, check-yaml, check-toml, mixed-line-ending,
-      # taplo-format, taplo-lint. Single source of truth — when a hook fails CI fails;
+      # Runs every hook in .pre-commit-config.yaml. Single source of truth —
+      # when a hook fails CI fails;
       # a contributor who skips ``pre-commit install`` or commits with
       # ``--no-verify`` is still gated. Previously CI ran ruff / ruff
       # format / mypy as dedicated steps AND again via this hook
@@ -228,6 +226,9 @@ jobs:
   lowest-supported-dependencies:
     name: lowest supported dependencies (py3.11)
     timeout-minutes: 20
+    # Opts in to the DuckDB floor test, which is skipped everywhere else.
+    env:
+      AWS_TUI_DUCKDB_FLOOR: "1"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -15,7 +15,15 @@ from textual.widgets import OptionList, Static
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.context_picker import ContextOption, ContextPicker
 from aws_tui.ui.widgets.overlay_option_list import OverlayOptionList, PickerOpenIntent
-from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 
 _OPTIONS = (
     ContextOption("primary", "primary"),
@@ -736,7 +744,12 @@ async def test_open_picker_tracks_pending_identity_when_options_are_reordered_or
         assert pilot.app.changes == ["primary"]
 
 
-@pytest.mark.parametrize("text", ["denied [/x] by policy", "role [bold]admin[/bold]", "plain"])
+_BRACKETED = ["[Draft] queries", "[_old]", "[$HOME]", "[WIP v2]", "C:\\data\\[raw]"]
+
+
+@pytest.mark.parametrize(
+    "text", ["denied [/x] by policy", "role [bold]admin[/bold]", "plain", *_BRACKETED]
+)
 def test_state_tooltip_renders_provider_text_literally(text: str) -> None:
     """Textual renders a string tooltip as markup, so an unescaped ``[/x]`` in
     provider error text raised MarkupError when the tooltip was shown."""
@@ -747,3 +760,68 @@ def test_state_tooltip_renders_provider_text_literally(text: str) -> None:
 
     assert isinstance(picker.tooltip, str)
     assert Content.from_markup(picker.tooltip).plain == text
+
+
+@pytest.mark.parametrize("label", ["role [bold]admin[/bold]", *_BRACKETED])
+def test_option_labels_render_literally(label: str) -> None:
+    """Textual reads a string option prompt as markup. ``rich.markup.escape`` escapes ``[``
+    only before a lowercase letter, ``#``, ``/`` or ``@``, so ``[Draft]`` and ``[_old]``
+    were read as tags and vanished from the list."""
+    from textual.content import Content
+
+    picker = ContextPicker(
+        "Database",
+        (ContextOption(label, "odd"), ContextOption("plain", "plain")),
+        selected="plain",
+        id="bracketed-picker",
+    )
+
+    prompts = [option.prompt for option in picker._build_options()]
+
+    assert all(isinstance(prompt, str) for prompt in prompts)
+    assert [Content.from_markup(str(prompt)).plain for prompt in prompts] == [label, "plain"]
+
+
+# Glue NameString admits DEL and C1 controls, and Athena NameString and
+# DatabaseString have no pattern, so a federated catalog can return ESC or a
+# line feed in a name.
+_CONTROL_OPTIONS = (
+    ContextOption(DATA_CONTROL_SEQUENCES, "sequences"),
+    ContextOption("lf\nFORGED", "line-feed"),
+    ContextOption("plain", "plain"),
+)
+
+
+@pytest.mark.asyncio
+async def test_closed_trigger_shows_control_characters_in_the_label_as_escapes() -> None:
+    """The trigger showed the selected label as written, so ESC and an 8-bit CSI
+    reached the terminal and a line feed drew a second row."""
+    picker = ContextPicker("Database", _CONTROL_OPTIONS, selected="sequences", id="ctl-picker")
+    async with PickerHost(picker).run_test(size=(120, 24)) as pilot:
+        value = picker.query_one(".context-picker-value", Static)
+        await wait_until(
+            lambda: DATA_CONTROL_SEQUENCES_SHOWN in str(value.render()), what="escaped trigger"
+        )
+        assert_no_data_control_sequences(terminal_frame(pilot.app))
+
+        picker.set_options(_CONTROL_OPTIONS, selected="line-feed")
+        await wait_until(lambda: "FORGED" in str(value.render()), what="line-feed trigger")
+        assert str(value.render()) == "lf\\nFORGED"
+
+
+@pytest.mark.asyncio
+async def test_open_dropdown_shows_control_characters_in_labels_as_escapes() -> None:
+    """The dropdown showed each label as written, so ESC and an 8-bit CSI reached
+    the terminal and a label with a line feed took two rows."""
+    picker = ContextPicker("Database", _CONTROL_OPTIONS, selected="plain", id="ctl-picker")
+    async with PickerHost(picker).run_test(size=(120, 24)) as pilot:
+        await focus_and_settle(picker)
+        await pilot.press("enter")
+        option_list = picker.query_one(OptionList)
+        await wait_until(lambda: picker.is_open and option_list.has_focus, what="dropdown open")
+        frame = terminal_frame(pilot.app)
+
+        assert_no_data_control_sequences(frame)
+        assert DATA_CONTROL_SEQUENCES_SHOWN in frame
+        assert "lf\\nFORGED" in frame, "the line-feed label took more than one row"
+        assert option_list.virtual_size.height == len(_CONTROL_OPTIONS)

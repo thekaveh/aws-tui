@@ -1481,6 +1481,15 @@ def test_map_glue_error_uses_canonical_provider_errors(
     assert isinstance(mapped, expected_type)
 
 
+@pytest.mark.parametrize("region", ["us_east_1", "eu-west-1 "])
+def test_map_glue_error_reports_an_invalid_configured_region(region: str) -> None:
+    """Botocore raises this when it builds the client, before any Glue request."""
+    mapped = map_glue_error(botocore.exceptions.InvalidRegionError(region_name=region))
+
+    assert isinstance(mapped, ValidationError)
+    assert str(mapped) == "the configured AWS region is not valid"
+
+
 def test_map_glue_error_redacts_visible_messages() -> None:
     mapped = map_glue_error(
         _client_error(

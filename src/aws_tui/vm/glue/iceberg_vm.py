@@ -89,6 +89,9 @@ _VIEWS: tuple[IcebergView, ...] = (
 )
 _VIEW_SET = frozenset(_VIEWS)
 
+# A read stops before the provider when the view cannot show its plan in full.
+_PLAN_REFUSED_TEXT = "Not read: plan not visible"
+
 
 _ROW_TYPES: dict[IcebergView, type[IcebergRow]] = {
     "snapshots": IcebergSnapshot,
@@ -309,6 +312,9 @@ class GlueIcebergVM(IsolatedComponentVM):
         self._plan_lease: object | None = None
         self._plan_required = False
         self._requests: dict[IcebergView, _MetadataRequest] = {}
+        # Views whose last read stopped because its plan was not shown. The pane
+        # settles at its baseline, so its state alone looks like an empty result.
+        self._refused_views: set[IcebergView] = set()
         self._panes: dict[IcebergView, _MetadataPane] = {
             view: self._new_pane(view) for view in _VIEWS
         }
@@ -368,6 +374,19 @@ class GlueIcebergVM(IsolatedComponentVM):
     @property
     def error_text(self) -> str | None:
         return self._panes[self._active_view].error_text
+
+    @property
+    def plan_refused(self) -> bool:
+        """True when the active view's last read stopped because its plan was not shown."""
+        return self._active_view in self._refused_views
+
+    @property
+    def plan_refused_text(self) -> str | None:
+        return _PLAN_REFUSED_TEXT if self.plan_refused else None
+
+    def plan_refused_for(self, view: IcebergView) -> bool:
+        self._pane(view)  # rejects an unknown view, as the other *_for readers do
+        return view in self._refused_views
 
     @property
     def items(self) -> tuple[IcebergRow, ...]:
@@ -566,26 +585,6 @@ class GlueIcebergVM(IsolatedComponentVM):
         self._cancel_metadata_tasks()
         self._preview.bind(None, profile=self._aws_profile, region="")
 
-    async def clear_table_and_drain(self) -> None:
-        """Invalidate metadata and durably drain provider work."""
-        if not self._is_disposed() and not self._shutdown_started:
-            self._binding_mutation_epoch += 1
-            binding_mutation_epoch = self._binding_mutation_epoch
-        else:
-            binding_mutation_epoch = None
-        async with self._drain_lock:
-            if self._shutdown_complete:
-                return
-            if (
-                binding_mutation_epoch is not None
-                and binding_mutation_epoch == self._binding_mutation_epoch
-                and not self._is_disposed()
-                and not self._shutdown_started
-            ):
-                self._invalidate_binding()
-            await self._cancel_and_drain_metadata_tasks()
-            await self._preview.cancel()
-
     async def cancel_metadata_loads_and_drain_silently(self) -> None:
         """Supersede provider loads without changing or publishing the binding."""
         has_drain_lease = not self._is_disposed() and not self._shutdown_started
@@ -783,6 +782,7 @@ class GlueIcebergVM(IsolatedComponentVM):
         if not self._metadata_load_is_admitted():
             return False
         resource = self._panes[view].resource
+        self._refused_views.discard(view)
         request = _MetadataRequest(
             table_ref=table_ref,
             binding_generation=self._binding_generation,
@@ -840,7 +840,9 @@ class GlueIcebergVM(IsolatedComponentVM):
                 if not self._request_is_current(view, request):
                     raise asyncio.CancelledError
             if presented is not True or not self._plan_owner_is_current(request):
-                # Refused before any provider call: settle at the baseline.
+                # Refused before any provider call: settle at the baseline, and
+                # keep the refusal so the view can tell it from an empty result.
+                self._refused_views.add(view)
                 self._panes[view].resource.cancel()
                 raise asyncio.CancelledError
             rows = await self._loader(view)(table_ref)
@@ -921,6 +923,7 @@ class GlueIcebergVM(IsolatedComponentVM):
         AsyncResourceVM has no reset: cancel would restore the old table's
         rows. Retirement disposes the old resource, which cancels its read.
         """
+        self._refused_views.clear()
         for view, pane in list(self._panes.items()):
             if not self._is_disposed() and pane.resource.state.status is AsyncResourceStatus.IDLE:
                 pane.visible_count = 0
@@ -1062,6 +1065,7 @@ class GlueIcebergVM(IsolatedComponentVM):
             "items",
             "state",
             "error_text",
+            "plan_refused",
             "has_more",
             "coverage",
             "fetched_count",

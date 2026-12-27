@@ -7,9 +7,21 @@ import threading
 import pytest
 from textual.worker import get_current_worker
 
+from aws_tui.domain.local_fs import LocalFS
+from aws_tui.domain.transfer_history import TransferHistoryDescriptor
+from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.widgets.transfer_history_modal import record_details
 from aws_tui.ui.widgets.transfers_overlay import TransfersOverlay
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import drain_workers, local_transfer_filename, wait_until
+from aws_tui.vm.credential_recovery import connection_history_identity
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    local_transfer_filename,
+    wait_until,
+)
 from tests.transfer_history_helpers import NAME, history_app
 
 
@@ -109,6 +121,77 @@ async def test_history_details_are_literal_and_clear_requires_confirmation(tmp_p
         assert all(worker.group == "transfer-history-operation" for _, worker in calls)
         assert (source / NAME).exists()
         assert not list(destination.iterdir())
+
+
+async def test_history_rows_show_control_sequences_as_escapes(tmp_path):
+    """ESC and 8-bit CSI in a recorded source reached the terminal in the history list.
+
+    The details show the same escapes. Copying them takes the raw value (see the copy test below).
+    """
+    from textual.widgets import OptionList
+
+    app, _, _, _, _ = history_app(tmp_path, seeded=False)
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    source_uri = f"/{DATA_CONTROL_SEQUENCES}"
+    descriptor = TransferHistoryDescriptor("delete", identity, None, source_uri, None, 7)
+    app.app_ctx.transfer_journal.begin(
+        source_uri=source_uri, destination_uri="", bytes_total=7, descriptor=descriptor
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = await open_history(app, pilot)
+        choices = screen.query_one(OptionList)
+        await wait_until(lambda: choices.option_count == 1, what="history row listed")
+        shown = "".join(
+            segment.text for y in range(choices.size.height) for segment in choices.render_line(y)
+        )
+
+        assert_no_data_control_sequences(shown)
+        assert DATA_CONTROL_SEQUENCES_SHOWN in shown
+        details = screen.query_one("#transfer-history-details").text
+        assert_no_data_control_sequences(details)
+        assert escape_controls(source_uri) in details
+
+
+async def test_copy_details_copies_the_raw_value_not_the_escaped_display(tmp_path):
+    app, _, _, _, _ = history_app(tmp_path, seeded=False)
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    source_uri = f"/{DATA_CONTROL_SEQUENCES}"
+    descriptor = TransferHistoryDescriptor("delete", identity, None, source_uri, None, 7)
+    app.app_ctx.transfer_journal.begin(
+        source_uri=source_uri, destination_uri="", bytes_total=7, descriptor=descriptor
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = await open_history(app, pilot)
+        await wait_until(lambda: modal.selected_record is not None, what="history record selected")
+        raw = record_details(modal.selected_record)
+        assert source_uri in raw
+        assert escape_controls(source_uri) in modal.query_one("#transfer-history-details").text
+        await pilot.click("#history-copy-details")
+        await drain_workers(app)
+        assert app.app_ctx.clipboard_vm._clipboard.writes == [raw]
+
+
+async def test_retry_endpoints_show_control_sequences_as_escapes(tmp_path):
+    from datetime import UTC, datetime
+
+    from textual.app import App
+    from textual.widgets import TextArea
+
+    from aws_tui.domain.filesystem import EntryKind, FileEntry
+    from aws_tui.ui.widgets.transfer_history_modal import RetryConflictModal
+    from aws_tui.vm.file_manager.transfer_history_vm import RetryPlan
+
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    source_uri = f"/{DATA_CONTROL_SEQUENCES}"
+    entry = FileEntry("a.txt", EntryKind.FILE, 7, datetime(2026, 1, 1, tzinfo=UTC))
+    plan = RetryPlan("record", identity, identity, source_uri, "/dst", entry, None)
+    app = App()
+    async with app.run_test(size=(120, 40)):
+        modal = RetryConflictModal(plan)
+        await app.push_screen(modal)
+        endpoints = modal.query_one("#retry-endpoints", TextArea).text
+        assert_no_data_control_sequences(endpoints)
+        assert escape_controls(source_uri) in endpoints
 
 
 async def open_history(app, pilot, *, recovery=False):
@@ -335,6 +418,67 @@ async def test_load_and_clear_errors_are_safe_and_details_copy_losslessly(tmp_pa
         assert "seeded-secret-NEVER-SHOW" not in app.export_screenshot()
 
 
+@pytest.mark.parametrize(
+    ("mechanism", "expected"),
+    [
+        ("fixture-helper", "Details not copied to the system clipboard: the helper failed."),
+        ("none", "Details sent via OSC 52 only; your terminal may ignore it."),
+    ],
+    ids=["helper-failed", "terminal-only"],
+)
+async def test_copy_details_outcome_shows_in_the_history_status_line(tmp_path, mechanism, expected):
+    """The outcome toast is on the base screen, under this dialog, so the dialog says it itself."""
+    from aws_tui.infra.clipboard import InMemoryClipboard
+
+    app, _, _, _, _ = history_app(tmp_path)
+    clipboard = InMemoryClipboard(ok=False, mechanism=mechanism, error_type="OSError")
+    app.app_ctx.clipboard_vm._clipboard = clipboard
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = await open_history(app, pilot)
+        text = modal.query_one("#transfer-history-details").text
+        status = modal.query_one("#history-status")
+        await pilot.click("#history-copy-details")
+        await wait_until(
+            lambda: str(status.content).split("\n")[0] == expected, what="dialog copy outcome"
+        )
+        assert clipboard.last == text
+        assert NAME not in str(status.content)
+        assert app.screen is modal
+        await pilot.press("h")
+        await wait_until(
+            lambda: str(status.content).startswith("History: "), what="feedback cleared"
+        )
+
+
+async def test_copy_details_keeps_the_details_scroll_position_and_selection(tmp_path):
+    """Showing the copy outcome reloaded the whole list and the details text.
+
+    The details went back to the top and lost their selection, so the user lost the place
+    they had just copied from.
+    """
+    from textual.widgets.text_area import Selection
+
+    from tests.helpers import wait_for_queued_callbacks
+
+    app, _, _, _, _ = history_app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = await open_history(app, pilot)
+        details = modal.query_one("#transfer-history-details")
+        status = modal.query_one("#history-status")
+        end = details.document.end
+        details.selection = Selection((end[0] - 1, 0), end)
+        await wait_until(lambda: details.scroll_y > 0, what="details scrolled to the end")
+        scroll_y, selection = details.scroll_y, details.selection
+        await pilot.click("#history-copy-details")
+        await wait_until(
+            lambda: str(status.content).startswith("Details copied"), what="dialog copy outcome"
+        )
+        await wait_for_queued_callbacks(details)
+
+        assert details.selection == selection
+        assert details.scroll_y == scroll_y
+
+
 async def ordinary_copy(app, pilot, source, destination):
     from aws_tui.domain.local_fs import LocalFS
     from aws_tui.vm.credential_recovery import connection_history_identity
@@ -511,6 +655,43 @@ async def test_terminal_save_error_preserves_completed_copy_and_safe_separate_wa
             for toast in ctx.root_vm.chrome.toast_stack.toasts
         )
         assert "seeded-secret-NEVER-SHOW" not in app.export_screenshot()
+
+
+async def test_the_history_save_warning_does_not_hide_the_history_status(tmp_path, monkeypatch):
+    """The save warning replaced the status line, so the record count and load errors never showed again."""
+    app, _, source, destination, _ = history_app(tmp_path, seeded=False)
+    ctx = app.app_ctx
+    store = ctx.transfer_journal.history_store
+    real_save = store.save
+
+    def fail_save(record):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "save", fail_save)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await ordinary_copy(app, pilot, source, destination)
+        await drain_workers(app)
+        monkeypatch.setattr(store, "save", real_save)
+        modal = await open_history(app, pilot)
+        status = modal.query_one("#history-status")
+        await wait_until(
+            lambda: (
+                str(status.content).splitlines()
+                == ["History: 1 record(s)", "Transfer history could not be saved."]
+            ),
+            what="record count and save warning on separate lines",
+        )
+        await pilot.click("#history-clear")
+        await wait_until(
+            lambda: type(app.screen).__name__ == "ConfirmModal", what="clear confirmation"
+        )
+        await pilot.press("right", "enter")
+        await drain_workers(app)
+        await wait_until(
+            lambda: str(status.content) == "History: no records",
+            what="warning ended by a full Clear",
+        )
+        assert ctx.transfer_history_vm.runtime.error_text is None
 
 
 @pytest.mark.parametrize("status", ["cancelled", "failed"])
@@ -742,6 +923,50 @@ async def test_clear_disk_started_before_modal_close_is_drained_by_shutdown(tmp_
         assert (source / NAME).read_bytes() == b"payload"
         assert not list(destination.iterdir())
         assert app._shutdown_errors == ()
+
+
+async def test_a_failed_endpoint_lookup_under_cancellation_does_not_report_a_lost_record(
+    tmp_path, monkeypatch
+):
+    """A cancelled recovery endpoint lookup that then failed set the history save warning.
+
+    The lookup writes no record, but "Transfer history could not be saved." stayed until a full
+    Clear history.
+    """
+    import asyncio
+
+    from aws_tui.composition import build_app_context
+    from aws_tui.domain.local_fs import LocalFS
+    from aws_tui.vm.credential_recovery import connection_history_identity
+
+    ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
+    vm = ctx.transfer_history_vm
+    started, release = threading.Event(), threading.Event()
+
+    def failing_provider():
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    monkeypatch.setattr(ctx.registry.get("s3"), "build_local_provider", failing_provider)
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    lookup = asyncio.create_task(vm._resolve_endpoint(identity))
+    try:
+        await asyncio.to_thread(started.wait, 5)
+        lookup.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await lookup
+
+        assert vm.runtime.error_text is None
+    finally:
+        release.set()
+        await vm.shutdown()
+        ctx.table_clipboard_vm.dispose()
+        ctx.focus_coordinator.dispose()
+        ctx.root_vm.dispose()
+        # The context's sink captures the aws_tui logger until it is closed.
+        ctx.log_sink.close()
 
 
 async def test_active_overlay_history_preserves_copy_then_cancel_chip_stops_it(

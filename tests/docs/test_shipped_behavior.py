@@ -204,6 +204,9 @@ def test_current_contract_ledger_discloses_exact_pinned_private_adapters() -> No
         "`_bindings`",
         "`_pre_process`",
         "`_handle_exception`",
+        # Textual prints its fatal-error traceback with frame locals and without
+        # redaction; the app replaces that exit output.
+        "`_fatal_error`",
         "`Screen._clear_tooltip`",
         # The bracketed-paste guard subclasses Textual's private input parser
         # and rebinds the name each driver builds it from; a private surface
@@ -211,6 +214,12 @@ def test_current_contract_ledger_discloses_exact_pinned_private_adapters() -> No
         "`_xterm_parser.XTermParser`",
         "`Screen._update_auto_focus`",
         "`DataTable._on_idle`",
+        # Theme validation reads each loaded widget class's DEFAULT_CSS before
+        # it mounts, on a stand-in that carries only ``_node_bases``.
+        "`DOMNode._get_default_css`",
+        "`DOMNode._css_bases`",
+        # The paste guard's default clock is Textual's private parser clock.
+        "`textual._time.get_time`",
     ):
         assert private_name in ledger
 

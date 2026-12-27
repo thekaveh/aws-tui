@@ -158,7 +158,7 @@ _TRANSPORT_EXCEPTIONS = AWS_TRANSPORT_EXCEPTIONS
 def map_glue_error(exc: BaseException) -> ProviderError | None:
     """Map botocore and Glue wire failures to the provider error taxonomy."""
     if isinstance(exc, AWS_CREDENTIAL_EXCEPTIONS):
-        return AuthRequiredError("AWS credentials unavailable")
+        return AuthRequiredError("no usable AWS credentials")
     if isinstance(exc, _TRANSPORT_EXCEPTIONS):
         return ProviderUnreachableError("Glue endpoint unavailable")
     if isinstance(exc, botocore.exceptions.ClientError):
@@ -170,6 +170,9 @@ def map_glue_error(exc: BaseException) -> ProviderError | None:
         )
     if isinstance(exc, botocore.exceptions.ParamValidationError):
         return ValidationError("invalid Glue request")
+    if isinstance(exc, botocore.exceptions.InvalidRegionError):
+        # Raised while the client is built, before any Glue request.
+        return ValidationError("the configured AWS region is not valid")
     if isinstance(exc, botocore.exceptions.BotoCoreError):
         return ProviderError("Glue request failed")
     if isinstance(exc, _GlueResponseError):
@@ -238,7 +241,7 @@ def _glue_error_message(code: str) -> str:
     if code in _ACCESS_DENIED_CODES:
         return "Glue access denied"
     if code in AWS_AUTH_ERROR_CODES:
-        return "AWS credentials unavailable"
+        return "no usable AWS credentials"
     if code in _NOT_FOUND_CODES:
         return "Glue resource not found"
     if code in _THROTTLED_CODES:
@@ -952,7 +955,7 @@ def _column_statistics_error(response: object) -> ProviderError | None:
     so one uncomputed or Lake-Formation-denied column discarded every other
     column's statistics *and* every remaining batch. The caller now keeps what
     succeeded and raises only when nothing did, matching the degrade-to-warning
-    shape ``_get_crawler_detail`` already uses for partial failures.
+    shape ``_get_crawler_operation`` already uses for partial failures.
     """
     errors = _response_items(response, "Errors")
     if not errors:

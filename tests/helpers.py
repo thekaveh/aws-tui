@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from vmx import Message, MessageHub
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
     from reactivex import Observable
     from textual.app import App
@@ -47,12 +47,47 @@ HOST_AWS_ENVIRONMENT_VARIABLES = (
     "AWS_CONTAINER_AUTHORIZATION_TOKEN",
     "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
     "AWS_CREDENTIAL_FILE",
+    "AWS_CA_BUNDLE",
+    "REQUESTS_CA_BUNDLE",
+    "AWS_ENDPOINT_URL",
+    "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS",
+    "AWS_USE_FIPS_ENDPOINT",
+    "AWS_USE_DUALSTACK_ENDPOINT",
+    "AWS_MAX_ATTEMPTS",
+    "AWS_RETRY_MODE",
 )
 """Host AWS variables that ``tests/conftest.py`` removes before every test.
 
-Credentials, profile and region all change what the app resolves, so a test
-that passes on one developer's machine could fail on another's.
+Credentials, profile, region, endpoints, retries and the TLS trust store all
+change what the app resolves, so a test that passes on one developer's
+machine could fail on another's. botocore reads ``REQUESTS_CA_BUNDLE`` when
+``AWS_CA_BUNDLE`` is not set.
 """
+
+HOST_AWS_ENVIRONMENT_PREFIXES = ("AWS_ENDPOINT_URL_",)
+"""Prefixes of host AWS variables that ``tests/conftest.py`` also removes,
+such as the service endpoint ``AWS_ENDPOINT_URL_S3``.
+"""
+
+HOST_APP_ENVIRONMENT_VARIABLES = (
+    "AWS_TUI_DEMO",
+    "AWS_TUI_TRANSFER_LINGER",
+)
+"""Host aws-tui variables that ``tests/conftest.py`` removes.
+
+``AWS_TUI_DEMO`` starts every launch in demo mode. The transfers overlay reads
+``AWS_TUI_TRANSFER_LINGER`` once, when it is imported, so the conftest removes
+both names when it loads and again before every test.
+"""
+
+
+def host_aws_environment(environ: Mapping[str, str]) -> set[str]:
+    """Return the names in *environ* that ``tests/conftest.py`` removes before every test."""
+    return {
+        name
+        for name in environ
+        if name in HOST_AWS_ENVIRONMENT_VARIABLES or name.startswith(HOST_AWS_ENVIRONMENT_PREFIXES)
+    }
 
 
 def new_hub() -> MessageHub[Message]:
@@ -221,6 +256,22 @@ async def wait_for_queued_callbacks(
     await asyncio.wait_for(widget.wait_for_refresh(), timeout=timeout)
 
 
+async def settled_screenshot(app: Any, *, timeout: float = EVENT_TIMEOUT_SECONDS) -> str:
+    """Return a screenshot once two frames, one screen refresh apart, are the same.
+
+    A counted ``pilot.pause()`` is not a wait: under load a dialog's controls can still
+    be mounting when the screenshot is taken, and the frame differs from the golden.
+    """
+    previous = app.export_screenshot()
+    for _ in range(100):
+        await asyncio.wait_for(app.screen.wait_for_refresh(), timeout=timeout)
+        current = app.export_screenshot()
+        if current == previous:
+            return str(current)
+        previous = current
+    raise AssertionError("the screen never rendered the same frame twice")
+
+
 async def focus_and_settle(
     widget: Widget,
     *,
@@ -343,6 +394,30 @@ def capture_ui(app: Any, label: str) -> None:
         (output / f"full-app-{label}-{app.size.width}x{app.size.height}.svg").write_text(
             app.export_screenshot(), encoding="utf-8"
         )
+
+
+DATA_CONTROL_SEQUENCES = "a\x1b]8;;x\x1b\\b\x1b[31mc\x9bd"
+"""Data that carries an OSC 8 hyperlink, an SGR colour and an 8-bit CSI."""
+
+DATA_CONTROL_SEQUENCES_SHOWN = r"a\x1b]8;;x\x1b\b\x1b[31mc\x9bd"
+"""How a widget shows :data:`DATA_CONTROL_SEQUENCES`: each control as an escape."""
+
+
+def terminal_frame(app: Any) -> str:
+    """Return the full frame of the active screen as the driver would write it.
+
+    A widget's ``render()`` is not enough: Textual removes only a few control
+    characters on the way to the terminal, so the frame is where a control
+    character in data shows up.
+    """
+    return str(app.screen._compositor.render_full_update().render_segments(app.console))
+
+
+def assert_no_data_control_sequences(frame: str) -> None:
+    """Fail when ``frame`` passes a control sequence of :data:`DATA_CONTROL_SEQUENCES`."""
+    assert "\x1b]8;;x" not in frame, "raw OSC 8 hyperlink reached the terminal"
+    assert "\x1b[31mc" not in frame, "raw SGR sequence reached the terminal"
+    assert "\x9b" not in frame, "raw 8-bit CSI reached the terminal"
 
 
 def temporary_directory(prefix: str) -> Path:

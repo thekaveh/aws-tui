@@ -561,6 +561,54 @@ async def test_set_content_cancels_prior_setup_task_on_swap() -> None:
     host.dispose()
 
 
+@pytest.mark.parametrize("fence", ["ownership", "input"])
+async def test_a_rejected_swap_restarts_the_setup_it_interrupted(fence: str) -> None:
+    """The kept page's setup was cancelled by the drain and never restarted.
+
+    The page then stayed in LOADING until a manual refresh.
+    """
+    release = asyncio.Event()
+    started: list[int] = []
+    finished = asyncio.Event()
+
+    class _SlowSetupVM:
+        def __init__(self) -> None:
+            self.status = ConstructionStatus.DESTRUCTED
+
+        def construct(self) -> None:
+            self.status = ConstructionStatus.CONSTRUCTED
+
+        async def setup(self) -> None:
+            started.append(len(started) + 1)
+            await release.wait()
+            finished.set()
+
+        def dispose(self) -> None:
+            self.status = ConstructionStatus.DISPOSED
+
+    host = _build()
+    kept = _SlowSetupVM()
+    await host.set_content(cast("ComponentVM", kept), service_id="athena")
+    await asyncio.sleep(0)
+    assert started == [1]
+    candidate = _component()
+    rejected = await host.set_content(
+        candidate,
+        service_id="glue",
+        ownership_is_current=(lambda: False) if fence == "ownership" else None,
+        claim_input=(lambda: False) if fence == "input" else None,
+    )
+
+    assert rejected is False
+    assert host.current is kept
+    await asyncio.sleep(0)
+    assert started == [1, 2], "the interrupted setup runs again"
+    release.set()
+    await asyncio.wait_for(finished.wait(), timeout=EVENT_TIMEOUT_SECONDS)
+    candidate.dispose()
+    host.dispose()
+
+
 async def test_set_content_immediate_swap_drains_unstarted_setup_without_cancelling_caller() -> (
     None
 ):
@@ -842,12 +890,11 @@ def test_initial_state() -> None:
 
 
 async def test_destruct_tolerates_a_hosted_vm_without_destruct() -> None:
-    """Only ``DualPaneVM`` implements ``destruct``.
+    """A hosted object without ``destruct`` does not abort the cascade.
 
-    The EMR, Glue and Athena page VMs expose construct/setup/shutdown/dispose
-    and no ``destruct``, so calling it unconditionally raised ``AttributeError``
-    for three of the four hosted services — aborting the ``RootVM.destruct``
-    cascade mid-way and leaving later children un-destructed.
+    All shipped page VMs inherit ``destruct`` from ComponentVM, but ``set_content``
+    accepts any object; one lacking ``destruct`` must not raise ``AttributeError``
+    and leave later ``RootVM.destruct`` children un-destructed.
     """
 
     class _NoDestructVM:

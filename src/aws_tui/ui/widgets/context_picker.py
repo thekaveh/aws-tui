@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import ClassVar
 
-from rich.markup import escape as escape_markup
+from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
@@ -17,6 +17,8 @@ from textual.widget import Widget
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.markup import escape_markup
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.ui.widgets.overlay_option_list import (
     OverlayOptionList,
@@ -269,6 +271,9 @@ class ContextPicker(Widget, can_focus=True):
             self.open()
 
     def action_close(self) -> None:
+        if not self.is_open:
+            # Nothing to close: let Esc reach the page, so it can stop a running Athena query.
+            raise SkipAction()
         self.close()
 
     def focus_on_click(self) -> bool:
@@ -384,7 +389,10 @@ class ContextPicker(Widget, can_focus=True):
             (option for option in self._options if option.value == self._value),
             None,
         )
-        return selected.label if selected is not None else f"(Select {self._label.lower()})"
+        if selected is None:
+            return f"(Select {self._label.lower()})"
+        # A provider name can hold ESC, a C1 control or a line feed.
+        return escape_controls(selected.label)
 
     def _build_options(self) -> tuple[Option, ...]:
         if self._loading:
@@ -394,7 +402,8 @@ class ContextPicker(Widget, can_focus=True):
         if not self._options:
             return (Option("No options available", disabled=True),)
         return tuple(
-            Option(escape_markup(option.label), id=option.value) for option in self._options
+            Option(escape_markup(escape_controls(option.label)), id=option.value)
+            for option in self._options
         )
 
 

@@ -377,7 +377,7 @@ async def test_delete_repeated_cancellation_drains_pending_settlement_and_final_
     )
     disk_entered, release_disk = threading.Event(), threading.Event()
     real_delete = dual.left.provider.delete
-    real_terminal, real_refresh = journal.mark_terminal, dual.left.refresh
+    real_terminal, real_refresh = journal.mark_terminal, dual.left.refresh_after_mutation
 
     async def delete(path, **kwargs):
         if path.name == "b.txt":
@@ -392,14 +392,15 @@ async def test_delete_repeated_cancellation_drains_pending_settlement_and_final_
             assert release_disk.wait(10), "pending delete settlement disk barrier released"
         return real_terminal(tid, **kwargs)
 
-    async def refresh():
+    async def refresh(*args, **kwargs):
         refresh_entered.set()
         await release_refresh.wait()
-        await real_refresh()
+        await real_refresh(*args, **kwargs)
 
     monkeypatch.setattr(dual.left.provider, "delete", delete)
     monkeypatch.setattr(journal, "mark_terminal", terminal)
-    monkeypatch.setattr(dual.left, "refresh", refresh)
+    # The final refresh reloads only the folder the delete ran in.
+    monkeypatch.setattr(dual.left, "refresh_after_mutation", refresh)
     deletion = asyncio.create_task(dual.delete_in_focused())
     try:
         await wait_until(provider_entered.is_set, what="second delete waits for cancellation")
@@ -780,6 +781,27 @@ async def test_clear_preserves_active_journal_and_corrupt_metadata(tmp_path):
         await vm.clear()
         assert dual._journal.load_history() == ()
         assert corrupt.exists()
+    finally:
+        await vm.shutdown()
+        dual.dispose()
+
+
+async def test_only_a_full_clear_ends_the_history_save_warning(tmp_path):
+    """The save warning stayed for the whole session, even after a Clear removed the history it was about."""
+    vm, dual, tid, _source, _destination, _, _ = await history_case(tmp_path)
+    runtime = dual.transfer_runtime
+    warning = "Transfer history could not be saved."
+    try:
+        runtime._feedback()
+        await vm.load()
+        assert runtime.error_text == warning
+        runtime.owned_ids.add(tid)
+        await vm.clear()
+        assert runtime.error_text == warning
+        runtime.owned_ids.remove(tid)
+        await vm.clear()
+        assert dual._journal.load_history() == ()
+        assert runtime.error_text is None
     finally:
         await vm.shutdown()
         dual.dispose()
@@ -1541,6 +1563,50 @@ async def test_a_lost_record_under_cancellation_is_reported_by_the_runtime(tmp_p
     finally:
         release.set()
         await dual.shutdown()
+        dual.dispose()
+
+
+@pytest.mark.parametrize("call", ["read", "restore", "clear"])
+async def test_a_failed_history_call_under_cancellation_does_not_report_a_lost_record(
+    tmp_path, monkeypatch, call
+) -> None:
+    """A cancelled read, restore or clear that then failed set the history save warning.
+
+    None of these calls saves a transfer record, but "Transfer history could not be saved."
+    stayed until a full Clear history.
+    """
+    import contextlib
+
+    from aws_tui.vm.file_manager import transfer_history_vm
+
+    vm, dual, *_rest = await history_case(tmp_path)
+    runtime = dual.transfer_runtime
+    started, release = threading.Event(), threading.Event()
+
+    def failing(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        raise OSError("secret disk details")
+
+    if call == "read":
+        monkeypatch.setattr(dual._journal, "load_history", failing)
+    elif call == "restore":
+        monkeypatch.setattr(transfer_history_vm, "restore_interrupted_overwrites", failing)
+    else:
+        monkeypatch.setattr(dual._journal, "clear_history", failing)
+    operation = asyncio.create_task(vm.clear() if call == "clear" else vm.load())
+    try:
+        await asyncio.to_thread(started.wait, 5)
+        operation.cancel()
+        release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await operation
+        await wait_until(lambda: not runtime.disk.tasks, what="failed disk call ended")
+
+        assert runtime.error_text is None
+    finally:
+        release.set()
+        await vm.shutdown()
         dual.dispose()
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 from textual.app import App, ComposeResult
@@ -14,21 +15,32 @@ from textual.widgets import Button, DataTable, OptionList, Static, TextArea
 from vmx import NULL_DISPATCHER
 
 from aws_tui.domain.filesystem import ProviderError, ProviderUnreachableError
-from aws_tui.domain.query import QueryExecutionDetail, ResultColumn, ResultPage
+from aws_tui.domain.query import QueryExecutionDetail, QueryState, ResultColumn, ResultPage
 from aws_tui.infra.theme_store import ThemeStore
 from aws_tui.ui.widgets.athena.history_view import AthenaHistoryView
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
+from aws_tui.ui.widgets.athena.result_cell_modal import AthenaResultCellModal
 from aws_tui.ui.widgets.athena.results_view import AthenaResultsView
 from aws_tui.ui.widgets.athena.saved_view import AthenaSavedView
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.nav_menu import NavMenu
 from aws_tui.ui.widgets.service_tab_strip import ServiceTabStrip
 from aws_tui.vm.athena.page_vm import AthenaPageVM
+from aws_tui.vm.athena.result_projection import serialize_cell
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 from aws_tui.vm.nav_menu_vm import NavMenuVM
 from aws_tui.vm.services_protocol import ServiceRegistry
-from tests.helpers import focus_and_settle, seed_athena_sql, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    seed_athena_sql,
+    terminal_frame,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
 
 
@@ -1428,6 +1440,33 @@ async def test_results_preserve_null_empty_and_markup_like_values_literally() ->
         assert "NULL" in svg
 
 
+async def test_a_zero_row_execution_summary_names_the_execution_and_no_rows() -> None:
+    client = PageClient()
+
+    async def results(execution_id: str, *, start_token: str | None = None) -> ResultPage:
+        assert execution_id == "zero-rows"
+        assert start_token is None
+        return ResultPage((ResultColumn("id", "integer", "NULLABLE"),), (), None)
+
+    client.get_results_page = results  # type: ignore[method-assign]
+    vm, _client = _build_vm(client)
+    await vm.setup()
+    await vm.results.load("zero-rows")
+    await vm.select_view("results")
+    app = _AthenaApp(vm)
+
+    async with app.run_test():
+        summary = app.query_one("#athena-results-summary", Static)
+        await wait_until(lambda: summary.content != "", what="the results summary is filled")
+        assert summary.content == "Execution zero-rows · no rows"
+
+        vm.results.clear()
+        await wait_until(
+            lambda: summary.content == "No results loaded",
+            what="a cleared results view says no results are loaded",
+        )
+
+
 @pytest.mark.asyncio
 async def test_results_allow_duplicate_aws_column_aliases_without_losing_cells() -> None:
     client = PageClient()
@@ -1517,6 +1556,35 @@ async def test_default_focus_and_tab_cycle_are_stable() -> None:
             what="Tab moved Athena editor focus to Execute",
         )
         assert app.query_one("#athena-execute", Button).has_focus
+
+
+@pytest.mark.asyncio
+async def test_tab_reaches_and_leaves_the_reuse_button() -> None:
+    """The view's own Tab ring left Reuse out: Tab skipped it, and on Reuse Tab did nothing.
+
+    The app's default keymap routes Tab through the page ring, so this harness, like a
+    keymap that moves pane.switch_focus off Tab, exercises the view's own ring.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    vm.query.set_sql("SELECT 1")
+    app = _AthenaApp(vm)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        authoring = app.query_one("#athena-authoring", Button)
+        reuse = app.query_one("#athena-query-options", Button)
+        await wait_until(
+            lambda: authoring in app.screen.focus_chain and reuse in app.screen.focus_chain,
+            what="authoring and Reuse are focusable",
+        )
+        authoring.focus()
+        await pilot.press("tab")
+        await wait_until(lambda: reuse.has_focus, what="Tab from authoring reached Reuse")
+        await pilot.press("tab")
+        await wait_until(lambda: not reuse.has_focus, what="Tab left Reuse")
+        reuse.focus()
+        await pilot.press("shift+tab")
+        await wait_until(lambda: authoring.has_focus, what="Shift+Tab from Reuse reached authoring")
 
 
 @pytest.mark.asyncio
@@ -1664,6 +1732,207 @@ async def test_context_and_aws_text_are_rendered_without_markup() -> None:
             "#athena-tab-saved",
         ):
             assert not app.query_one(selector, Static)._render_markup  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_query_status_and_detail_show_control_sequences_as_escapes() -> None:
+    """ESC and 8-bit CSI in an Athena state reason reached the terminal in the query detail.
+
+    State reasons, error messages and authoring messages are unconstrained
+    strings. Each detail row is one line, so a line feed in a value shows as
+    ``\\n``; kept as a line break, it drew a forged detail row.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+
+    async with app.run_test(size=(200, 70)) as pilot:
+        await pilot.pause()
+        detail = app.query_one("#athena-query-detail-text", Static)
+        status = app.query_one("#athena-query-status", Static)
+        vm.query._state_reason = f"{DATA_CONTROL_SEQUENCES}\nsecond line"  # type: ignore[attr-defined]
+        vm.query._publish("state_reason")  # type: ignore[attr-defined]
+        vm.authoring._set_status_message(f"Saved {DATA_CONTROL_SEQUENCES}")  # type: ignore[attr-defined]
+        await wait_until(
+            lambda: "second line" in str(detail.render()) and "Saved" in str(status.render()),
+            what="state reason and authoring message shown",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert f"State detail    {DATA_CONTROL_SEQUENCES_SHOWN}\\nsecond line" in str(
+            detail.render()
+        )
+        assert "\nsecond line" not in str(detail.render())
+        assert f"Saved {DATA_CONTROL_SEQUENCES_SHOWN}" in str(status.render())
+
+
+class _PollFailsClient(PageClient):
+    async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+        if execution_id == "q-app-1":
+            raise ProviderUnreachableError("controlled polling failure")
+        return await super().get_query_execution(execution_id)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_poll_shows_request_failed_not_the_last_state() -> None:
+    """A poll that failed left the status on "QUEUED · q-app-1" with nothing running."""
+    vm, _client = _build_vm(_PollFailsClient())
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            status = app.query_one("#athena-query-status", Static)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled")
+
+            await vm.query.execute_command.execute_async()
+            await wait_until(
+                lambda: vm.query.error_text is not None and not vm.query.is_executing,
+                what="poll failure recorded",
+            )
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+
+            assert vm.query.state is not None
+            assert "REQUEST FAILED · q-app-1" in str(status.render())
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+class _StopFailsWhileRunningClient(PageClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_stop = True
+
+    async def get_query_execution(self, execution_id: str) -> QueryExecutionDetail:
+        detail = await super().get_query_execution(execution_id)
+        if execution_id != "q-app-1":
+            return detail
+        running = replace(detail.summary, state=QueryState.RUNNING, completed_at=None)
+        return replace(detail, summary=running)
+
+    async def stop_query(self, execution_id: str) -> None:
+        await super().stop_query(execution_id)
+        if self.fail_stop:
+            raise ProviderUnreachableError("controlled stop failure")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_keeps_the_running_status_and_shows_the_error() -> None:
+    """A Stop that fails leaves the query running, so the status stays on its state.
+
+    "REQUEST FAILED" there would say that nothing runs while the query still scans.
+    The failure shows in the execution detail.
+    """
+    client = _StopFailsWhileRunningClient()
+    vm, _client = _build_vm(client)
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            status = app.query_one("#athena-query-status", Static)
+            detail = app.query_one("#athena-query-detail-text", Static)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            stop = app.query_one("#athena-cancel", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled")
+            await pilot.click("#athena-execute")
+            await wait_until(
+                lambda: vm.query.state is QueryState.RUNNING and not stop.disabled,
+                what="the query running and stoppable",
+            )
+
+            await pilot.click("#athena-cancel")
+            await wait_until(
+                lambda: client.stop_calls == ["q-app-1"] and vm.query.error_text is not None,
+                what="the failed Stop recorded",
+            )
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+
+            assert vm.query.is_executing
+            rendered = str(status.render())
+            assert "RUNNING · q-app-1" in rendered
+            assert "REQUEST FAILED" not in rendered
+            assert f"Request         {vm.query.error_text}" in str(detail.render())
+    finally:
+        client.fail_stop = False
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_run_after_a_success_shows_invalid_query() -> None:
+    """A Run refused by the read-only check still showed "SUCCEEDED · q-app-1".
+
+    The refusal was only in the execution detail, under the old execution's state.
+    """
+    vm, _client = _build_vm()
+    await vm.setup()
+    app = _AthenaApp(vm)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            status = app.query_one("#athena-query-status", Static)
+            await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+            run = app.query_one("#athena-execute", Button)
+            await wait_until(lambda: not run.disabled, what="Run enabled")
+            await vm.query.execute_command.execute_async()
+            await wait_until(
+                lambda: "SUCCEEDED · q-app-1" in str(status.render()), what="first query shown"
+            )
+
+            await seed_athena_sql(pilot, vm.query, editor, "DELETE FROM events")
+            app.query_one(AthenaQueryView).dispatch_execute()
+            await wait_until(lambda: vm.query.validation_error is not None, what="Run refused")
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+
+            rendered = str(status.render())
+            assert "INVALID QUERY" in rendered
+            assert "SUCCEEDED" not in rendered
+            assert "q-app-1" not in rendered, "the old execution is not the refused query"
+    finally:
+        await vm.shutdown()
+        vm.dispose()
+
+
+@pytest.mark.asyncio
+async def test_query_status_tooltip_shows_control_sequences_in_the_file_path_as_escapes() -> None:
+    """ESC and 8-bit CSI in a local SQL file path reached the terminal in the status tooltip.
+
+    The status line shows the file name; its tooltip shows the full path.
+    """
+    from textual.widgets import Tooltip
+
+    from aws_tui.vm.athena.authoring_vm import AuthoringDocumentSnapshot
+
+    vm, _client = _build_vm()
+    await vm.setup()
+
+    class _QuickTooltipApp(_AthenaApp):
+        TOOLTIP_DELAY = 0.01
+
+    app = _QuickTooltipApp(vm)
+    async with app.run_test(size=(200, 70), tooltips=True) as pilot:
+        status = app.query_one("#athena-query-status", Static)
+        vm.authoring.install_snapshot(
+            AuthoringDocumentSnapshot(
+                path=f"/tmp/{DATA_CONTROL_SEQUENCES}.sql", baseline=vm.query.sql
+            )
+        )
+        await wait_until(
+            lambda: f"{DATA_CONTROL_SEQUENCES_SHOWN}.sql" in str(status.render()),
+            what="file name shown in the status line",
+        )
+        await pilot.hover("#athena-query-status", offset=(2, 0))
+        tooltip = app.screen.query_one(Tooltip)
+        await wait_until(lambda: tooltip.display, what="path tooltip displayed")
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert str(tooltip.render()) == f"/tmp/{DATA_CONTROL_SEQUENCES_SHOWN}.sql"
 
 
 async def test_drafts_off_preserves_editor_and_focus_targets() -> None:
@@ -1900,6 +2169,74 @@ async def test_result_cell_inspector_preserves_literal_full_value_and_original_c
         assert (table.cursor_row, table.cursor_column) == (1, 1)
         assert vm.results.selection == (1, 1)
         assert calls == [("controls", None)]
+
+
+async def _control_sequence_result_vm() -> AthenaPageVM:
+    """A loaded result whose column name and value carry terminal control sequences."""
+    client = PageClient()
+    columns = (ResultColumn(DATA_CONTROL_SEQUENCES, "varchar", "NULLABLE"),)
+
+    async def results(execution_id, *, start_token=None):
+        return ResultPage(columns, ((f"{DATA_CONTROL_SEQUENCES}\nsecond line",),), None)
+
+    client.get_results_page = results
+    vm, _ = _build_vm(client)
+    await vm.setup()
+    await vm.results.load("controls")
+    await vm.select_view("results")
+    return vm
+
+
+async def test_result_headers_and_cells_show_control_sequences_as_escapes():
+    """A column name or value with ESC or an 8-bit CSI reached the terminal as written.
+
+    A query alias or a stored value could write a hyperlink, colour the screen or
+    move the cursor. The copy actions still copy the original value.
+    """
+    vm = await _control_sequence_result_vm()
+    app = _AthenaApp(vm)
+    copies = []
+    app.copy_value = lambda value, label: copies.append(value)
+    async with app.run_test(size=(160, 40)):
+        table = app.query_one("#athena-results-table", DataTable)
+        await wait_until(
+            lambda: table.row_count == 1 and table.region.height > 0,
+            what="the result table painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) >= 2
+        # A cell keeps its line break, so a multi-line value keeps its column width.
+        assert table.get_row_at(0)[0].plain == f"{DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line"
+        assert vm.results.select_cell(0, 0)
+        app.query_one(AthenaResultsView).action_copy_cell()
+        assert copies == [serialize_cell(f"{DATA_CONTROL_SEQUENCES}\nsecond line")]
+
+
+async def test_result_cell_inspector_shows_control_sequences_as_escapes():
+    """The inspector wrote a column name or value with ESC or an 8-bit CSI as it was."""
+    vm = await _control_sequence_result_vm()
+    app = _AthenaApp(vm)
+    async with app.run_test(size=(160, 40)):
+        table = app.query_one("#athena-results-table", DataTable)
+        await wait_until(lambda: table.row_count == 1, what="the result table filled")
+        assert vm.results.select_cell(0, 0)
+        app.query_one(AthenaResultsView).action_inspect_cell()
+        await wait_until(
+            lambda: (
+                isinstance(app.screen, AthenaResultCellModal)
+                and any(area.region.height > 0 for area in app.screen.query("#athena-cell-value"))
+            ),
+            what="the cell inspector painted",
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        # The editor cursor styles the first character apart from the rest of its line.
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN[1:]) >= 2
+        body = app.screen.query_one("#athena-cell-value", TextArea)
+        assert body.text == f"{DATA_CONTROL_SEQUENCES_SHOWN}\nsecond line"
 
 
 async def test_result_copy_uses_original_null_empty_literal_and_duplicate_indexed_columns():

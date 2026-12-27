@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import threading
 from pathlib import Path
 
 import pytest
 
-from aws_tui.app import AwsTuiApp
+from aws_tui.app import _RETRY_CREDENTIALS_HINT, AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.config_store import ConfigStore
@@ -486,10 +487,20 @@ async def test_settings_add_and_inline_form_are_keyboard_accessible(tmp_path: Pa
             from aws_tui.ui.widgets.settings.connection_form import ConnectionFormInline
             from aws_tui.ui.widgets.settings_view import SettingsView
 
-            settings = app.query_one(SettingsView)
-            settings_controls = settings._focus_controls()
-            assert {"add-empty", "add-populated"} & {control.id for control in settings_controls}
+            def settings_control_ids() -> set[str | None]:
+                return {
+                    control.id
+                    for view in app.query(SettingsView)
+                    for control in view._focus_controls()
+                }
 
+            # The content host reports Settings before the view mounts its
+            # sections and their add buttons.
+            await wait_until(
+                lambda: bool({"add-empty", "add-populated"} & settings_control_ids()),
+                what="the Settings add buttons joined the focus order",
+            )
+            settings = app.query_one(SettingsView)
             initial_focus = settings._section_focus_target()
             assert initial_focus is not None
             await wait_until(
@@ -504,19 +515,32 @@ async def test_settings_add_and_inline_form_are_keyboard_accessible(tmp_path: Pa
 
             await pilot.press("enter")
             form = app.query_one(ConnectionFormInline)
-            assert form.has_class("-open")
-            assert app.focused is app.query_one("#form-name", Input)
+            # The form opens and focuses its first field through later
+            # refreshes, so wait for each instead of asserting after the press.
+            await wait_until(lambda: form.has_class("-open"), what="the connection form opened")
+            await wait_until(
+                lambda: app.focused is app.query_one("#form-name", Input),
+                what="the connection form focused its first field",
+            )
 
+            # The app forwards each key to the focused field as a new message,
+            # so the field can handle it after the press returns.
+            name_input = app.query_one("#form-name", Input)
             await pilot.press("x")
-            assert app.query_one("#form-name", Input).value == "x"
+            await wait_until(lambda: name_input.value == "x", what="the name field took 'x'")
             await pilot.press("backspace")
-            assert app.query_one("#form-name", Input).value == ""
+            await wait_until(lambda: name_input.value == "", what="backspace cleared the name")
 
             await pilot.press("shift+tab")
-            assert isinstance(app.focused, ModalButton)
-            assert app.focused.button_id == "form-cancel-btn"
+            await wait_until(
+                lambda: (
+                    isinstance(app.focused, ModalButton)
+                    and app.focused.button_id == "form-cancel-btn"
+                ),
+                what="shift+tab focused Cancel",
+            )
             await pilot.press("enter")
-            assert not form.has_class("-open")
+            await wait_until(lambda: not form.has_class("-open"), what="Cancel closed the form")
     finally:
         _dispose(ctx)
 
@@ -801,6 +825,86 @@ async def test_settings_selection_during_boot_mounts_without_waiting_for_boot_ch
             _dispose(ctx)
 
 
+_KEYCHAIN_DEFAULT_TOML = (
+    "[defaults]\n"
+    'connection = "minio-keychain"\n\n'
+    "[connections.minio-keychain]\n"
+    'kind = "s3-compatible"\n'
+    'endpoint_url = "http://127.0.0.1:1"\n'
+    'region = "us-east-1"\n'
+    'credentials = "keychain:minio-keychain-service"\n'
+)
+
+
+@pytest.mark.asyncio
+async def test_settings_selection_during_the_startup_keychain_read_keeps_the_default_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings during the default source's keychain read cancelled the startup worker.
+
+    The default source was never made active, so S3, Glue and Athena showed the
+    setup screen until the user chose a source by hand.
+    """
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.ui.widgets.settings_view import SettingsView
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    reading = threading.Event()
+    release = threading.Event()
+
+    class _SlowKeychain(InMemoryKeychain):
+        def get(self, service: str, key: str) -> str | None:
+            if service == "minio-keychain-service" and key == "access_key_id":
+                reading.set()
+                release.wait(EVENT_TIMEOUT_SECONDS)
+            return super().get(service, key)
+
+    keychain = _SlowKeychain()
+    keychain.set("minio-keychain-service", "access_key_id", "AKIATEST")
+    keychain.set("minio-keychain-service", "secret_access_key", "SECRETTEST")
+    monkeypatch.setattr("aws_tui.composition.Keyring", lambda: keychain)
+    monkeypatch.setattr(
+        AwsTuiApp, "_make_s3_provider_for_connection", lambda self, conn: InMemoryFS()
+    )
+    config_dir = _prep(tmp_path, _KEYCHAIN_DEFAULT_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await wait_until(reading.is_set, what="the startup keychain read to start")
+            await pilot.press("comma")
+            await wait_until(
+                lambda: ctx.root_vm.services_menu.selected_id == SETTINGS_NAV_ID,
+                what="Settings to be selected during the keychain read",
+            )
+            release.set()
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == SETTINGS_NAV_ID
+                    and len(app.query_one("#content-host").query(SettingsView)) == 1
+                ),
+                what="Settings to mount",
+            )
+            await drain_workers(app)
+            active = ctx.root_vm.active_connection
+            assert active is not None, "startup dropped the default source"
+            assert active.name == "minio-keychain"
+
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                ),
+                what="S3 to show the file panes of the default source",
+            )
+    finally:
+        release.set()
+        with contextlib.suppress(Exception):
+            _dispose(ctx)
+
+
 @pytest.mark.asyncio
 async def test_s3_selection_after_local_fallback_retries_initial_connection(
     tmp_path: Path,
@@ -879,6 +983,95 @@ async def test_s3_selection_propagates_failed_local_fallback_mount(
             _dispose(ctx)
 
     assert result is False
+
+
+@pytest.mark.asyncio
+async def test_failed_s3_retry_after_local_fallback_does_not_say_trying_next(
+    tmp_path: Path,
+) -> None:
+    """The retry tries the remembered source alone, but its failure toast said "trying next"."""
+    config_dir = _prep(tmp_path, _MINIO_LOCAL_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    conn = ctx.connection_resolver.resolve("minio-local")
+    app._chain_resolved_to_local = True
+    app._chain_initial_conn = conn
+    attempts: list[str] = []
+
+    async def _noop_cancel_transfers() -> None:
+        return None
+
+    async def _failed_try_connection(retry_conn: object, *, timeout: float = 90.0) -> str:
+        del timeout
+        attempts.append(retry_conn.name)
+        return "unreachable"
+
+    async def _local_mount(*args: object, **kwargs: object) -> bool:
+        del args, kwargs
+        return True
+
+    app._cancel_transfer_workers_before_content_swap = _noop_cancel_transfers  # type: ignore[method-assign]
+    app._try_connection = _failed_try_connection  # type: ignore[method-assign]
+    app._mount_local_only_dual_pane = _local_mount  # type: ignore[method-assign]
+
+    try:
+        assert await app._mount_service_view("s3")
+        texts = {
+            toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+        }
+    finally:
+        with contextlib.suppress(Exception):
+            _dispose(ctx)
+
+    assert attempts == ["minio-local"]
+    outcome = texts[f"boot-outcome-{conn.kind}-{conn.name}"]
+    assert "minio-local endpoint unreachable" in outcome
+    assert "trying next" not in outcome
+    assert "boot-fallback-local" in texts
+
+
+@pytest.mark.asyncio
+async def test_failed_s3_retry_after_local_fallback_names_the_source_it_tried(
+    tmp_path: Path,
+) -> None:
+    """The retry tries the remembered source alone, but its notice said "all sources unavailable".
+
+    That notice also replaced a startup notice that counted the sources not tried.
+    """
+    config_dir = _prep(tmp_path, _MINIO_LOCAL_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    app = AwsTuiApp(ctx)
+    app._chain_resolved_to_local = True
+    app._chain_initial_conn = ctx.connection_resolver.resolve("minio-local")
+
+    async def _noop_cancel_transfers() -> None:
+        return None
+
+    async def _failed_try_connection(retry_conn: object, *, timeout: float = 90.0) -> str:
+        del retry_conn, timeout
+        return "unreachable"
+
+    async def _local_mount(*args: object, **kwargs: object) -> bool:
+        del args, kwargs
+        return True
+
+    app._cancel_transfer_workers_before_content_swap = _noop_cancel_transfers  # type: ignore[method-assign]
+    app._try_connection = _failed_try_connection  # type: ignore[method-assign]
+    app._mount_local_only_dual_pane = _local_mount  # type: ignore[method-assign]
+
+    try:
+        assert await app._mount_service_view("s3")
+        texts = {
+            toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+        }
+    finally:
+        with contextlib.suppress(Exception):
+            _dispose(ctx)
+
+    notice = texts["boot-fallback-local"]
+    assert "minio-local unavailable, both panes set to local" in notice
+    assert "all sources" not in notice
+    assert _RETRY_CREDENTIALS_HINT in notice
 
 
 @pytest.mark.asyncio
@@ -1059,6 +1252,45 @@ async def test_settings_mount_failure_leaves_error_surface(
                 errors,
             )
             assert ctx.root_vm.content_host.current_id == "settings"
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_settings_mount_failure_says_try_again_instead_of_restored(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Settings stays the current view, but the toast said "restored settings"."""
+    from aws_tui.ui.widgets.settings_view import SettingsView
+
+    ctx = build_app_context(
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        demo=True,
+    )
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            host = app.query_one("#content-host")
+            real_mount = host.mount
+
+            def fail_settings(*widgets: object, **kwargs: object) -> object:
+                if any(isinstance(widget, SettingsView) for widget in widgets):
+                    raise RuntimeError("settings mount failed")
+                return real_mount(*widgets, **kwargs)
+
+            monkeypatch.setattr(host, "mount", fail_settings)
+
+            await app._mount_settings_view()
+
+            texts = {
+                toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+            }
+            assert ctx.root_vm.content_host.current_id == "settings"
+            assert "Could not open Settings; try again" in texts["navigation-adoption-failed"]
+            assert "restored" not in texts["navigation-adoption-failed"]
     finally:
         _dispose(ctx)
 
@@ -1646,3 +1878,422 @@ async def test_boot_chain_narrates_failure_then_local_fallback(tmp_path: Path) -
     finally:
         with _contextlib.suppress(Exception):
             _dispose(ctx)
+
+
+_ACTIVE_MINIO_TOML = (
+    "[defaults]\n"
+    'connection = "minio"\n\n'
+    "[connections.minio]\n"
+    'kind = "s3-compatible"\n'
+    'endpoint_url = "http://127.0.0.1:9"\n'
+    'region = "us-east-1"\n'
+    'credentials = "env:SETTINGS_FLOW_MINIO_"\n'
+)
+
+
+def _active_minio_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, unreachable: str | None = None
+) -> tuple[AwsTuiApp, object, list[str | None]]:
+    """An app whose default source is ``minio``, with in-memory S3 storage.
+
+    The returned list records the endpoint of every S3 provider the app builds.
+    A provider for the ``unreachable`` endpoint fails every listing.
+    """
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.domain.filesystem import ProviderUnreachableError
+    from aws_tui.infra.aws_session import TokenProbeResult
+
+    class _Unreachable(InMemoryFS):
+        async def list(self, path: object) -> object:
+            raise ProviderUnreachableError("controlled unreachable endpoint")
+
+    monkeypatch.setenv("SETTINGS_FLOW_MINIO_ACCESS_KEY_ID", "AKIATEST")
+    monkeypatch.setenv("SETTINGS_FLOW_MINIO_SECRET_ACCESS_KEY", "SECRETTEST")
+    config_dir = _prep(tmp_path, _ACTIVE_MINIO_TOML)
+    ctx = build_app_context(config_dir=config_dir, cache_dir=tmp_path / "cache")
+    ctx.aws_session.probe_token = lambda _c: TokenProbeResult(  # type: ignore[assignment,method-assign]
+        state=TokenState.CONNECTED
+    )
+    endpoints: list[str | None] = []
+
+    def _provider(connection: object) -> InMemoryFS:
+        endpoint = getattr(connection, "endpoint_url", None)
+        endpoints.append(endpoint)
+        return _Unreachable() if endpoint == unreachable else InMemoryFS()
+
+    service = ctx.registry.get("s3")
+    service._s3_fs_factory = _provider  # type: ignore[attr-defined]
+    local = tmp_path / "local"
+    local.mkdir()
+    service._local_root = local  # type: ignore[attr-defined]
+    return AwsTuiApp(ctx), ctx, endpoints
+
+
+@pytest.mark.asyncio
+async def test_editing_the_active_connection_in_settings_applies_to_the_next_s3_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings replaces the file panes, so no pane rebinds after an edit there.
+
+    The edit reached config.toml, but S3 rebuilt its panes from the connection
+    that was active before the edit, so a new endpoint never took effect.
+    """
+    from dataclasses import replace
+
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert ctx.root_vm.active_connection.endpoint_url == "http://127.0.0.1:9"
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            entry = ctx.config_store.load().connections["minio"]
+            await ctx.s3_connections_vm.update_async(
+                "minio", replace(entry, endpoint_url="http://127.0.0.1:7777")
+            )
+            # The change message starts the reload worker before the save returns.
+            await drain_workers(app)
+
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                ),
+                what="S3 to show the file panes again",
+            )
+            assert endpoints == ["http://127.0.0.1:7777"]
+            assert ctx.root_vm.active_connection.endpoint_url == "http://127.0.0.1:7777"
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_active_connection_in_settings_stops_s3_from_opening_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Settings delete of the active source must not leave S3 opening the deleted one."""
+    from aws_tui.ui.widgets.first_run import FirstRunView
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert ctx.root_vm.active_connection.name == "minio"
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            await ctx.s3_connections_vm.remove_async("minio")
+            await drain_workers(app)
+
+            await wait_until(
+                lambda: ctx.root_vm.active_connection is None,
+                what="the deleted connection to stop being the active source",
+            )
+            endpoints.clear()
+            # With no source left, S3 must not rebuild its panes from the deleted connection.
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            # S3 shows its setup screen, so a missing view cannot pass the endpoint check.
+            await wait_until(
+                lambda: len(app.query_one("#content-host").query(FirstRunView)) == 1,
+                what="S3 to show its setup screen",
+            )
+            await drain_workers(app)
+            assert "http://127.0.0.1:9" not in endpoints
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_unreachable_default_source_in_settings_stops_the_s3_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a local fallback, S3 retries the source that failed at startup.
+
+    A Settings delete of that source must also stop the retry. Before, S3
+    opened the deleted source again after the user chose another one.
+    """
+    from dataclasses import replace
+
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.ui.widgets.first_run import ConnectionChoice, FirstRunConnectionList
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch, unreachable="http://127.0.0.1:9")
+
+    def s3_panes_from(endpoint: str) -> bool:
+        return (
+            ctx.root_vm.content_host.current_id == "s3"
+            and len(app.query_one("#content-host").query(DualPane)) == 1
+            and ctx.root_vm.active_connection is not None
+            and ctx.root_vm.active_connection.endpoint_url == endpoint
+        )
+
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert app.service_navigation.fallback_connection.name == "minio"
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            entry = ctx.config_store.load().connections["minio"]
+            await ctx.s3_connections_vm.remove_async("minio")
+            await drain_workers(app)
+            assert app.service_navigation.fallback_connection is None
+
+            # The user adds another source and opens it from the S3 setup screen.
+            await ctx.s3_connections_vm.add_async(
+                replace(entry, name="minio-b", endpoint_url="http://127.0.0.1:8")
+            )
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: any(c.connection_name == "minio-b" for c in app.query(ConnectionChoice)),
+                what="the S3 setup screen to offer the new source",
+            )
+            # The setup screen disables its choices until its discovery worker ends.
+            await drain_workers(app)
+            # Enter on the choice posts this message.
+            app.query_one(FirstRunConnectionList).post_message(
+                FirstRunConnectionList.ConnectionSelected("minio-b")
+            )
+            await wait_until(
+                lambda: s3_panes_from("http://127.0.0.1:8"),
+                what="S3 to open the new source",
+            )
+
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: s3_panes_from("http://127.0.0.1:8"),
+                what="S3 to show the new source again",
+            )
+            await drain_workers(app)
+            assert "http://127.0.0.1:9" not in endpoints
+    finally:
+        _dispose(ctx)
+
+
+def _gate_settings_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    ctx: object,
+    *,
+    error: Exception | None = None,
+    release: threading.Event | None = None,
+) -> threading.Event:
+    """Control the read that carries a Settings edit of ``minio`` into the active source.
+
+    That read runs off the event loop. It raises ``error``, or it waits for
+    ``release``. Reads on the event loop are not changed. The returned event
+    is set when the read starts.
+    """
+    resolver = ctx.connection_resolver  # type: ignore[attr-defined]
+    original = resolver.resolve
+    reading = threading.Event()
+
+    def resolve(name: str) -> object:
+        if name == "minio" and threading.current_thread() is not threading.main_thread():
+            reading.set()
+            if error is not None:
+                raise error
+            if release is not None:
+                release.wait(EVENT_TIMEOUT_SECONDS)
+        return original(name)
+
+    monkeypatch.setattr(resolver, "resolve", resolve)
+    return reading
+
+
+async def _edit_minio_endpoint(ctx: object, endpoint: str) -> None:
+    from dataclasses import replace
+
+    vm = ctx.s3_connections_vm  # type: ignore[attr-defined]
+    entry = ctx.config_store.load().connections["minio"]  # type: ignore[attr-defined]
+    await vm.update_async("minio", replace(entry, endpoint_url=endpoint))
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_whose_connection_cannot_be_read_says_so_and_keeps_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked keychain or a corrupt config.toml must not end the app after a Settings edit."""
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, _endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            before = ctx.root_vm.active_connection
+            reading = _gate_settings_reads(
+                monkeypatch, ctx, error=RuntimeError("keychain is locked")
+            )
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await drain_workers(app)
+
+            assert reading.is_set()
+            texts = {
+                toast.model.id: toast.model.text for toast in ctx.root_vm.chrome.toast_stack.toasts
+            }
+            assert "could not read connection 'minio'" in texts.get("pane-rebind-minio", "")
+            assert ctx.root_vm.active_connection is before
+            assert app.is_running
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_of_a_connection_deleted_before_its_read_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delete that follows the edit owns the change, so the edit read stays silent."""
+    from aws_tui.infra.connection_resolver import ConnectionNotFound
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, _endpoints = _active_minio_app(tmp_path, monkeypatch)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            before = ctx.root_vm.active_connection
+            reading = _gate_settings_reads(monkeypatch, ctx, error=ConnectionNotFound("minio"))
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await drain_workers(app)
+
+            assert reading.is_set()
+            ids = {toast.model.id for toast in ctx.root_vm.chrome.toast_stack.toasts}
+            assert "pane-rebind-minio" not in ids
+            assert ctx.root_vm.active_connection is before
+            assert app.is_running
+    finally:
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_read_does_not_replace_a_source_chosen_during_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The edit read can wait for a keychain unlock. A newer source must win over its result."""
+    from dataclasses import replace
+
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, _endpoints = _active_minio_app(tmp_path, monkeypatch)
+    release = threading.Event()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            reading = _gate_settings_reads(monkeypatch, ctx, release=release)
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await wait_until(reading.is_set, what="the edit read to start")
+            newer = replace(
+                ctx.root_vm.active_connection, name="minio-b", endpoint_url="http://127.0.0.1:8"
+            )
+            ctx.root_vm.refresh_connection_state(newer, TokenState.CONNECTED)
+            release.set()
+            await drain_workers(app)
+
+            assert ctx.root_vm.active_connection is newer
+    finally:
+        release.set()
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_edit_read_does_not_change_the_source_of_panes_opened_during_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S3 can open its panes while the edit read waits for a keychain unlock.
+
+    The active source must then stay the one those panes use.
+    """
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch)
+    release = threading.Event()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+            reading = _gate_settings_reads(monkeypatch, ctx, release=release)
+
+            await _edit_minio_endpoint(ctx, "http://127.0.0.1:7777")
+            await wait_until(reading.is_set, what="the edit read to start")
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                    and bool(endpoints)
+                ),
+                what="S3 to open its panes during the edit read",
+            )
+            release.set()
+            await drain_workers(app)
+
+            assert ctx.root_vm.active_connection.endpoint_url == endpoints[-1]
+    finally:
+        release.set()
+        _dispose(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_fix_to_an_unreachable_default_source_applies_to_the_s3_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a local fallback, S3 retries the source that failed at startup.
+
+    The retry used the source as it was before the edit in Settings, so a
+    corrected endpoint failed again and the panes stayed local.
+    """
+    from dataclasses import replace
+
+    from aws_tui.ui.widgets.dual_pane import DualPane
+    from aws_tui.vm.nav_menu_vm import SETTINGS_NAV_ID
+
+    app, ctx, endpoints = _active_minio_app(tmp_path, monkeypatch, unreachable="http://127.0.0.1:9")
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _await_boot(pilot, app)
+            assert app.service_navigation.local_fallback
+            await pilot.press("comma")
+            await _await_content_mount(app, SETTINGS_NAV_ID)
+
+            entry = ctx.config_store.load().connections["minio"]
+            await ctx.s3_connections_vm.update_async(
+                "minio", replace(entry, endpoint_url="http://127.0.0.1:7777")
+            )
+            # The change message starts the reload worker before the save returns.
+            await drain_workers(app)
+
+            endpoints.clear()
+            ctx.root_vm.services_menu.switch_service_command.execute("s3")
+            await wait_until(
+                lambda: (
+                    ctx.root_vm.content_host.current_id == "s3"
+                    and len(app.query_one("#content-host").query(DualPane)) == 1
+                ),
+                what="S3 to show the file panes again",
+            )
+            await drain_workers(app)
+            assert endpoints == ["http://127.0.0.1:7777"]
+            assert not app.service_navigation.local_fallback
+    finally:
+        _dispose(ctx)

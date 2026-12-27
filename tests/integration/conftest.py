@@ -55,6 +55,22 @@ def _s3_compat_unavailable(message: str) -> None:
     pytest.skip(message)
 
 
+_S3MOCK_PORT = 9090
+
+
+def _s3mock_container(container_type: Any, wait_strategy_type: Any) -> Any:
+    """Build the S3Mock container, published on the loopback interface only.
+
+    ``with_exposed_ports`` leaves the host address empty, which Docker reads as every host
+    interface. A ``(host address, None)`` binding keeps a random host port on 127.0.0.1.
+    """
+    container = container_type(_S3MOCK_IMAGE).waiting_for(
+        wait_strategy_type(_S3MOCK_PORT, "/favicon.ico")
+    )
+    container.ports[str(_S3MOCK_PORT)] = ("127.0.0.1", None)
+    return container
+
+
 def _start_s3mock_or_unavailable(container: Any) -> None:
     """Start S3Mock or tear down any partially allocated container."""
     try:
@@ -80,18 +96,14 @@ def s3_compat_endpoint() -> Iterator[tuple[str, str, str]]:
         _s3_compat_unavailable(f"testcontainers S3Mock unavailable: {exc}")
 
     try:
-        container = (
-            DockerContainer(_S3MOCK_IMAGE)
-            .with_exposed_ports(9090)
-            .waiting_for(HttpWaitStrategy(9090, "/favicon.ico"))
-        )
+        container = _s3mock_container(DockerContainer, HttpWaitStrategy)
     except Exception as exc:  # pragma: no cover
         _s3_compat_unavailable(f"could not construct S3Mock container: {exc}")
     _start_s3mock_or_unavailable(container)
 
     try:
         host = container.get_container_host_ip()
-        port = container.get_exposed_port(9090)
+        port = container.get_exposed_port(_S3MOCK_PORT)
         endpoint = f"http://{host}:{port}"
         yield (endpoint, "test", "test")
     finally:

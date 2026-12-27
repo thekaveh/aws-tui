@@ -27,17 +27,23 @@ from aws_tui.domain.filesystem import (
     PermissionDeniedError,
 )
 from aws_tui.infra.aws_session import TokenProbeResult, TokenState
+from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.athena import AthenaService
 from aws_tui.services.glue import GlueService
 from aws_tui.ui.widgets.athena.page import AthenaPage
+from aws_tui.ui.widgets.emr_serverless.application_picker import ApplicationPicker
 from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
 from aws_tui.ui.widgets.emr_serverless.job_run_logs_pane import JobRunLogsPane
+from aws_tui.ui.widgets.nav_menu import NavMenu
+from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
 from aws_tui.vm.athena.page_vm import AthenaPageVM
+from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
 from tests.helpers import EVENT_TIMEOUT_SECONDS, wait_until
 from tests.integration.test_emr_page import (
     _AWS_TOML,
+    _MULTI_PROFILE_AWS_TOML,
     _make_ctx_with_emr_fake,
     _prep,
 )
@@ -239,6 +245,101 @@ async def test_denied_recovery_preserves_local_fallback_and_auth(app_context_fac
         assert toast.id == "credential-recovery-access-denied"
         assert "does not have permission" in toast.text
         assert "secret denial detail" not in toast.text
+
+
+_TWO_UNREACHABLE_MINIO_TOML = (
+    "".join(
+        f"[connections.{name}]\n"
+        'kind = "s3-compatible"\n'
+        'endpoint_url = "http://127.0.0.1:1"\n'  # unreachable on purpose
+        'region = "us-east-1"\n'
+        'credentials = "static"\n'
+        'access_key_id = "AKIATEST"\n'
+        'secret_access_key = "SECRETTEST"\n'
+        "force_path_style = true\n"
+        "verify_tls = false\n\n"
+        for name in ("first", "second")
+    )
+    + '[defaults]\nconnection = "first"\n'
+)
+
+
+@pytest.mark.asyncio
+async def test_retry_after_exhausted_chain_targets_the_selected_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every candidate fails, so the chain leaves its last candidate active.
+
+    The fallback remembers the selected connection, and the banner, the service pages and the
+    retry must all name that one. A failed retry changes none of it.
+    """
+    ctx = build_app_context(
+        config_dir=_prep(tmp_path, _TWO_UNREACHABLE_MINIO_TOML),
+        cache_dir=tmp_path / "cache",
+    )
+    attempts: list[str] = []
+    resolved: list[str] = []
+    retried: list[str] = []
+
+    async def unreachable(self: AwsTuiApp, connection: Connection, *, timeout: float) -> str:
+        # The real attempt switches the active source to each candidate before it fails.
+        del timeout
+        attempts.append(connection.name)
+        await self.service_navigation.switch_connection(
+            self.app_ctx.root_vm, connection, TokenState.CONNECTED
+        )
+        return "unreachable"
+
+    real_resolve = ctx.connection_resolver.resolve
+
+    def recording_resolve(name: str) -> Connection:
+        resolved.append(name)
+        return real_resolve(name)
+
+    async def failing_retry(
+        self: AwsTuiApp,
+        *,
+        connection: Connection,
+        resolved: Connection,
+        revision: int,
+        service_id: str,
+        hosted: object,
+    ) -> PaneState:
+        del self, resolved, revision, service_id, hosted
+        retried.append(connection.name)
+        return PaneState.UNREACHABLE
+
+    monkeypatch.setattr(AwsTuiApp, "_try_connection", unreachable)
+    monkeypatch.setattr(AwsTuiApp, "_refresh_source_for_credential_recovery", failing_retry)
+    monkeypatch.setattr(ctx.connection_resolver, "resolve", recording_resolve)
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)):
+        await _await_local_fallback(app)
+        root = ctx.root_vm
+        dual = app._dual_pane()
+        assert dual is not None
+        assert attempts == ["first", "second"]
+        assert root.active_connection is not None
+        assert root.active_connection.name == "first"
+        assert "first" in app._compact_identity()
+        assert "second" not in app._compact_identity()
+        banner_before = app._compact_identity()
+        auth_before = root.active_auth_state
+        connection_before = root.active_connection
+
+        resolved.clear()
+        await app.action_authenticate()
+
+        assert resolved == ["first"]
+        assert retried == ["first"]
+        # A failed retry leaves the fallback as it was: same local panes, connection, auth and banner.
+        assert app._dual_pane() is dual
+        assert root.active_connection == connection_before
+        assert root.active_auth_state is auth_before
+        assert app._compact_identity() == banner_before
+        assert root.content_host.current_id == "s3"
+        assert app._chain_resolved_to_local is True
 
 
 @pytest.mark.asyncio
@@ -951,6 +1052,63 @@ async def test_glue_recovery_rejects_missing_exact_iceberg_state(
         candidate.dispose()
 
 
+@pytest.mark.parametrize("target", ["job", "run", "crawler", "database"])
+@pytest.mark.asyncio
+async def test_glue_recovery_restores_a_selection_beyond_the_first_page(target: str) -> None:
+    """The candidate loads only page 1, so a selection on page 2 failed as "unavailable"."""
+    fake = seeded_glue()
+    fake.add_database("warehouse")
+    for name in ("database", "job", "run", "crawler"):
+        setattr(fake, f"{name}_page_size", 1)
+    live = make_page_vm(fake)
+    candidate = make_page_vm(fake)
+    try:
+        await live.setup()
+        if target == "database":
+            await live.catalog.load_more_databases()
+            await live.select_database("warehouse")
+            assert live.catalog.selected_table_name is None
+        elif target == "crawler":
+            await live.select_view("crawlers")
+            await live.crawlers.load_more_crawlers()
+            await live.select_crawler("running-crawler")
+        else:
+            await live.select_view("jobs")
+            if target == "job":
+                await live.jobs.load_more_jobs()
+                await live.select_job("hourly")
+                live.select_job_run("jr-3")
+            else:
+                await live.select_job("nightly")
+                await live.jobs.load_more_runs()
+                live.select_job_run("jr-2")
+        snapshot = AwsTuiApp._capture_glue_page_snapshot(live)
+        expected = {
+            "database": ("warehouse", None, None, None),
+            "crawler": ("analytics", None, None, "running-crawler"),
+            "job": ("analytics", "hourly", "jr-3", None),
+            "run": ("analytics", "nightly", "jr-2", None),
+        }[target]
+        assert (
+            snapshot.database_name,
+            snapshot.job_name,
+            snapshot.job_run_id,
+            snapshot.crawler_name,
+        ) == expected
+        await candidate.setup()
+
+        await AwsTuiApp._restore_glue_page_snapshot(candidate, snapshot)
+
+        assert candidate.active_view == live.active_view
+        assert candidate.catalog.selected_database_name == snapshot.database_name
+        assert candidate.jobs.selected_job_name == snapshot.job_name
+        assert candidate.jobs.selected_run_id == snapshot.job_run_id
+        assert candidate.crawlers.selected_crawler_name == snapshot.crawler_name
+    finally:
+        live.dispose()
+        candidate.dispose()
+
+
 @pytest.mark.asyncio
 async def test_emr_detail_recovery_preserves_non_first_selected_run(tmp_path: Path) -> None:
     config_dir = _prep(tmp_path, _AWS_TOML)
@@ -1041,6 +1199,101 @@ async def test_emr_logs_recovery_preserves_run_file_and_filter(tmp_path: Path) -
             assert recovered.job_run_logs.current_file.key == stdout.key
             assert recovered.job_run_logs.filter == filter_
             assert recovered.job_run_logs.lines == ("INFO retained",)
+    finally:
+        with contextlib.suppress(Exception):
+            await ctx.root_vm.content_host.shutdown()
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+@pytest.mark.parametrize("target", ["application-picker", "source-header"])
+@pytest.mark.asyncio
+async def test_emr_recovery_from_the_context_row_re_reads_the_application_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """A retry with focus on the application picker or the source header checked the runs read.
+
+    Focus outside the three panes fell back to the runs pane, so recovery verified
+    ListJobRuns and never re-read the application list the focused control shows.
+    """
+    focuses: list[str] = []
+    restore = EmrServerlessPageVM.restore_and_refresh_for_credential_recovery
+
+    async def recording_restore(
+        self: EmrServerlessPageVM, snapshot: object, focus: str
+    ) -> PaneState:
+        focuses.append(focus)
+        return await restore(self, snapshot, focus)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        EmrServerlessPageVM, "restore_and_refresh_for_credential_recovery", recording_restore
+    )
+    config_dir = _prep(tmp_path, _MULTI_PROFILE_AWS_TOML)
+    ctx, _fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    ctx.aws_session.probe_token = _connected_probe  # type: ignore[method-assign]
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            live = ctx.root_vm.content_host.current
+            widget = (
+                app.query_one(ApplicationPicker)
+                if target == "application-picker"
+                else app.query_one(ServiceSourceHeader)
+            )
+            widget.focus()
+            await wait_until(lambda: app.focused is widget, what=f"{target} to take focus")
+
+            await app.action_authenticate()
+
+            assert focuses == ["applications"]
+            recovered = ctx.root_vm.content_host.current
+            assert recovered is not live
+            assert recovered.applications.selected_id == "00emr"
+    finally:
+        with contextlib.suppress(Exception):
+            await ctx.root_vm.content_host.shutdown()
+        with contextlib.suppress(Exception):
+            ctx.root_vm.dispose()
+        ctx.log_sink.close()
+
+
+@pytest.mark.asyncio
+async def test_emr_recovery_from_the_navigation_rail_re_reads_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry with focus on the navigation rail checked the application list.
+
+    Only the application picker and the source header show that list. Other
+    focus outside the three panes keeps the runs read.
+    """
+    focuses: list[str] = []
+    restore = EmrServerlessPageVM.restore_and_refresh_for_credential_recovery
+
+    async def recording_restore(
+        self: EmrServerlessPageVM, snapshot: object, focus: str
+    ) -> PaneState:
+        focuses.append(focus)
+        return await restore(self, snapshot, focus)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        EmrServerlessPageVM, "restore_and_refresh_for_credential_recovery", recording_restore
+    )
+    config_dir = _prep(tmp_path, _MULTI_PROFILE_AWS_TOML)
+    ctx, _fake = _make_ctx_with_emr_fake(config_dir, tmp_path / "cache")
+    ctx.aws_session.probe_token = _connected_probe  # type: ignore[method-assign]
+    app = AwsTuiApp(ctx)
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await open_service(ctx, pilot, "emr-serverless")
+            nav = app.query_one(NavMenu)
+            nav.focus()
+            await wait_until(lambda: nav.has_focus_within, what="the navigation rail to take focus")
+
+            await app.action_authenticate()
+
+            assert focuses == ["runs"]
     finally:
         with contextlib.suppress(Exception):
             await ctx.root_vm.content_host.shutdown()

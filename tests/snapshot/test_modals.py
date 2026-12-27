@@ -81,7 +81,8 @@ _PALETTE_BODY_TEXT = ["kaveh-dev", "minio-local"]
 _MODAL_GUARDS: list[tuple[str, list[str]]] = [
     ("test_command_palette", _PALETTE_BODY_TEXT),
     ("test_confirm_modal_danger", ["Delete", "Cancel"]),
-    ("test_confirm_modal_copy_paths", ["Copy", "Cancel"]),
+    # Not a bare "Copy": the window title is the app's class name, ``CopyConfirmModalApp``.
+    ("test_confirm_modal_copy_paths", ["Copy&#160;1&#160;item?", "Cancel"]),
     ("test_quick_look", ["voidline"]),  # the seeded preview text lists theme names
     ("test_quick_look_structured", ["sample_id", "structured-preview-row", "Structured"]),
     ("test_crash_modal", ["Traceback", "continue", "quit"]),

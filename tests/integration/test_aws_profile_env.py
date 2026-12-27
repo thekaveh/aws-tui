@@ -98,7 +98,7 @@ def _make_app_with_two_profiles(tmp: Path, default_profile: str) -> AwsTuiApp:
     return AwsTuiApp(ctx)
 
 
-def test_resolve_picks_aws_profile_env_var_when_set(
+async def test_resolve_picks_aws_profile_env_var_when_set(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -106,14 +106,14 @@ def test_resolve_picks_aws_profile_env_var_when_set(
     monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
     monkeypatch.setenv("AWS_PROFILE", "sso-dev")
 
-    conn = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    conn = await app._resolve_initial_connection()  # type: ignore[attr-defined]
     assert conn is not None
     assert conn.profile == "sso-dev", (
         f"AWS_PROFILE should win over first auto, got {conn.profile!r}"
     )
 
 
-def test_resolve_prefers_aws_default_profile_like_botocore(
+async def test_resolve_prefers_aws_default_profile_like_botocore(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -121,13 +121,13 @@ def test_resolve_prefers_aws_default_profile_like_botocore(
     monkeypatch.setenv("AWS_DEFAULT_PROFILE", "sso-dev")
     monkeypatch.setenv("AWS_PROFILE", "default")
 
-    conn = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    conn = await app._resolve_initial_connection()  # type: ignore[attr-defined]
 
     assert conn is not None
     assert conn.profile == "sso-dev"
 
 
-def test_resolve_falls_back_to_first_auto_when_env_unset(
+async def test_resolve_falls_back_to_first_auto_when_env_unset(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -135,13 +135,13 @@ def test_resolve_falls_back_to_first_auto_when_env_unset(
     monkeypatch.delenv("AWS_PROFILE", raising=False)
     monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
 
-    conn = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    conn = await app._resolve_initial_connection()  # type: ignore[attr-defined]
     assert conn is not None
     # First auto: the parser lists [default] first.
     assert conn.profile == "default"
 
 
-def test_resolve_ignores_empty_aws_profile(
+async def test_resolve_ignores_empty_aws_profile(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -150,14 +150,14 @@ def test_resolve_ignores_empty_aws_profile(
     app = _make_app_with_two_profiles(tmp_path, default_profile="default")
     monkeypatch.setenv("AWS_PROFILE", "  ")
     monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
-    conn = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    conn = await app._resolve_initial_connection()  # type: ignore[attr-defined]
     assert conn is not None
     assert conn.profile == "default"
 
 
-def _both_startup_picks(app: AwsTuiApp) -> list[str | None]:
+async def _both_startup_picks(app: AwsTuiApp) -> list[str | None]:
     """Names chosen by the app's startup pick and by the launch resolver."""
-    from_app = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    from_app = await app._resolve_initial_connection()  # type: ignore[attr-defined]
     from_resolver = app._app_ctx.connection_resolver.resolve_default()
     return [
         None if from_app is None else from_app.name,
@@ -165,7 +165,7 @@ def _both_startup_picks(app: AwsTuiApp) -> list[str | None]:
     ]
 
 
-def test_unknown_aws_default_profile_does_not_fall_back_to_aws_profile(
+async def test_unknown_aws_default_profile_does_not_fall_back_to_aws_profile(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -175,10 +175,10 @@ def test_unknown_aws_default_profile_does_not_fall_back_to_aws_profile(
     monkeypatch.setenv("AWS_DEFAULT_PROFILE", "missing")
     monkeypatch.setenv("AWS_PROFILE", "sso-dev")
 
-    assert _both_startup_picks(app) == ["default", "default"]
+    assert await _both_startup_picks(app) == ["default", "default"]
 
 
-def test_explicit_aws_entry_for_the_env_profile_wins_over_the_auto_profile(
+async def test_explicit_aws_entry_for_the_env_profile_wins_over_the_auto_profile(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -191,10 +191,10 @@ def test_explicit_aws_entry_for_the_env_profile_wins_over_the_auto_profile(
     monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
     monkeypatch.setenv("AWS_PROFILE", "sso-dev")
 
-    assert _both_startup_picks(app) == ["work", "work"]
+    assert await _both_startup_picks(app) == ["work", "work"]
 
 
-def test_resolve_prefers_config_defaults_over_aws_profile_env(
+async def test_resolve_prefers_config_defaults_over_aws_profile_env(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -221,14 +221,14 @@ def test_resolve_prefers_config_defaults_over_aws_profile_env(
         'region = "us-east-1"\n'
     )
 
-    conn = app._resolve_initial_connection()  # type: ignore[attr-defined]
+    conn = await app._resolve_initial_connection()  # type: ignore[attr-defined]
     assert conn is not None
     assert conn.name == "auto-prod", (
         f"config.toml [defaults].connection must outrank $AWS_PROFILE; got {conn.name!r}"
     )
 
 
-def test_resolve_returns_none_when_nothing_configured(
+async def test_resolve_returns_none_when_nothing_configured(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -296,4 +296,4 @@ def test_resolve_returns_none_when_nothing_configured(
         s3_connections_vm=s3_connections_vm,
     )
     app = AwsTuiApp(ctx)
-    assert app._resolve_initial_connection() is None  # type: ignore[attr-defined]
+    assert await app._resolve_initial_connection() is None  # type: ignore[attr-defined]

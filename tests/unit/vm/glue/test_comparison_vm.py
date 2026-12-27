@@ -653,3 +653,333 @@ async def test_empty_database_listing_says_there_are_no_databases(h) -> None:
     await h.vm.load_revision("left", revision)
     assert h.vm.side("left").status_text == "No databases"
     await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure"])
+async def test_another_listing_page_keeps_the_fetched_definition_status(h, outcome) -> None:
+    """A More page after a fetch replaced the status of the unchanged table.
+
+    Success read "Choose a database". Failure read "Refresh failed; showing
+    previous fetch" with an UNREACHABLE state, and the copied summary said so.
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "next"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    client.table_pages.append(([detail(ref()).summary], None))
+    await h.vm.load_revision("left", h.vm.choose_database("left", db.ref))
+    revision = h.vm.choose_table("left", ref())
+    await h.vm.load_revision("left", revision)
+    await h.pin("right", ref("r", "dev"))
+    fetched = h.vm.side("left")
+    assert fetched.status_text == "Fetched"
+    assert fetched.has_more_databases
+    if outcome == "success":
+        client.database_pages.append(([other], None))
+    else:
+        failing = Gate(error=ProviderUnreachableError("offline"))
+        failing.release.set()
+        client.database_pages.append(failing)
+
+    await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert client.calls[-1] == ("databases", "next")
+    assert left.snapshot is fetched.snapshot
+    assert left.state is PaneState.IDLE
+    assert left.status_text == "Fetched"
+    assert "Left freshness: Fetched" in h.vm.summary_text()
+    assert left.error_text is None
+    if outcome == "success":
+        assert left.databases == (db, other)
+        assert left.database_page_error is None
+    else:
+        assert left.databases == (db,)
+        assert left.database_page_error == "offline"
+        assert left.errors == ("offline",)
+    await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("kind", ["tables", "databases"])
+async def test_a_listing_page_after_a_failed_fetch_keeps_the_fetch_failure(h, kind) -> None:
+    """A More page after a failed first fetch erased the failure.
+
+    The side read IDLE "Choose a table" (or database) with no error, while the
+    table that failed stayed selected and no definition was shown.
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    client.table_pages.append(([detail(ref()).summary], "tnext"))
+    await h.vm.load_revision("left", h.vm.choose_database("left", db.ref))
+    client.details.append(ProviderUnreachableError("offline"))
+    revision = h.vm.choose_table("left", ref())
+    await h.vm.load_revision("left", revision)
+    failed = h.vm.side("left")
+    assert failed.snapshot is None
+    assert failed.status_text == "Fetch failed"
+    assert failed.error_text is not None
+
+    if kind == "tables":
+        client.table_pages.append(([detail(ref("b")).summary], None))
+        await h.vm.load_more_tables("left", revision)
+    else:
+        client.database_pages.append(([other], None))
+        await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert left.selected_table == ref()
+    assert left.snapshot is None
+    assert left.state is failed.state
+    assert left.status_text == "Fetch failed"
+    assert left.error_text == failed.error_text
+    if kind == "tables":
+        assert len(left.tables) == 2
+    else:
+        assert left.databases == (db, other)
+    await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("tables_fail", [False, True])
+async def test_more_databases_after_choosing_a_database_keeps_the_table_listing_state(
+    h, tables_fail
+) -> None:
+    """More databases after a chosen database reset the side to "Choose a database".
+
+    The table listing below it said "Choose a table", or had failed with an error;
+    both were replaced, though the database and its listing stayed as they were.
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    if tables_fail:
+        gate = Gate(error=ProviderUnreachableError("offline"))
+        gate.release.set()
+        client.table_pages.append(gate)
+    else:
+        client.table_pages.append(([detail(ref()).summary], None))
+    revision = h.vm.choose_database("left", db.ref)
+    await h.vm.load_revision("left", revision)
+    listed = h.vm.side("left")
+    assert listed.status_text == ("Fetch failed" if tables_fail else "Choose a table")
+
+    client.database_pages.append(([other], None))
+    await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert left.databases == (db, other)
+    assert left.selected_database == db.ref
+    assert left.tables == listed.tables
+    assert left.state is listed.state
+    assert left.status_text == listed.status_text
+    assert left.errors == listed.errors
+    assert left.table_page_error == listed.table_page_error
+    await h.vm.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("listing", "state", "table_error"),
+    [
+        ("tables", PaneState.IDLE, None),
+        ("no tables", PaneState.EMPTY, None),
+        ("denied", PaneState.FORBIDDEN, "tables denied"),
+    ],
+)
+async def test_a_more_databases_retry_clears_its_page_error_and_keeps_the_table_listing_error(
+    h, listing, state, table_error
+) -> None:
+    """A More databases retry kept the error of the page that failed before it.
+
+    An empty table listing read "offline" with no error of its own, and a failed
+    table listing lost its "tables denied" error to "offline".
+    """
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    other = replace(db, ref=replace(db.ref, database_name="other"))
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    if listing == "denied":
+        denied = Gate(error=PermissionDeniedError("tables denied"))
+        denied.release.set()
+        client.table_pages.append(denied)
+    else:
+        client.table_pages.append(([detail(ref()).summary] if listing == "tables" else [], None))
+    revision = h.vm.choose_database("left", db.ref)
+    await h.vm.load_revision("left", revision)
+    listed = h.vm.side("left")
+    assert listed.state is state
+    assert listed.table_page_error == table_error
+    failing = Gate(error=ProviderUnreachableError("offline"))
+    failing.release.set()
+    client.database_pages.append(failing)
+    await h.vm.load_more_databases("left", revision)
+    failed = h.vm.side("left")
+    assert failed.state is state
+    assert failed.errors == tuple(e for e in ("offline", table_error) if e)
+    assert failed.has_more_databases
+
+    client.database_pages.append(([other], None))
+    await h.vm.load_more_databases("left", revision)
+
+    left = h.vm.side("left")
+    assert left.databases == (db, other)
+    assert left.tables == listed.tables
+    assert left.state is state
+    assert left.status_text == listed.status_text
+    assert left.errors == tuple(e for e in (table_error,) if e)
+    assert left.error_text is None
+    assert left.database_page_error is None
+    assert left.table_page_error == table_error
+    await h.vm.shutdown()
+
+
+PAGE_ERRORS = {"databases": "db offline", "tables": "tables denied"}
+
+
+def failing_page(kind: str) -> Gate:
+    gate = Gate(
+        error=ProviderUnreachableError(PAGE_ERRORS[kind])
+        if kind == "databases"
+        else PermissionDeniedError(PAGE_ERRORS[kind])
+    )
+    gate.release.set()
+    return gate
+
+
+async def listed_side(h, *, fetched: bool) -> int:
+    """List a database and its tables, each with another page; fetch the table if asked."""
+    client = h.router.clients["prod"]
+    db = DatabaseSummary(ref().database, None, None, None)
+    client.database_pages.append(([db], "dbnext"))
+    await h.vm.load_revision("left", h.vm.choose_source("left", "prod", "us-east-1"))
+    client.table_pages.append(([detail(ref()).summary], "tnext"))
+    revision = h.vm.choose_database("left", db.ref)
+    await h.vm.load_revision("left", revision)
+    if fetched:
+        revision = h.vm.choose_table("left", ref())
+        await h.vm.load_revision("left", revision)
+    return revision
+
+
+async def more(h, revision: int, kind: str, *, fails: bool) -> None:
+    """Load the next page of one listing; a loaded page offers yet another."""
+    client = h.router.clients["prod"]
+    count = len(client.calls)
+    if kind == "databases":
+        row = DatabaseSummary(replace(ref().database, database_name=f"db{count}"), None, None, None)
+        client.database_pages.append(failing_page(kind) if fails else ([row], f"d{count}"))
+        await h.vm.load_more_databases("left", revision)
+    else:
+        rows = [detail(ref(f"t{count}")).summary]
+        client.table_pages.append(failing_page(kind) if fails else (rows, f"t{count}"))
+        await h.vm.load_more_tables("left", revision)
+
+
+def page_error(state, kind: str) -> str | None:
+    return state.database_page_error if kind == "databases" else state.table_page_error
+
+
+@pytest.mark.parametrize("fetched", [True, False])
+@pytest.mark.parametrize("failed", ["databases", "tables"])
+async def test_a_failed_listing_page_keeps_its_error_through_a_page_of_the_other_listing(
+    h, failed, fetched
+) -> None:
+    """A loaded page of one listing erased the error of the other listing's failed page."""
+    revision = await listed_side(h, fetched=fetched)
+    other = "tables" if failed == "databases" else "databases"
+    await more(h, revision, failed, fails=True)
+
+    await more(h, revision, other, fails=False)
+
+    left = h.vm.side("left")
+    assert left.errors == (PAGE_ERRORS[failed],)
+    assert page_error(left, failed) == PAGE_ERRORS[failed]
+    assert page_error(left, other) is None
+    assert left.error_text is None
+    assert left.has_more_databases
+    assert left.has_more_tables
+    await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("fetched", [True, False])
+@pytest.mark.parametrize("first", ["databases", "tables"])
+async def test_two_failed_listing_pages_each_keep_their_error_until_that_listing_loads(
+    h, first, fetched
+) -> None:
+    """A second failed page replaced the first page's error, and the next loaded
+    page erased both, though the other listing's page had still failed."""
+    revision = await listed_side(h, fetched=fetched)
+    second = "tables" if first == "databases" else "databases"
+    await more(h, revision, first, fails=True)
+    await more(h, revision, second, fails=True)
+    assert h.vm.side("left").errors == (PAGE_ERRORS["databases"], PAGE_ERRORS["tables"])
+
+    await more(h, revision, first, fails=False)
+    assert h.vm.side("left").errors == (PAGE_ERRORS[second],)
+    assert page_error(h.vm.side("left"), first) is None
+
+    await more(h, revision, second, fails=False)
+    left = h.vm.side("left")
+    assert left.errors == ()
+    assert left.status_text == ("Fetched" if fetched else "Choose a table")
+    await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("kind", ["databases", "tables"])
+async def test_a_listing_page_retry_clears_its_error_and_keeps_the_fetch_failure(h, kind) -> None:
+    """A failed page hid the failed fetch behind its own error until the next page."""
+    client = h.router.clients["prod"]
+    await listed_side(h, fetched=False)
+    client.details.append(ProviderUnreachableError("fetch offline"))
+    revision = h.vm.choose_table("left", ref())
+    await h.vm.load_revision("left", revision)
+
+    await more(h, revision, kind, fails=True)
+    failed = h.vm.side("left")
+    assert failed.errors == ("fetch offline", PAGE_ERRORS[kind])
+    assert failed.status_text == "Fetch failed"
+
+    await more(h, revision, kind, fails=False)
+    left = h.vm.side("left")
+    assert left.errors == ("fetch offline",)
+    assert left.error_text == "fetch offline"
+    assert page_error(left, kind) is None
+    assert left.state is PaneState.UNREACHABLE
+    assert left.status_text == "Fetch failed"
+    await h.vm.shutdown()
+
+
+@pytest.mark.parametrize("kind", ["databases", "tables"])
+async def test_a_new_selection_clears_page_errors_and_ignores_the_page_still_pending(
+    h, kind
+) -> None:
+    """A new selection starts without the old page errors, and a page that fails
+    after the selection changed shows no error."""
+    client = h.router.clients["prod"]
+    revision = await listed_side(h, fetched=True)
+    other = "tables" if kind == "databases" else "databases"
+    await more(h, revision, other, fails=True)
+    pending = Gate(error=PermissionDeniedError("stale page"))
+    (client.database_pages if kind == "databases" else client.table_pages).append(pending)
+    load = h.vm.load_more_databases if kind == "databases" else h.vm.load_more_tables
+    request = asyncio.create_task(load("left", revision))
+    await pending.started.wait()
+
+    newest = h.vm.choose_table("left", ref("b"))
+    assert h.vm.side("left").errors == ()
+    await h.vm.load_revision("left", newest)
+    pending.release.set()
+    await request
+
+    left = h.vm.side("left")
+    assert left.selected_table == ref("b")
+    assert left.status_text == "Fetched"
+    assert left.errors == ()
+    assert left.database_page_error is None
+    assert left.table_page_error is None
+    await h.vm.shutdown()

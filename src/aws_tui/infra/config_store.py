@@ -15,6 +15,7 @@ import contextlib
 import difflib
 import errno
 import importlib
+import logging
 import math
 import os
 import stat
@@ -58,6 +59,20 @@ _CONNECTION_KEYS: Final = frozenset(
 )
 _DEFAULTS_KEYS: Final = frozenset({"connection", "theme"})
 _ATHENA_KEYS: Final = frozenset({"sql_drafts"})
+# Keys that only an s3-compatible connection uses. An aws connection that sets one still
+# loads, and aws-tui ignores the key; see docs/connections.md.
+_S3_COMPATIBLE_ONLY_KEYS: Final = frozenset(
+    {
+        "access_key_id",
+        "credentials",
+        "endpoint_url",
+        "force_path_style",
+        "secret_access_key",
+        "session_token",
+        "verify_tls",
+    }
+)
+_logger = logging.getLogger(__name__)
 # The value that means the same as leaving the key out. An edit that returns a setting to its
 # default writes this, so the line and its comment stay.
 _DEFAULT_VALUES: Final[dict[str, object]] = {
@@ -517,7 +532,7 @@ class ConfigStore:
                     table=f"connections.{name}",
                 ),
             )
-            _validate_connection_entry(entry)
+            _validate_connection_entry(entry, written_keys=frozenset(body))
             connections[name] = entry
 
         raw_defaults = raw.get("defaults", {})
@@ -707,8 +722,8 @@ class ConfigStore:
             # Catching BaseException (rather than Exception) is
             # intentional: KeyboardInterrupt and SystemExit must also
             # trigger tempfile cleanup before we re-raise, otherwise a
-            # Ctrl-C mid-write leaves a stray ``config.toml.XXXX`` on
-            # disk. We always re-raise — this is cleanup-then-propagate,
+            # Ctrl-C mid-write leaves a stray ``.config-<pid>-XXXX.toml.tmp``
+            # on disk. We always re-raise — this is cleanup-then-propagate,
             # not error swallowing.
             with contextlib.suppress(FileNotFoundError):
                 tmp_path.unlink()
@@ -900,10 +915,13 @@ def _optional_str_field(body: dict[str, Any], *, field: str, table: str) -> str 
     raise ConfigError(f"[{table}].{field} must be a string")
 
 
-def _validate_connection_entry(entry: ConnectionEntry) -> None:
+def _validate_connection_entry(
+    entry: ConnectionEntry, *, written_keys: frozenset[str] | None = None
+) -> None:
     if entry.kind not in VALID_KINDS:
         raise ConfigError(f"connection {entry.name!r} has invalid kind {entry.kind!r}")
     if entry.kind != "s3-compatible":
+        _warn_ignored_s3_keys(entry, written_keys)
         return
 
     endpoint_error = validate_endpoint_url(entry.endpoint_url or "")
@@ -914,17 +932,54 @@ def _validate_connection_entry(entry: ConnectionEntry) -> None:
     if spec == "static":
         if not (entry.access_key_id or "").strip() or not (entry.secret_access_key or "").strip():
             raise ConfigError(
-                f"connection {entry.name!r} static credentials require nonblank "
-                "access_key_id and secret_access_key"
+                f"connection {entry.name!r} uses static credentials; set nonblank values "
+                "for both of these keys: access_key_id, secret_access_key"
             )
         return
     for prefix in ("keychain:", "env:", "aws-profile:"):
         if spec.startswith(prefix) and spec[len(prefix) :].strip():
             return
     raise ConfigError(
-        f"connection {entry.name!r} credentials must be static or a nonblank "
+        f"connection {entry.name!r} has unsupported credentials; use static or a nonblank "
         "keychain:, env:, or aws-profile: reference"
     )
+
+
+def _warn_ignored_s3_keys(entry: ConnectionEntry, written_keys: frozenset[str] | None) -> None:
+    """Log, by name, the S3-compatible-only keys that an aws connection sets. No value is logged.
+
+    The loader passes the keys the file wrote, because a parsed default such as
+    ``verify_tls = true`` cannot be told apart from a written one. An entry built in code
+    has no such record, so its values decide.
+    """
+    keys = _entry_s3_only_keys(entry) if written_keys is None else written_keys
+    ignored = sorted(set(keys) & _S3_COMPATIBLE_ONLY_KEYS)
+    if ignored:
+        _logger.warning(
+            "connection %r has kind 'aws', which ignores these S3-compatible-only keys: %s; "
+            "use kind 's3-compatible' to use them",
+            entry.name,
+            ", ".join(ignored),
+        )
+
+
+def _entry_s3_only_keys(entry: ConnectionEntry) -> frozenset[str]:
+    keys = {
+        key
+        for key in (
+            "access_key_id",
+            "credentials",
+            "endpoint_url",
+            "secret_access_key",
+            "session_token",
+        )
+        if getattr(entry, key) is not None
+    }
+    if entry.force_path_style:
+        keys.add("force_path_style")
+    if not entry.verify_tls:
+        keys.add("verify_tls")
+    return frozenset(keys)
 
 
 __all__ = [

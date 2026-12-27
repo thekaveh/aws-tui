@@ -92,12 +92,22 @@ end
 
 ## 3. Smoke test locally
 
+Homebrew refuses to install a formula from a file path, so test it from a
+temporary local tap:
+
 ```bash
-brew install --build-from-source ./Formula/aws-tui.rb
+brew tap-new local/aws-tui-smoke
+mkdir -p "$(brew --repository local/aws-tui-smoke)/Formula"
+cp Formula/aws-tui.rb "$(brew --repository local/aws-tui-smoke)/Formula/"
+brew install --build-from-source local/aws-tui-smoke/aws-tui
 aws-tui --version
-brew test aws-tui
-brew uninstall aws-tui
+brew test local/aws-tui-smoke/aws-tui
+brew uninstall local/aws-tui-smoke/aws-tui
+brew untap local/aws-tui-smoke
 ```
+
+Run the last two commands even when an earlier step fails, so that no formula
+or tap is left behind.
 
 ## 4. Commit + push
 
@@ -128,10 +138,36 @@ bumps are opened automatically by the upstream release workflow.
 
 ## 6. After bootstrap
 
-When hosted release automation is available and authorized, open the repository's **Settings**.
+When hosted release automation is available and authorized, open **Settings** in `thekaveh/aws-tui` (the application repository, not the tap).
 Select **Secrets and variables** → **Actions** → **Variables**.
 Set `HOMEBREW_TAP_ENABLED` to `true`.
 The workflow skips Homebrew updates until this switch is enabled.
 
 At the next authorized patch release, confirm that `bump-homebrew` opens a tap PR after PyPI publication.
 Review and merge that PR. Do not enable or dispatch hosted workflows while the local-only maintenance policy applies.
+
+### 6.1. Runtime requirement changes
+
+The bump job rewrites only the top-level `url` and `sha256`. It never edits resource blocks.
+When a release changes a runtime pin, the `check formula resources against the locked runtime` step fails before any PR opens, because the resource blocks still name the previous release.
+The step compares the formula with the macOS, Python 3.12 runtime requirements of the released lock, using `scripts/check_homebrew_resources.py`.
+
+Regenerate the formula by hand. The tap PR must carry:
+
+- A `resource` block for every changed package, with its PyPI sdist URL and SHA-256, checked against the published artifact.
+- No block for a package that the lock no longer requires.
+- The top-level `url` and `sha256` of the new sdist, as the bump job sets them.
+
+Before committing, run the check from an aws-tui checkout at the release tag:
+
+```bash
+requirements="${TMPDIR:-/tmp}/runtime-requirements.txt"
+uv export --locked --no-dev --no-emit-project --no-hashes --no-annotate \
+  --format requirements-txt --python 3.12 --output-file "$requirements"
+python3 scripts/check_homebrew_resources.py \
+  --formula ../homebrew-aws-tui/Formula/aws-tui.rb \
+  --requirements "$requirements"
+rm -f "$requirements"
+```
+
+Exit status 0 means every resource matches the lock.

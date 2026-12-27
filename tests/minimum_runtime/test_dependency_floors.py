@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from aws_tui.domain.local_fs import LocalFS
 from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
 from aws_tui.infra.config_store import Config, ConfigStore, Defaults, Keybindings
 from aws_tui.infra.duckdb import ICEBERG_EXTENSIONS, DuckDbOutcome, NativeDuckDb
+
+DUCKDB_FLOOR_OPT_IN = "AWS_TUI_DUCKDB_FLOOR"
 
 
 @pytest.mark.asyncio
@@ -79,13 +82,23 @@ async def test_textual_and_tomli_w_floors_construct_and_round_trip(tmp_path: Pat
         await app._aws_tui_shutdown()
 
 
+@pytest.mark.skipif(
+    os.environ.get(DUCKDB_FLOOR_OPT_IN) != "1",
+    reason=(
+        "set AWS_TUI_DUCKDB_FLOOR=1 to run: INSTALL fetches DuckDB extensions over "
+        "the network into the real ~/.duckdb"
+    ),
+)
 def test_duckdb_floor_loads_iceberg_extensions_and_supports_interrupt() -> None:
     """The declared duckdb floor must actually provide what the port uses.
 
-    Runs in the lowest-supported-dependencies CI job, which installs the
-    duckdb extra at the lowest resolution so this exercises the declared
-    floor itself. The importorskip keeps it green for anyone running the
-    suite without the extra.
+    Opt-in: runs only when AWS_TUI_DUCKDB_FLOOR=1 is set, which the
+    lowest-supported-dependencies jobs in ci.yml and release.yml both do. Those
+    jobs install the duckdb extra at the lowest resolution, so this exercises the
+    declared floor itself. Everywhere else it is skipped. The INSTALL statements
+    need the network, and DuckDB writes its extension cache under the real $HOME,
+    which the test fixture's Path.home patch does not cover. The importorskip
+    keeps it green when the extra is not installed.
     """
     duckdb = pytest.importorskip("duckdb")
 
@@ -102,9 +115,10 @@ def test_duckdb_floor_loads_iceberg_extensions_and_supports_interrupt() -> None:
         connection.close()
 
     # T1a: no job anywhere else exercises the *port*'s real statements against a
-    # real engine -- everything above drives raw duckdb. A bogus profile needs no
-    # network, so this stays offline while still driving NativeDuckDb's own
-    # statements through a real engine rather than a fake one.
+    # real engine -- everything above drives raw duckdb. NativeDuckDb.query runs
+    # the same INSTALL/LOAD statements before it reaches the bogus profile, so on
+    # a cold extension cache it needs the network. The bogus profile only keeps
+    # this run away from any real AWS profile; it does not make the test offline.
     result = NativeDuckDb().query(
         "SELECT 1", profile="definitely-not-a-real-profile", region="us-east-1"
     )

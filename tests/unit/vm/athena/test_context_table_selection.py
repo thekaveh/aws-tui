@@ -310,6 +310,42 @@ async def test_bounded_empty_page_discovery_exposes_failure_instead_of_ready_sta
 
 
 @pytest.mark.asyncio
+async def test_capped_listing_without_the_retained_table_keeps_the_loaded_tables_choosable():
+    """The cap cannot prove the retained table absent, so no table is chosen for the user.
+
+    The listing itself is not a failure: the picker stays usable (IDLE with the
+    loaded tables) and the list reports its cap, so the user can choose a table.
+    """
+    client = ContextTablesClient()
+    names = [f"t{number:04d}" for number in range(1_100)]
+    client.pages = {
+        ('other"db', None if start == 0 else f"p{start}"): (
+            names[start : start + 100],
+            f"p{start + 100}" if start + 100 < len(names) else None,
+        )
+        for start in range(0, len(names), 100)
+    }
+    page = make_page_vm(client)
+    try:
+        await page.setup()
+        await page.tables.refresh()
+        await page.select_table('shared"table')
+        await page.select_database('other"db')
+        assert page.tables.limit_reached
+        assert page.tables.state is PaneState.IDLE
+        assert page.tables.error_text is None
+        assert len(page.tables.items) == 1_000
+        assert page.selected_table_ref is None
+        assert page.query.sql == ""
+        await page.select_table("t0005")
+        assert page.selected_table_ref.table_name == "t0005"
+        assert page.query.sql == select_starter_sql(page.selected_table_ref)
+    finally:
+        await page.shutdown()
+        page.dispose()
+
+
+@pytest.mark.asyncio
 async def test_empty_context_retains_confirmed_authored_sql_and_document():
     client = ContextTablesClient()
     page = make_page_vm(client)

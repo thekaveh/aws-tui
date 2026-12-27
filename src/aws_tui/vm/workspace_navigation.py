@@ -81,7 +81,11 @@ async def resolve_service_target(page: object, target: NavigationTarget) -> None
     ):
         raise WorkspaceError("invalid")
     _checkpoint()
-    await page.setup()
+    if isinstance(page, GluePageVM):
+        # Navigation pages the database list only within its own budget, so setup must not.
+        await page.setup(discover_remembered=False)
+    else:
+        await page.setup()
     _checkpoint()
     selected = dict(target.selectors)
     select: Callable[[str], Awaitable[None]]

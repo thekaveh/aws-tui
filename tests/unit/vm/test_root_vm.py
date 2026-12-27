@@ -200,7 +200,7 @@ async def test_adopt_prepared_service_vm_updates_connection_without_rebuilding()
     )
     await root.switch_connection_with(original, TokenState.EXPIRED)
     await root.switch_service("athena")
-    candidate = root.build_service_vm("athena", refreshed)
+    candidate = service.build_vm(refreshed)
     candidate.construct()  # type: ignore[attr-defined]
 
     await root.adopt_prepared_service_vm(

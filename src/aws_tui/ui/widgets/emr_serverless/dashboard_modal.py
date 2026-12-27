@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal
 
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, VerticalScroll
+from textual.css.query import NoMatches
 from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static, Switch
@@ -17,11 +18,21 @@ from aws_tui.ui.widgets.modal_button import ModalButton
 
 if TYPE_CHECKING:
     from aws_tui.infra.browser import BrowserPort
+    from aws_tui.vm.clipboard_vm import ClipboardChannel
     from aws_tui.vm.emr_serverless.dashboard_vm import DashboardTarget
     from aws_tui.vm.emr_serverless.page_vm import EmrServerlessPageVM
 
 _ATTEMPT_ERROR = "Attempt must be a whole number greater than or equal to 1, or blank for latest."
 _STALE = "The reviewed run is no longer current. Review the selected run again."
+# The controls a delivery disables; one that had the focus gets it back afterwards.
+_DISABLED_WHILE_WORKING = frozenset(
+    {
+        "emr-dashboard-open",
+        "emr-dashboard-copy",
+        "emr-dashboard-attempt",
+        "emr-dashboard-system-logs",
+    }
+)
 
 
 class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
@@ -55,7 +66,7 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
         page: EmrServerlessPageVM,
         *,
         browser: BrowserPort,
-        copy_link: Callable[[str], Awaitable[None]],
+        copy_link: Callable[[str], Awaitable[ClipboardChannel | None]],
         mode: Literal["open", "copy"] = "open",
         on_closed_open: Callable[[DashboardTarget], None] | None = None,
     ) -> None:
@@ -70,6 +81,7 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
         self._working = False
         self._invalidated = False
         self._dismissed_review = False
+        self._focus_after_delivery: str | None = None
         self._on_closed_open = on_closed_open
         self._closed_open_reported = False
 
@@ -132,6 +144,16 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
         self._sync_controls()
         self._status(_STALE)
 
+    def action_commit_focused(self) -> None:
+        # Enter is the app's priority descend key; AwsTuiApp.action_descend routes it here.
+        focused = self.focused
+        if isinstance(focused, ModalButton):
+            focused.press()
+        elif isinstance(focused, Switch):
+            focused.toggle()
+        else:
+            self._start(self._mode)
+
     def action_open(self) -> None:
         self._start("open")
 
@@ -153,10 +175,18 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
             self._status(_ATTEMPT_ERROR)
             return
         logs = self.query_one("#emr-dashboard-system-logs", Switch).value
+        focused = self.focused
+        self._focus_after_delivery = (
+            focused.id if focused is not None and focused.id in _DISABLED_WHILE_WORKING else None
+        )
         # Admission is synchronous so two queued button events cannot both
         # enqueue a worker before either has started.
         self._working = True
         self._sync_controls()
+        if self._focus_after_delivery is not None:
+            # Disabling the focused control hands the focus to Close, so a second
+            # Enter would close the review and cancel this delivery.
+            self.set_focus(None)
         self._status("Requesting a fresh dashboard link…")
         self._run_lifecycle_worker(
             lambda: self._perform(mode, attempt, logs),
@@ -191,6 +221,7 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
             if not self._page.dashboards.available(self._target) and not self._dismissed_review:
                 self.invalidate()
             self._sync_controls()
+            self._restore_focus_after_delivery()
         if opened and self._dismissed_review:
             if not self._closed_open_reported:
                 self._closed_open_reported = True
@@ -206,6 +237,17 @@ class DashboardModal(DeferredWorkerMixin, ModalScreen[None]):
             # An admitted OS request cannot be recalled. Keep its actual
             # outcome visible for the reviewed target alongside ownership loss.
             self._status(f"{message} {_STALE}")
+
+    def _restore_focus_after_delivery(self) -> None:
+        target = self._focus_after_delivery
+        self._focus_after_delivery = None
+        if target is None or not self.is_attached or self._dismissed_review:
+            return
+        if self._invalidated:
+            # Open and Copy stay disabled for a review that lost ownership.
+            target = "emr-dashboard-cancel"
+        with suppress(NoMatches):
+            self.query_one(f"#{target}").focus()
 
     def action_cancel(self) -> None:
         self._dismissed_review = True

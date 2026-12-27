@@ -7,7 +7,17 @@ import pytest
 
 from aws_tui import app as app_module
 from aws_tui.app import AwsTuiApp
+from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection
+
+
+def _selected_root(**extra: object) -> SimpleNamespace:
+    """The root the boot chain reads when it restores the selected source after a fallback."""
+    return SimpleNamespace(
+        active_auth_state=TokenState.CONNECTED,
+        refresh_connection_state=lambda *_args: None,
+        **extra,
+    )
 
 
 def _connection(name: str) -> Connection:
@@ -43,6 +53,7 @@ async def test_initial_mount_bounds_the_entire_fallback_chain(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: others),
             log_sink=_Log(),
+            root_vm=_selected_root(),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)
@@ -137,6 +148,7 @@ async def test_boot_chain_stops_when_the_time_budget_is_exhausted(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: others),
             log_sink=_Log(),
+            root_vm=_selected_root(),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)
@@ -193,6 +205,108 @@ async def test_boot_chain_stops_when_the_time_budget_is_exhausted(
     assert app._boot_in_flight is False
 
 
+_HINT = "open the command palette and choose Retry active source credentials"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("names", "outcomes", "expected"),
+    [
+        pytest.param(
+            ["initial", "second", "third"],
+            {"initial": "unreachable", "second": "timeout"},
+            [
+                ("initial endpoint unreachable", "trying next"),
+                ("second timed out", None),
+                ("stopped with 1 source not tried, both panes set to local", _HINT),
+            ],
+            id="a-timeout-stops-the-chain",
+        ),
+        pytest.param(
+            ["initial", "second"],
+            {"initial": "unreachable", "second": "forbidden"},
+            [
+                ("initial endpoint unreachable", "trying next"),
+                ("second access denied", None),
+                ("all sources unavailable, both panes set to local", _HINT),
+            ],
+            id="the-last-candidate-fails",
+        ),
+        pytest.param(
+            ["initial", "second", "third"],
+            {"initial": "unreachable"},
+            [
+                ("initial endpoint unreachable", None),
+                ("stopped with 2 sources not tried, both panes set to local", _HINT),
+            ],
+            id="the-budget-runs-out",
+        ),
+    ],
+)
+async def test_boot_chain_says_trying_next_only_when_another_source_follows(
+    monkeypatch: pytest.MonkeyPatch,
+    names: list[str],
+    outcomes: dict[str, str],
+    expected: list[tuple[str, str | None]],
+) -> None:
+    """Each failure said "trying next", also when a timeout, the budget or the end of the chain
+    stopped it, and the fallback said "all sources unavailable" although sources were not tried."""
+    chain = [_connection(name) for name in names]
+    advised: list[tuple[str, object]] = []
+
+    class _Log:
+        def info(self, event: str, **fields: object) -> None:
+            del event, fields
+
+        def error(self, event: str, **fields: object) -> None:
+            del event, fields
+
+    app = object.__new__(AwsTuiApp)
+    object.__setattr__(
+        app,
+        "_app_ctx",
+        SimpleNamespace(
+            connection_resolver=SimpleNamespace(list=lambda **_: chain[1:]),
+            log_sink=_Log(),
+            root_vm=_selected_root(
+                chrome=SimpleNamespace(toast_stack=object()),
+            ),
+        ),
+    )
+    object.__setattr__(app, "_boot_in_flight", True)
+
+    async def try_connection(self: AwsTuiApp, connection: Connection, *, timeout: float) -> str:
+        del self, timeout
+        if connection.name not in outcomes:
+            raise AssertionError(f"{connection.name} must not be tried")
+        if len(outcomes) == 1:
+            # Burn the whole budget, so the next candidate is refused by the budget.
+            await asyncio.sleep(0.05)
+        return outcomes[connection.name]
+
+    async def no_toast(self: AwsTuiApp, connection: Connection, *, index: int, total: int) -> bool:
+        del self, connection, index, total
+        return False
+
+    async def mount_local(self: AwsTuiApp, *, initial_conn: Connection, reason: str) -> bool:
+        del self, initial_conn, reason
+        return True
+
+    def advise(_stack: object, **kwargs: object) -> None:
+        advised.append((str(kwargs["message"]), kwargs.get("action")))
+
+    monkeypatch.setattr(app_module, "_BOOT_CHAIN_BUDGET_SECONDS", 0.01 if len(outcomes) == 1 else 5)
+    monkeypatch.setattr(app_module.notifications, "advise", advise)
+    monkeypatch.setattr(AwsTuiApp, "_try_connection", try_connection)
+    monkeypatch.setattr(AwsTuiApp, "_raise_attempt_toast_after_grace", no_toast)
+    monkeypatch.setattr(AwsTuiApp, "_mount_local_only_dual_pane", mount_local)
+    monkeypatch.setattr(AwsTuiApp, "_mark_connection_unreachable", lambda *args: None)
+
+    await app._initial_mount_worker(initial_conn=chain[0])
+
+    assert advised == expected
+
+
 @pytest.mark.asyncio
 async def test_a_cancelled_boot_attempt_dismisses_its_visible_attempt_toast(
     monkeypatch: pytest.MonkeyPatch,
@@ -219,6 +333,7 @@ async def test_a_cancelled_boot_attempt_dismisses_its_visible_attempt_toast(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: []),
             log_sink=_Log(),
+            root_vm=_selected_root(),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)

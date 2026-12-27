@@ -42,6 +42,25 @@ async def test_query_reuse_modal_validates_age_applies_explicitly_and_cancels(tm
         assert client.start_calls == []
 
 
+async def test_enter_toggles_the_switch_and_applies_from_the_age_field(tmp_path):
+    """Enter on the switch or in the age field did nothing: the modal had no commit action."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, client, pilot):
+        modal = await open_options(app, pilot)
+        toggle = modal.query_one("#athena-reuse-enabled", Switch)
+        await focus_and_settle(toggle)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert toggle.value
+        age = modal.query_one("#athena-reuse-age", Input)
+        await focus_and_settle(age)
+        age.value = "15"
+        await pilot.press("enter")
+        await wait_until(lambda: app.screen is not modal, what="options applied from the age field")
+        assert page.query.reuse_enabled
+        assert page.query.reuse_max_age_minutes == 15
+        assert client.start_calls == []
+
+
 async def test_managed_workgroup_disables_reuse_with_explanation(tmp_path):
     async with _mounted_athena_app(tmp_path) as (app, _ctx, page, client, pilot):
         await page.select_workgroup("analysts")

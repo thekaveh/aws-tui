@@ -271,7 +271,7 @@ def test_update_refuses_to_reuse_a_revision_shared_by_another_connection(
             update(name, entry)
 
         monkeypatch.setattr(store, "update_connection", record_update)
-        with pytest.raises(ConfigError, match="referenced by another connection"):
+        with pytest.raises(ConfigError, match="another connection uses this keychain entry"):
             vm.update("secure", replace(_entry("secure"), access_key_id="THIRDKEY"))
 
         assert persisted == []
@@ -312,7 +312,7 @@ def test_add_refuses_to_reuse_a_primary_service_shared_by_another_connection(
         vm.remove("secure")
         before_secrets = dict(keychain._store)
 
-        with pytest.raises(ConfigError, match="referenced by another connection"):
+        with pytest.raises(ConfigError, match="another connection uses this keychain entry"):
             vm.add(replace(_entry("secure"), access_key_id="NEWKEY"))
 
         assert "secure" not in store.load().connections
@@ -478,6 +478,41 @@ def test_add_rejects_name_collision_with_non_s3_connection(tmp_path: Path) -> No
 
     assert store.load().connections["shared"].kind == "aws"
     vm.dispose()
+
+
+def test_add_succeeds_when_another_connection_keychain_entry_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    """The name check reads no secret, so another source's keychain error cannot stop Add."""
+
+    class _UnreadableServiceKeychain(InMemoryKeychain):
+        unreadable: str | None = None
+
+        def get(self, service: str, key: str) -> str | None:
+            if service == self.unreadable:
+                raise RuntimeError("keychain entry is unreadable")
+            return super().get(service, key)
+
+    store = ConfigStore(path=tmp_path / "config.toml")
+    keychain = _UnreadableServiceKeychain()
+    vm = S3ConnectionsVM(
+        resolver=ConnectionResolver(config_store=store, keychain=keychain),
+        config_store=store,
+        keychain=keychain,
+        hub=new_hub(),
+        dispatcher=NULL_DISPATCHER,
+    )
+    vm.construct()
+    try:
+        vm.add(_entry("locked"))
+        keychain.unreadable = app_keychain_service("locked")
+
+        vm.add(_entry("fresh"))
+
+        assert {"locked", "fresh"} <= set(store.load().connections)
+        assert keychain.get(app_keychain_service("fresh"), "secret_access_key") == "SECRETTEST"
+    finally:
+        vm.dispose()
 
 
 def test_update_with_renamed_entry_rejected(tmp_path: Path) -> None:

@@ -58,3 +58,8 @@ def test_hostile_environment_snapshots_are_identical() -> None:
         for case in HOSTILE_ENVIRONMENTS
     )
     assert len(set(snapshots)) == 1
+    # Equal blank renders would pass the check above; the rail must show its content.
+    [rendered] = set(snapshots)
+    for label in ("S3", "EMR", "Glue", "Athena", "⚙", "▌"):
+        assert label in rendered, label
+    assert rendered.index("▌") < rendered.index("S3") < rendered.index("⚙")

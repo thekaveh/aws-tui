@@ -121,6 +121,7 @@ class ThemePickerVM(IsolatedComponentVM):
             on_preview if on_preview is not None else (lambda _name: True)
         )
         self._active_theme: str = active_theme
+        self._preview_failure: str = ""
 
         self._options: list[ThemeOptionVM] = [
             ThemeOptionVM(
@@ -165,6 +166,11 @@ class ThemePickerVM(IsolatedComponentVM):
         return self._active_theme
 
     @property
+    def preview_failure(self) -> str:
+        """The text for the last failed preview, or ``""`` after a good one."""
+        return self._preview_failure
+
+    @property
     def pick_theme_command(self) -> RelayCommandOf[str]:
         return self._pick_theme_command
 
@@ -203,10 +209,6 @@ class ThemePickerVM(IsolatedComponentVM):
             self._inner.current = option.inner if option is not None else None
         self._publish("active_theme")
 
-    def next_theme(self) -> str:
-        """Return the next theme in the cycle order. Wraps at the end."""
-        return next_theme_name([opt.name for opt in self._options], self._active_theme)
-
     # ── Internal ────────────────────────────────────────────────────────────
 
     def _pick(self, name: str | None) -> None:
@@ -222,12 +224,22 @@ class ThemePickerVM(IsolatedComponentVM):
         Calls the injected ``on_preview`` (which the modal wires to
         ``AwsTuiApp.switch_theme`` so the live repaint cascade fires)
         then updates ``active_theme`` so the row marker follows the
-        cursor.
+        cursor. A failed preview keeps ``active_theme`` and sets
+        ``preview_failure``; the next good preview clears it.
         """
         if not name:
             return
         if self._on_preview(name):
+            self._set_preview_failure("")
             self.set_active(name)
+        else:
+            self._set_preview_failure(f"Could not apply {name}")
+
+    def _set_preview_failure(self, text: str) -> None:
+        if self._preview_failure == text:
+            return
+        self._preview_failure = text
+        self._publish("preview_failure")
 
     def _initial_children(self) -> Iterable[ComponentVMOf[ThemeOptionState]]:
         return tuple(opt.inner for opt in self._options)

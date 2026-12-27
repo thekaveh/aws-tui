@@ -25,10 +25,10 @@ right for.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from reactivex.abc import DisposableBase
 from rich.cells import cell_len, set_cell_size
-from rich.markup import escape as _markup_escape
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
@@ -38,11 +38,16 @@ from textual.widget import Widget
 from textual.widgets import Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.markup import escape_markup as _markup_escape
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._row_window import row_window
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.entry_vm import EntryVM
 from aws_tui.vm.file_manager.pane_vm import PaneVM
+
+if TYPE_CHECKING:
+    from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM
 
 
 def _truncate(text: str, max_width: int) -> str:
@@ -222,11 +227,14 @@ class EntryRow(Widget):
         vm = self._entry_vm
         host = self._find_pane()
         name_width = host.name_column_width if host is not None else _DEFAULT_NAME_WIDTH
-        shown = _truncate(vm.display_name, name_width)
+        # Escape first: a raw control character would reach the terminal, and it
+        # counts as zero cells, so the truncation would measure the wrong width.
+        name = escape_controls(vm.display_name)
+        shown = _truncate(name, name_width)
         # Only offer a tooltip when the column actually hid something; a
         # tooltip repeating a fully visible name is noise on every row.
         self._sync_tooltip(
-            vm.display_name if shown != vm.display_name else None,
+            name if shown != name else None,
             host.vm.entry_tooltip_hint if host is not None else None,
         )
         return shown, name_width
@@ -274,14 +282,19 @@ class EntryRow(Widget):
           Cursor is also moved to the row so subsequent shift+clicks
           extend from a known anchor.
         - First click without shift: switch pane focus + move cursor.
-        - Click on the current row: delegates to
+        - Click on the current row of the focused pane: delegates to
           :meth:`PaneVM.activate`.
         """
         host = self._find_pane()
         if host is None:
             return
 
+        dual_vm = host._dual_pane_vm()
+        focused_before = dual_vm.focused if dual_vm is not None else None
         await host.on_click(event)
+        # A click that moved the focus to this pane is the "first click": it
+        # never activates the row, even when the cursor is already on it.
+        switched_focus = dual_vm is not None and dual_vm.focused is not focused_before
 
         filtered = host.vm.filtered_entries
         try:
@@ -290,10 +303,12 @@ class EntryRow(Widget):
             return
 
         # Modifier-click → multi-select toggle. We accept Shift, Meta
-        # (Cmd on macOS), or Ctrl as the modifier because most macOS
-        # terminals reserve Shift+Click for native text-selection and
-        # never forward it to the app — Cmd+Click is the reliable path
-        # there. The ".." parent link is not markable.
+        # (Alt, or Option on macOS) or Ctrl, the three modifier bits of an
+        # xterm mouse report, because many terminals keep Shift+Click for
+        # their own text selection. A report has no Command bit, so
+        # Cmd+Click never arrives here; a click counts only when the
+        # terminal forwards its modifier. The ".." parent link is not
+        # markable.
         modifier_pressed = bool(
             getattr(event, "shift", False)
             or getattr(event, "meta", False)
@@ -306,6 +321,9 @@ class EntryRow(Widget):
 
         if not self._entry_vm.is_current:
             host.vm.move_cursor_to(target_index)
+            return
+
+        if switched_focus:
             return
 
         await host.vm.activate(target_index)
@@ -358,6 +376,12 @@ class _RowSpacer(Widget):
 
 class _PaneBody(VerticalScroll):
     """The scrolling body of a pane; it reports scrolls and resizes to the pane."""
+
+    # One cell, as _PANE_CHROME_PADDING budgets: Textual's two-cell default
+    # cut the time off the MODIFIED column of every row once the listing scrolled.
+    DEFAULT_CSS = """
+    _PaneBody { scrollbar-size-vertical: 1; }
+    """
 
     def __init__(self, on_view_change: Callable[[], None], *, id: str | None = None) -> None:
         super().__init__(id=id)
@@ -622,7 +646,8 @@ class Pane(Widget):
         offset = getattr(event, "offset", None)
         on_border = offset is not None and offset.y == 0
         vm = self._vm.viewmodel
-        text = f"{vm.copy_path}\n\n{self._vm.path_tooltip_hint}" if on_border else None
+        path = escape_controls(vm.copy_path)
+        text = f"{path}\n\n{self._vm.path_tooltip_hint}" if on_border else None
         if text != self._path_tooltip_text:
             self._path_tooltip_text = text
             self.tooltip = Text(text) if text is not None else None
@@ -657,19 +682,30 @@ class Pane(Widget):
         if getattr(event, "widget", None) is self and offset is not None and offset.y == 0:
             self.copy_current_path()
             return
+        dual_vm = self._dual_pane_vm()
+        if dual_vm is None:
+            return
+        from aws_tui.vm.file_manager.dual_pane_vm import FocusedPane
+
+        want = FocusedPane.LEFT if self._vm is dual_vm.left else FocusedPane.RIGHT
+        if dual_vm.focused is not want:
+            dual_vm.switch_focus_command.execute()
+            # A click on the header or border does not move Textual focus, so it
+            # stayed in the other pane's body, and the pane keys acted there.
+            body = self._body()
+            if body is not None and body.focusable:
+                body.focus(scroll_visible=False)
+            else:
+                self.app.set_focus(None)
+
+    def _dual_pane_vm(self) -> DualPaneVM | None:
+        """The view model of the enclosing ``DualPane``, or ``None`` outside one."""
         node: object | None = self
         while node is not None:
             if type(node).__name__ == "DualPane":
-                dual_vm = getattr(node, "vm", None)
-                if dual_vm is None:
-                    return
-                from aws_tui.vm.file_manager.dual_pane_vm import FocusedPane
-
-                want = FocusedPane.LEFT if self._vm is dual_vm.left else FocusedPane.RIGHT
-                if dual_vm.focused is not want:
-                    dual_vm.switch_focus_command.execute()
-                return
+                return getattr(node, "vm", None)
             node = getattr(node, "parent", None)
+        return None
 
     # ── Internal ────────────────────────────────────────────────────────────
 
@@ -701,9 +737,9 @@ class Pane(Widget):
         # measure 1, and this project already paid for that lesson through
         # PR #76 -> #77 -> #79, where BMP symbols with VS-16 came out as
         # 1-cell text outlines and broke the surrounding width maths.
-        self.border_title = _markup_escape(vm.border_title)
+        self.border_title = _markup_escape(escape_controls(vm.border_title))
         if vm.border_subtitle is not None:
-            self.border_subtitle = _markup_escape(vm.border_subtitle)
+            self.border_subtitle = _markup_escape(escape_controls(vm.border_subtitle))
 
     def _on_vm_property_changed(self, property_name: str) -> None:
         if property_name in _BODY_REFRESH_PROPS:
@@ -835,7 +871,8 @@ class Pane(Widget):
             # Same guard JobRunDetailPane / JobRunLogsPane already
             # apply for the same PaneState machine; the
             # file-manager pane was missed in the R24 sweep.
-            statics.append(Static(vm.placeholder_text, classes=placeholder_class, markup=False))
+            placeholder = escape_controls(vm.placeholder_text, keep_newlines=True)
+            statics.append(Static(placeholder, classes=placeholder_class, markup=False))
         if statics:
             body.mount(*statics, before=self._top_spacer)
         self._body_statics = statics

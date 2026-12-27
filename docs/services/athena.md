@@ -11,6 +11,10 @@ under the next supported AWS source. `Shift+W`, `Shift+C`, and `Shift+D` open
 the corresponding selector. Changing any parent context retires loaders,
 results, and app-owned execution state from the prior identity.
 
+These keys work when focus is outside the SQL editor. Entering Athena focuses
+the editor, where they type into the SQL. Press `Tab` to leave it first, or use
+`Ctrl+K`.
+
 After a workgroup, catalog or database change, Athena retains the previous table name when available.
 Otherwise, it selects the first available table and generates a quoted `SELECT * FROM "database"."table" LIMIT 5`.
 An empty database has no selected table or generated query.
@@ -39,7 +43,7 @@ Enabled load-more controls appear immediately after their selector.
 The segmented frame contains Query (`1`), History (`2`), Results (`3`), and
 Saved (`4`). Unavailable controls are omitted from the active focus ring.
 
-Context discovery stops at 1,000 items. A visible safety-limit state replaces **Load more** when this ceiling is reached.
+Context discovery stops at 1,000 items. At this ceiling, the load-more button (`↓`) shows `!` and is disabled.
 That state remains visible after refresh or navigation rollback.
 
 <a id="8-author-sql-and-use-local-files" name="8-author-sql-and-use-local-files"></a>
@@ -47,8 +51,12 @@ That state remains visible after refresh or navigation rollback.
 ## 2. Author SQL and use local files
 
 The **SQL** menu on Query provides completion, formatting, local files, and local snippets.
-Press `Alt+E` to open it, or use the command palette.
+Press `Alt+E` or choose the **SQL** button to open it, or use the command palette.
 These actions edit SQL without submitting a query. Run still applies the read-only policy before execution.
+
+`Ctrl+Space`, the `Ctrl+Alt` shortcuts and, on macOS, `Alt+E` need a terminal
+that reports them; see [Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+The **SQL** button and the command palette work in every terminal.
 
 <a id="81-complete-and-format-sql" name="81-complete-and-format-sql"></a>
 
@@ -74,11 +82,11 @@ Completion, formatting, and snippet insertion support editor undo.
 
 Use `Ctrl+Alt+O` to open a local UTF-8 `.sql` file.
 Use `Ctrl+Alt+S` to save it, or `Ctrl+Alt+Shift+S` to choose another path.
-The SQL menu provides the same commands when your terminal does not transmit these shortcuts.
+The SQL menu provides the same commands when your terminal does not report these shortcuts.
 Files must be regular files, at most 1 MiB; symbolic links are refused.
 
-The editor shows the filename or **Untitled**, plus a modified marker.
-The tooltip and Execution detail show a file's full path.
+The query status line in **Query controls** shows the filename or **Untitled**, plus a modified marker.
+Its tooltip and Execution detail show a file's full path.
 
 The marker compares SQL with the current document baseline.
 Opening or saving a file, or loading an AWS query or table query, sets that baseline.
@@ -110,18 +118,19 @@ Do not store secrets in SQL files or snippets. Snippet actions do not create or 
 
 Saved pages named queries and prepared statements separately.
 Opening either copies SQL into the editor without executing it.
-Each saved-query collection stops at 1,000 items and shows a safety-limit state instead of **Load more**.
+Each saved-query collection stops at 1,000 items. At this limit, its load-more button (`↓`) shows `!` and is disabled.
 The limit remains visible after refresh or navigation rollback.
 
 <a id="2-read-only-execution-policy" name="2-read-only-execution-policy"></a>
 
 ## 3. Read-only execution policy
 
-`Ctrl+Enter` dispatches exactly one statement only after the local SQLGlot
+`Ctrl+Enter` or the Run button (`▶`) dispatches exactly one statement only after the local SQLGlot
 Athena-dialect policy accepts it. The allowlist covers bounded read forms such
 as `SELECT`, approved set operations, selected `SHOW` and `DESCRIBE` forms, and
-safe `EXPLAIN`. DDL, DML, unload, call, transaction, analysis, and multiple
-statements fail closed before `StartQueryExecution`.
+safe `EXPLAIN`. DDL, DML, unload, call, transaction, analysis, table functions
+in `FROM`, `JOIN` or `LATERAL`, and multiple statements fail closed before
+`StartQueryExecution`.
 
 The complete grammar and examples are maintained in the
 [Cookbook](../cookbook.md#63-exact-read-only-sql-grammar). IAM, Lake
@@ -133,9 +142,9 @@ boundary after local validation.
 ## 4. Query lifecycle and results
 
 The app records the identity of each query it starts and polls until a terminal
-state. **Stop** or `Esc` interrupts submission or requests that Athena stop the
-app-owned query. A polling failure does not prove that the remote query stopped:
-Stop remains available after the error.
+state. The stop button (`■`) or `Esc` interrupts submission or requests that
+Athena stop the app-owned query. A polling failure does not prove that the
+remote query stopped: the stop button remains available after the error.
 
 Run first requests a stop for that query
 before submitting another. If the stop fails, the app keeps the original query
@@ -146,7 +155,7 @@ Results load at most
 1,000 rows per Athena page and retain the continuation token for `l` to load
 more. History hydrates selected execution detail, including bytes scanned and
 result reuse, with one `BatchGetQueryExecution` request per bounded 50-row
-history page. History stops at 1,000 executions and shows a safety-limit state instead of **Load more**.
+history page. History stops at 1,000 executions. At this limit, its load-more button (`↓`) shows `!` and is disabled.
 The limit remains visible after refresh or navigation rollback.
 
 Workgroup configuration determines customer-S3 output or Athena managed
@@ -154,7 +163,7 @@ results. Only a successful customer-S3 execution has an artifact that can be
 opened in the S3 service.
 
 The Query view orders Query controls, Query editor, then Execution detail. SQL,
-Run, Stop, Reuse, and query status participate in keyboard focus traversal when available. At the minimum supported terminal size of 80×24, the app uses a one-line banner
+the Run button (`▶`), the stop button (`■`), Reuse, and query status participate in keyboard focus traversal when available. At the minimum supported terminal size of 80×24, the app uses a one-line banner
 that names the service, source, region, and demo status. Compact controls and a
 scrollable Execution detail pane leave at least three rows for the SQL editor.
 
@@ -199,7 +208,8 @@ or options starts a new intent. Explicit cancellation retires that intent.
 On Results, arrow keys select individual cells. Press Enter or click the current cell to select it. This includes the first cell or a result containing only one cell.
 
 `Alt+Enter` opens the complete
-original value in a read-only, scrollable inspector. Escape or Close returns
+original value in a read-only, scrollable inspector. If your terminal sends
+`Alt+Enter` as `Enter`, choose **Inspect Athena cell** in the command palette. Escape or Close returns
 to the same original row and column when that execution and cell remain
 available. Null and empty strings have explicit status. Enter in the inspector
 does not execute SQL.
@@ -226,7 +236,7 @@ numeric-looking text; null stays last in both directions and ties retain
 loaded order. `Alt+R` clears both the local filter and sort. Filtering a selected
 row out clears its selection; sorting preserves a surviving original cell.
 
-Only explicit **Load more** or `l` fetches the next page. New rows enter the
+Only the load-more button (`↓`) or `l` fetches the next page. New rows enter the
 current filter and order. The 10,000-row safety ceiling can leave unfetched
 results: `more available` and `safety limit` are scope warnings, including when
 no loaded rows match. Local controls never rewrite or rerun SQL or fetch all
@@ -244,6 +254,7 @@ current Results view and yield while typing in an editor or modal.
 Choose **Export** on Results, press `Alt+X`, or select **Export Athena results to a local file** in the command palette.
 Choose a scope, format and local destination. The parent directory must exist.
 Select **Review**, check the source, execution, scope and destination, then select **Export**.
+`Enter` in the destination field also selects **Review**.
 An existing file requires the separate replacement switch after review. **Edit** returns to the form.
 
 **Loaded view** exports a captured snapshot of the visible rows, including the current filter and sort order.
@@ -264,9 +275,14 @@ Each column has `name`, `type` and `nullable` fields. Null is JSON `null`; an em
 
 **Original AWS CSV** is a complete-execution option that copies the original customer-S3 artifact unchanged.
 Its values follow AWS's encoding, rather than the normalized CSV convention above.
-It requires a successful DML execution with an available CSV output artifact and appropriate S3 and encryption-key access.
+
+It requires a successful execution whose Athena `StatementType` is `DML`, with an available CSV output artifact and appropriate S3 and encryption-key access.
+Athena reports a `SELECT` query as `DML`, so this does not conflict with the [read-only policy](#3-read-only-execution-policy).
+`SHOW` and `DESCRIBE` executions report `UTILITY` or `DDL`, so they are not eligible.
+
 Version-pinned retrieval also requires `s3:GetObjectVersion`; the metadata check requires `s3:GetObject`.
 For Athena-managed or missing-S3 output, choose normalized CSV or JSON to retrieve rows through Athena.
+Original AWS CSV is refused for a client-side-encrypted (`CSE_KMS`) result, because its S3 object holds ciphertext; choose normalized CSV or JSON instead.
 
 Exports stop at 256 MiB, 1,000,000 normalized rows, 10,000 provider requests or 300 seconds of processing.
 Original AWS CSV has an unknown row count; byte, request and time limits still apply.
@@ -341,8 +357,9 @@ Iceberg snapshot requests also prefill the editor under the same source.
 
 `i` inserts a copied table reference only when its
 source identity matches the active Athena context. The command palette can
-open one unambiguous query table in Glue or a validated successful result
-artifact in S3. None of these handoffs substitutes another profile.
+open one unambiguous query table in Glue. It can also open a validated result
+artifact in S3, but only from Results with a loaded execution or History with
+a succeeded selection. None of these handoffs substitutes another profile.
 
 Glue table and Iceberg snapshot handoffs fill the editor with a quoted `SELECT *` starter ending in `LIMIT 5`.
 They never execute it.
@@ -356,5 +373,6 @@ It also describes parsing, paging and execution ownership.
 The [Contract ledger](../contract-ledger.md) records locked SDK request shapes and SQL policy compatibility.
 Contributors can use the [testing guide](../architecture.md#5-testing-pyramid) for verification workflows.
 
-Demo mode supplies synthetic workgroups, query states, results, saved SQL, managed output, customer-S3 artifacts and scoped denial.
+Demo mode supplies synthetic workgroups, query states, results, saved SQL and customer-S3 artifacts.
+Its scoped denial is the result-access-denied execution `q-dev-access-denied` on `demo-dev`.
 It sends no AWS requests. Local SQL file and snippet actions still use your filesystem.

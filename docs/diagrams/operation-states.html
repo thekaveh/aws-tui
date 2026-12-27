@@ -23,7 +23,7 @@
   <section class="frame">
     <svg viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
       <title id="title">aws-tui operation states</title>
-      <desc id="desc">Four independent machines. Athena moves queued to running, then succeeded, failed, or cancelled; app-owned cancellation affects only app-started executions. Transfers pass pending and running before completed, skipped, failed, or cancelled, with per-entry cancellation. EMR Serverless has four pre-running states, running, success, failed, cancelling, and cancelled; AWS owns transitions; app cancellation and cloning use APIs. Logs move from empty target through idle and loading to ready, truncated, no log configuration, no files, or error.</desc>
+      <desc id="desc">Four independent machines. Athena moves queued to running, then succeeded or failed; a queued or running execution can be cancelled, and app-owned cancellation affects only app-started executions. Transfers pass pending and running before completed, skipped, or failed; a pending or running entry can be cancelled, per entry. EMR Serverless has four pre-running states, running, success, failed, cancelling, and cancelled; a run in any pre-running state or running can move to cancelling; AWS owns transitions; app cancellation and cloning use APIs. Logs move from empty target through idle and loading to ready, truncated, no log configuration, no files, or error.</desc>
       <defs>
         <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
         <marker id="arrow" markerWidth="9" markerHeight="7" refX="8.5" refY="3.5" orient="auto"><polygon points="0 0,9 3.5,0 7" fill="#94a3b8"/></marker>
@@ -136,6 +136,7 @@
         <path d="M767 588V616H1087V596"/>
         <path d="M767 588V616H1257V596"/>
         <path d="M1340 564H1347"/>
+        <path d="M367 510H1257V532"/>
 
         <path d="M220 774H227"/><path d="M365 774H372"/><path d="M520 774H612"/>
         <path d="M450 798V826H842V806"/>
@@ -144,9 +145,16 @@
         <path d="M450 798V826H1360V806"/>
       </g>
 
+      <g fill="none" stroke="#94a3b8" stroke-width="2">
+        <path d="M325 120V96"/>
+        <path d="M325 330V306"/>
+        <path d="M62 534V526H673V534M367 526V510"/>
+      </g>
+
       <g font-family="Fira Code Embedded" font-size="10" fill="#94a3b8" text-anchor="middle">
-        <text x="565" y="212">the app stops only an execution it started</text>
-        <text x="565" y="422">cancel is per marked entry, mid-flight</text>
+        <text x="665" y="88">the app stops only an execution it started</text>
+        <text x="700" y="298">cancel is per marked entry, mid-flight</text>
+        <text x="1000" y="502">any pre-RUNNING state can be cancelled</text>
         <text x="935" y="632">the app polls; it never drives these</text>
         <text x="646" y="842">one load, five possible outcomes</text>
       </g>

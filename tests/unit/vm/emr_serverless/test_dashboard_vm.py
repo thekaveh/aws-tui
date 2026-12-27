@@ -18,6 +18,7 @@ from aws_tui.domain.filesystem import (
     ThrottledError,
     ValidationError,
 )
+from aws_tui.vm.clipboard_vm import ClipboardChannel
 from aws_tui.vm.emr_serverless.dashboard_vm import DashboardTarget, DashboardVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 
@@ -84,10 +85,44 @@ async def test_copy_and_browser_fallback_report_request_only(mode, browser_resul
         browser.open.return_value = browser_result
     result = await perform(vm, current, browser, copy, mode=mode)
     assert result.status == "copy_requested"
-    assert "check" in result.message.lower()
+    assert "no outcome" in result.message.lower()
     assert "copied" not in result.message.lower()
     copy.assert_awaited_once_with(URL)
     assert browser.open.call_count == (mode == "open")
+    await vm.aclose()
+
+
+@pytest.mark.parametrize(
+    ("channel", "status", "message"),
+    [
+        (ClipboardChannel.NATIVE, "copied", "Link copied to the system clipboard."),
+        (
+            ClipboardChannel.HELPER_FAILED,
+            "copy_failed",
+            "Link not copied to the system clipboard: the helper failed.",
+        ),
+        (
+            ClipboardChannel.TERMINAL_ONLY,
+            "copy_terminal_only",
+            "Link sent via OSC 52 only; your terminal may ignore it.",
+        ),
+        (
+            ClipboardChannel.NONE,
+            "copy_unavailable",
+            "Link not copied: no clipboard helper, and OSC 52 failed.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("mode", ["copy", "open"])
+async def test_copy_outcome_is_the_clipboard_writer_outcome(mode, channel, status, message):
+    """The review said "check the clipboard outcome", and that toast is under the review."""
+    vm, current, _client, browser, copy = setup_vm()
+    browser.open.return_value = False
+    copy.return_value = channel
+    result = await perform(vm, current, browser, copy, mode=mode)
+    assert (result.status, result.message) == (status, message)
+    assert vm.outcome == result
+    copy.assert_awaited_once_with(URL)
     await vm.aclose()
 
 
@@ -419,3 +454,30 @@ async def test_drain_of_a_run_cancelled_before_its_first_step_returns_instead_of
 
     assert calls == 0
     assert not vm.busy
+
+
+@pytest.mark.skipif(not hasattr(asyncio, "eager_task_factory"), reason="Python 3.12 eager tasks")
+@pytest.mark.parametrize(("mode", "error"), [("copy", None), ("open", AuthRequiredError)])
+async def test_request_that_finishes_inside_an_eager_create_task_releases_busy(mode, error):
+    """Textual runs tasks eagerly, so a run can finish before perform claims it.
+
+    The claim must not keep a finished run: busy stays set, the outcome is lost
+    and the next request reads "busy".
+    """
+    loop = asyncio.get_running_loop()
+    previous_factory = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        vm, current, client, browser, copy = setup_vm()
+        if error is not None:
+            client.get_dashboard_for_job_run.side_effect = error("denied")
+        first = await perform(vm, current, browser, copy, mode=mode)
+        assert not vm.busy
+        assert vm.outcome == first
+        assert vm.delivery_status == first.status
+        second = await perform(vm, current, browser, copy, mode=mode)
+        assert second.status == first.status != "busy"
+        assert client.get_dashboard_for_job_run.await_count == 2
+        await vm.aclose()
+    finally:
+        loop.set_task_factory(previous_factory)

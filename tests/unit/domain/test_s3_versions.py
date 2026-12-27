@@ -132,6 +132,34 @@ async def test_interleaved_pages_use_both_markers_without_losing_entries() -> No
     assert reads[1] == {**reads[0], "KeyMarker": "prefix/object", "VersionIdMarker": "v3"}
 
 
+async def test_listing_stops_once_the_marker_passes_the_exact_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key sorts before every longer key it prefixes, so a marker past it ends its history.
+
+    Paging on through the prefix neighbours counted them against the entry bound, and a key
+    with many neighbours (``a`` beside ``a0`` to ``a9999``) failed with no history shown.
+    """
+    import aws_tui.domain.s3_fs as module
+
+    monkeypatch.setattr(module, "_MAX_LISTING_ENTRIES", 3)
+    session = VersionSession(
+        {
+            "Versions": [row("v2"), row("v1"), row("n1", key="prefix/object0")],
+            "IsTruncated": True,
+            "NextKeyMarker": "prefix/object0",
+            "NextVersionIdMarker": "n1",
+        },
+        {
+            "Versions": [row("n2", key="prefix/object1"), row("n3", key="prefix/object2")],
+            "IsTruncated": False,
+        },
+    )
+    listing = await fs(session).list_versions(PATH)
+    assert {v.version_id for v in listing.versions} == {"v1", "v2"}
+    assert sum(op == "list_object_versions" for op, _ in session.calls) == 1
+
+
 @pytest.mark.parametrize(
     "markers",
     [
@@ -395,6 +423,21 @@ async def test_changed_null_observation_cannot_be_retrieved_as_the_chosen_versio
     with pytest.raises(ConflictError, match=r"changed"):
         await fs(session).version_source(selected("null")).read_stream(PATH)
     assert [op for op, _ in session.calls] == ["head_object"]
+
+
+async def test_millisecond_listing_time_matches_whole_second_head_header() -> None:
+    # MinIO and Ceph list LastModified with milliseconds; the HEAD header has whole seconds.
+    listed = selected("v1", modified=MODIFIED.replace(microsecond=250_000))
+    body = BytesBody()
+    session = ReadVersionSession(
+        ("head_object", head("v1")),
+        ("head_object", head("v1")),
+        ("get_object", head("v1", Body=body)),
+    )
+    source = fs(session).version_source(listed)
+    assert (await source.stat(PATH)).size == 7
+    stream = await source.read_stream(PATH, chunk_size=3)
+    assert b"".join([chunk async for chunk in stream]) == b"payload"
 
 
 async def test_get_response_identity_is_checked_and_body_closed_on_rejection() -> None:

@@ -8,6 +8,7 @@ slot is reserved."""
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import ClassVar
 
 from reactivex.abc import DisposableBase
@@ -19,10 +20,13 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from aws_tui.domain.emr_serverless import JobRunDetail, JobRunSummary
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._focus_guard import is_on_active_screen
 from aws_tui.vm.emr_serverless.job_run_detail_vm import JobRunDetailVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 
+#: One glyph per job-run state, the same shapes as the runs list chips
+#: (``job_runs_pane._STATE_GLYPH``).
 _TERMINAL_GLYPH: dict[str, str] = {
     "SUCCESS": "✓",
     "FAILED": "✗",
@@ -30,6 +34,9 @@ _TERMINAL_GLYPH: dict[str, str] = {
     "CANCELLING": "⊘",
     "RUNNING": "●",
     "PENDING": "⏸",
+    "SUBMITTED": "↻",
+    "SCHEDULED": "↻",
+    "QUEUED": "↻",
 }
 
 
@@ -45,9 +52,6 @@ class JobRunDetailPane(Widget, can_focus=True):
     JobRunDetailPane .detail-row {
         height: auto;
         padding: 0 1;
-    }
-    JobRunDetailPane .detail-key {
-        text-style: bold;
     }
     """
 
@@ -70,6 +74,9 @@ class JobRunDetailPane(Widget, can_focus=True):
         super().__init__(id=id, classes=classes)
         self._vm: JobRunDetailVM = vm
         self._sub: DisposableBase | None = None
+        # The body rows the last rebuild mounted, in order, and the run they show.
+        self._row_widgets: list[Static] = []
+        self._rows_run: tuple[str, str] | None = None
 
     def compose(self) -> ComposeResult:
         yield VerticalScroll(id="detail-body")
@@ -117,7 +124,48 @@ class JobRunDetailPane(Widget, can_focus=True):
             body = self.query_one("#detail-body", VerticalScroll)
         except Exception:
             return
+        # Job-run fields are AWS-returned content: show their control characters
+        # as escapes, never as terminal sequences.
+        rows = [
+            (escape_controls(text, keep_newlines=True), classes) for text, classes in self._rows()
+        ]
+        metadata = self._vm.detail or self._vm.summary
+        run = None if metadata is None else (metadata.application_id, metadata.job_run_id)
+        shown = self._row_widgets
+        if (
+            run is not None
+            and run == self._rows_run
+            and len(shown) == len(rows)
+            and all(
+                widget.parent is body and widget.has_class(classes)
+                for widget, (_text, classes) in zip(shown, rows, strict=True)
+            )
+        ):
+            # A poll of the same run keeps its rows: updating them in place
+            # keeps the scroll offset, where a remount would reset it.
+            for widget, (text, _classes) in zip(shown, rows, strict=True):
+                widget.update(text)
+            return
+        self._rows_run = run
         body.remove_children()
+        # All rows that render AWS-returned content are mounted
+        # with ``markup=False`` so square brackets in user-supplied
+        # job-run fields (entry_point, args, spark params, IAM ARN,
+        # error/state-details text) are NOT parsed as Rich markup
+        # tags. Pre-fix the user hit a crash when a failed job's
+        # error text contained ``[ContainerError(ContainerGroupId=
+        # cecf82cd-c71a-…)]`` — Rich's parser saw the leading ``[``,
+        # tried to read the GUID as a tag value, and failed with
+        # ``MarkupError: Expected markup value (found '-c71a-…')``
+        # in the compositor reflow path, crashing the whole app.
+        # The detail rows are plain text only; we never use markup
+        # here, so disabling it is a safe defensive default.
+        self._row_widgets = [Static(text, classes=classes, markup=False) for text, classes in rows]
+        body.mount_all(self._row_widgets)
+
+    def _rows(self) -> list[tuple[str, str]]:
+        """The ``(text, CSS class)`` of each body row for the VM's current state."""
+        rows: list[tuple[str, str]] = []
         state = self._vm.state
         d = self._vm.detail
         metadata = d or self._vm.summary
@@ -131,92 +179,60 @@ class JobRunDetailPane(Widget, can_focus=True):
                 else None
             )
             if d is None:
-                body.mount(Static("From runs list", classes="detail-placeholder", markup=False))
+                rows.append(("From runs list", "detail-placeholder"))
             for key, value in (
                 ("Name", metadata.name or listed_name or metadata.job_run_id),
                 ("Run ID", metadata.job_run_id),
                 ("State", _state_label(metadata)),
-                ("Started", metadata.created_at.strftime("%Y-%m-%d %H:%M:%S")),
+                (
+                    "Submitted",
+                    metadata.created_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                ),
             ):
-                body.mount(Static(_format_kv(key, value), classes="detail-row", markup=False))
-        # All rows that render AWS-returned content are mounted
-        # with ``markup=False`` so square brackets in user-supplied
-        # job-run fields (entry_point, args, spark params, IAM ARN,
-        # error/state-details text) are NOT parsed as Rich markup
-        # tags. Pre-fix the user hit a crash when a failed job's
-        # error text contained ``[ContainerError(ContainerGroupId=
-        # cecf82cd-c71a-…)]`` — Rich's parser saw the leading ``[``,
-        # tried to read the GUID as a tag value, and failed with
-        # ``MarkupError: Expected markup value (found '-c71a-…')``
-        # in the compositor reflow path, crashing the whole app.
-        # The detail rows are plain text only; we never use markup
-        # here, so disabling it is a safe defensive default.
-        if state is PaneState.LOADING:
-            body.mount(Static("loading…", classes="detail-placeholder", markup=False))
-            return
+                rows.append((_format_kv(key, value), "detail-row"))
+        # A background poll of a running job reloads while keeping its detail;
+        # the retained rows stay on screen and "loading…" is only for a first read.
+        if state is PaneState.LOADING and d is None:
+            rows.append(("loading…", "detail-placeholder"))
+            return rows
         if state is PaneState.UNREACHABLE:
-            body.mount(
-                Static(
+            rows.append(
+                (
                     self._vm.error_text or "endpoint unreachable — press r to retry",
-                    classes="detail-placeholder",
-                    markup=False,
+                    "detail-placeholder",
                 )
             )
-            return
+            return rows
         if state is PaneState.AUTH_REQUIRED:
-            body.mount(
-                Static(
-                    "authentication required — aws sso login --profile <X>",
-                    classes="detail-placeholder",
-                    markup=False,
-                )
+            rows.append(
+                ("authentication required — aws sso login --profile <X>", "detail-placeholder")
             )
-            return
+            return rows
         if state is PaneState.FORBIDDEN:
-            body.mount(
-                Static(
+            rows.append(
+                (
                     self._vm.error_text or "permission denied — check IAM policy",
-                    classes="detail-placeholder",
-                    markup=False,
+                    "detail-placeholder",
                 )
             )
-            return
+            return rows
         if state is PaneState.ERROR:
-            body.mount(
-                Static(
-                    self._vm.error_text or "error — press r to retry",
-                    classes="detail-placeholder",
-                    markup=False,
-                )
-            )
-            return
+            rows.append((self._vm.error_text or "error — press r to retry", "detail-placeholder"))
+            return rows
         if d is None:
-            body.mount(Static("(no run selected)", classes="detail-placeholder", markup=False))
-            return
-        body.mount(
-            Static(
+            rows.append(("(no run selected)", "detail-placeholder"))
+            return rows
+        rows.append(
+            (
                 _format_kv(
                     "Duration",
                     f"{d.duration_ms // 1000} s" if d.duration_ms is not None else "—",
                 ),
-                classes="detail-row",
-                markup=False,
+                "detail-row",
             )
         )
-        body.mount(
-            Static(
-                _format_kv("IAM", d.execution_role_arn or "—"),
-                classes="detail-row",
-                markup=False,
-            )
-        )
-        body.mount(
-            Static(
-                _format_kv("Entry point", d.entry_point or "—"),
-                classes="detail-row",
-                markup=False,
-            )
-        )
+        rows.append((_format_kv("IAM", d.execution_role_arn or "—"), "detail-row"))
+        rows.append((_format_kv("Entry point", d.entry_point or "—"), "detail-row"))
         # Args + Spark are typically the longest values in a job-run
         # detail. Per user feedback the previous single-line ``Args
         # --in s3://… --out s3://… --partitions 200`` was unreadable
@@ -224,9 +240,10 @@ class JobRunDetailPane(Widget, can_focus=True):
         # ``--conf k=v`` gets its own indented line below a single
         # key header.
         for line in _multiline_kv("Args", _pair_args(list(d.entry_point_arguments or ()))):
-            body.mount(Static(line, classes="detail-row", markup=False))
+            rows.append((line, "detail-row"))
         for line in _multiline_kv("Spark", _split_spark_params(d.spark_submit_parameters)):
-            body.mount(Static(line, classes="detail-row", markup=False))
+            rows.append((line, "detail-row"))
+        return rows
 
 
 def _state_label(d: JobRunDetail | JobRunSummary) -> str:

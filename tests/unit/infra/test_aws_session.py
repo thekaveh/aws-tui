@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from botocore.exceptions import ClientError, NoCredentialsError
 
 from aws_tui.infra.aws_session import (
     AwsSession,
@@ -174,6 +175,27 @@ class TestProbeTokenAws:
         result = session.probe_token(_aws_conn())
         assert result.state is TokenState.EXPIRED
 
+    def test_a_quoted_profile_header_finds_its_sso_cache_entry(self, tmp_path: Path) -> None:
+        """``[profile "dev team"]`` defines ``dev team``, as botocore reads the header.
+
+        The lookup searched for the literal section ``profile dev team``, found no SSO
+        configuration, and reported an expired token as connected.
+        """
+        aws_cfg = tmp_path / ".aws" / "config"
+        aws_cfg.parent.mkdir(parents=True)
+        aws_cfg.write_text(
+            '[profile "dev team"]\nsso_session = corp\n'
+            "[sso-session corp]\nsso_start_url = https://example.awsapps.com/start\n",
+            encoding="utf-8",
+        )
+        cache_dir = tmp_path / "sso-cache"
+        expires = datetime.now(UTC) - timedelta(hours=1)
+        _write_cache_entry(cache_dir, cache_key=_sha1("corp"), expires_at=expires)
+
+        session = AwsSession(sso_cache_dir=cache_dir, aws_config_path=aws_cfg)
+        result = session.probe_token(_aws_conn("dev team"))
+        assert result.state is TokenState.EXPIRED
+
     def test_missing_cache_file_returns_missing(self, tmp_path: Path) -> None:
         aws_cfg = tmp_path / ".aws" / "config"
         _write_aws_config_with_sso(aws_cfg, profile="dev", sso_session="company-sso")
@@ -227,6 +249,49 @@ class TestProbeTokenAws:
         session = AwsSession(sso_cache_dir=cache_dir, aws_config_path=aws_cfg)
         result = session.probe_token(_aws_conn())
         assert result.state is TokenState.EXPIRED
+
+    @pytest.mark.parametrize("form", ["botocore", "UTC", " UTC"])
+    def test_utc_suffixed_expiry_returns_connected(self, tmp_path: Path, form: str) -> None:
+        """botocore's generic ``JSONFileCache`` writes ``expiresAt`` with ``%Z``.
+
+        That form ends in ``UTC``, not ``Z``, and botocore reads it back with
+        dateutil. The probe raised on it, so a working SSO source was reported
+        as errored.
+        """
+        from botocore.utils import JSONFileCache
+        from dateutil.tz import tzutc
+
+        aws_cfg = tmp_path / ".aws" / "config"
+        sso_session = "company-sso"
+        _write_aws_config_with_sso(aws_cfg, profile="dev", sso_session=sso_session)
+        cache_dir = tmp_path / "sso-cache"
+        cache_file = cache_dir / f"{_sha1(sso_session)}.json"
+        expires = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=1)
+        if form == "botocore":
+            JSONFileCache(working_dir=str(cache_dir))[_sha1(sso_session)] = {
+                "accessToken": "fake-access-token",
+                "expiresAt": expires.astimezone(tzutc()),
+            }
+        else:
+            cache_dir.mkdir(parents=True)
+            cache_file.write_text(
+                json.dumps(
+                    {
+                        "accessToken": "fake-access-token",
+                        "expiresAt": expires.strftime("%Y-%m-%dT%H:%M:%S") + form,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        assert cached["expiresAt"].endswith("UTC")
+
+        result = AwsSession(sso_cache_dir=cache_dir, aws_config_path=aws_cfg).probe_token(
+            _aws_conn()
+        )
+
+        assert result.state is TokenState.CONNECTED
+        assert result.expires_at == expires
 
     def test_percent_in_the_start_url_still_resolves_the_cache_key(self, tmp_path: Path) -> None:
         """A percent-encoded ``sso_start_url`` must not break token discovery.
@@ -453,6 +518,150 @@ class TestClientLifecycle:
         assert client_kwargs["verify"] is False
         # Force-path-style propagates through botocore Config.
         assert "config" in client_kwargs
+
+
+@pytest.fixture
+def fake_login(monkeypatch: pytest.MonkeyPatch) -> tuple[list[Any], dict[str, Any]]:
+    """Fake aioboto3 sessions that resolve the login once, as botocore caches credentials."""
+    import aioboto3
+
+    created: list[Any] = []
+    login: dict[str, Any] = {"value": "first-login", "enter_error": None}
+
+    class FakeClient:
+        def __init__(self, credentials: str) -> None:
+            self.credentials = credentials
+
+        async def whoami(self) -> str:
+            return self.credentials
+
+    class FakeCM:
+        def __init__(self, credentials: str) -> None:
+            self._credentials = credentials
+
+        async def __aenter__(self) -> FakeClient:
+            if login["enter_error"] is not None:
+                raise login["enter_error"]
+            return FakeClient(self._credentials)
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    class FakeSession:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+            self.credentials = login["value"]
+            created.append(self)
+
+        def client(self, *_args: Any, **_kwargs: Any) -> FakeCM:
+            return FakeCM(self.credentials)
+
+    monkeypatch.setattr(aioboto3, "Session", FakeSession)
+    return created, login
+
+
+async def _who(session: AwsSession, connection: Connection) -> str:
+    async with await session.client(connection, "athena") as client:
+        return await client.whoami()
+
+
+class TestSessionCache:
+    async def test_consecutive_calls_on_one_connection_share_one_session(
+        self, tmp_path: Path, fake_login: tuple[list[Any], dict[str, Any]]
+    ) -> None:
+        created, _login = fake_login
+        session = AwsSession(sso_cache_dir=tmp_path)
+        conn = _aws_conn()
+
+        assert await _who(session, conn) == "first-login"
+        assert await _who(session, conn) == "first-login"
+        assert len(created) == 1
+
+    async def test_a_credential_error_drops_the_session_so_a_new_login_is_read(
+        self, tmp_path: Path, fake_login: tuple[list[Any], dict[str, Any]]
+    ) -> None:
+        created, login = fake_login
+        session = AwsSession(sso_cache_dir=tmp_path)
+        conn = _aws_conn()
+        assert await _who(session, conn) == "first-login"
+
+        with pytest.raises(NoCredentialsError):
+            async with await session.client(conn, "athena"):
+                raise NoCredentialsError()
+        login["value"] = "second-login"  # the user runs aws sso login
+
+        assert await _who(session, conn) == "second-login"
+        assert len(created) == 2
+
+    async def test_a_credential_failure_on_enter_also_drops_the_session(
+        self, tmp_path: Path, fake_login: tuple[list[Any], dict[str, Any]]
+    ) -> None:
+        created, login = fake_login
+        session = AwsSession(sso_cache_dir=tmp_path)
+        conn = _aws_conn()
+        assert await _who(session, conn) == "first-login"
+
+        login["enter_error"] = ClientError(
+            {"Error": {"Code": "ExpiredTokenException", "Message": "expired"}}, "Athena"
+        )
+        with pytest.raises(ClientError):
+            await _who(session, conn)
+        login["enter_error"] = None
+        login["value"] = "second-login"
+
+        assert await _who(session, conn) == "second-login"
+        assert len(created) == 2
+
+    async def test_an_ordinary_error_keeps_the_session(
+        self, tmp_path: Path, fake_login: tuple[list[Any], dict[str, Any]]
+    ) -> None:
+        created, login = fake_login
+        session = AwsSession(sso_cache_dir=tmp_path)
+        conn = _aws_conn()
+        assert await _who(session, conn) == "first-login"
+
+        with pytest.raises(RuntimeError, match="boom"):
+            async with await session.client(conn, "athena"):
+                raise RuntimeError("boom")
+        login["value"] = "second-login"
+
+        assert await _who(session, conn) == "first-login"
+        assert len(created) == 1
+
+    async def test_retry_active_source_credentials_drops_every_session(
+        self, tmp_path: Path, fake_login: tuple[list[Any], dict[str, Any]]
+    ) -> None:
+        created, login = fake_login
+        session = AwsSession(sso_cache_dir=tmp_path)
+        conn = _aws_conn()
+        assert await _who(session, conn) == "first-login"
+
+        session.drop_cached_sessions()  # the Retry action, after aws sso login
+        login["value"] = "second-login"
+
+        assert await _who(session, conn) == "second-login"
+        assert len(created) == 2
+
+    async def test_each_connection_and_its_source_use_their_own_session(
+        self, tmp_path: Path, fake_login: tuple[list[Any], dict[str, Any]]
+    ) -> None:
+        created, _login = fake_login
+        session = AwsSession(sso_cache_dir=tmp_path)
+        dev = _aws_conn(profile="dev")
+        prod = _aws_conn(profile="prod")
+
+        await _who(session, dev)
+        await _who(session, prod)
+        await _who(session, dev)
+        # A connection whose source (profile) changed authenticates with the new source.
+        moved = _aws_conn(profile="sandbox")
+        await _who(session, moved)
+
+        assert [record.kwargs["profile_name"] for record in created] == [
+            "dev",
+            "prod",
+            "sandbox",
+        ]
 
 
 class TestRefreshableSsoCache:

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Launch aws-tui with Textual dev tools (live-reload .tcss, console).
+# Launch aws-tui with Textual dev tools (devtools console).
+# Theme .tcss edits need a restart: themes load via add_source, not CSS_PATH,
+# so dev mode watches no stylesheet.
 #
 # In a second terminal, run `./scripts/run-with-uv.sh textual console` to see logs.
 

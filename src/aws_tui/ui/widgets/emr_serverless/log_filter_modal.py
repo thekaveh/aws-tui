@@ -125,6 +125,18 @@ class LogFilterModal(ModalScreen[LogFilter | None]):
     def action_cancel(self) -> None:
         self.dismiss(None)
 
+    def action_commit_focused(self) -> None:
+        # Enter is the app's priority descend key; AwsTuiApp.action_descend
+        # routes it here. Without this hook it fell through to action_apply,
+        # so Enter on a switch closed the dialog instead of toggling it.
+        focused = self.focused
+        if isinstance(focused, _ModalButton):
+            focused.press()
+        elif isinstance(focused, Switch):
+            focused.toggle()
+        else:
+            self.action_apply()
+
     def action_apply(self) -> None:
         # ``LogFilter.__post_init__`` validates every regex eagerly.
         # If the user typed an invalid pattern (e.g. ``(``,

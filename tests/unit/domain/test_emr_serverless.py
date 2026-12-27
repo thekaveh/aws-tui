@@ -200,7 +200,7 @@ def test_credential_retrieval_error_is_auth_required_without_raw_stderr() -> Non
 
     assert isinstance(mapped, AuthRequiredError)
     msg = str(mapped)
-    assert "credential process failed" in msg
+    assert "could not get credentials; check credential_process" in msg
     assert "SECRET_TOKEN" not in msg
     assert "leaked" not in msg
 
@@ -224,6 +224,17 @@ def test_map_boto_error_wraps_value_error_as_validation_error() -> None:
     mapped = _map_boto_error(ValueError("unknown EMR state: SOMETHING_NEW"))
     assert isinstance(mapped, ValidationError)
     assert "malformed EMR Serverless response" in str(mapped)
+
+
+@pytest.mark.parametrize("region", ["us_east_1", "eu-west-1 "])
+def test_map_boto_error_reports_an_invalid_configured_region(region: str) -> None:
+    """Botocore raises this ValueError when it builds the client, before any response."""
+    mapped = _map_boto_error(botocore.exceptions.InvalidRegionError(region_name=region))
+
+    assert isinstance(mapped, ValidationError)
+    assert str(mapped).startswith("the configured AWS region is not valid")
+    assert f"'{region}'" in str(mapped), "the region is shown as entered, spaces included"
+    assert "malformed" not in str(mapped)
 
 
 def test_map_boto_error_wraps_key_error_as_validation_error() -> None:
@@ -300,7 +311,7 @@ async def test_list_applications_maps_client_context_auth_failure() -> None:
         await client.list_applications()
 
     msg = str(exc_info.value)
-    assert "credential process failed" in msg
+    assert "could not get credentials; check credential_process" in msg
     assert "SECRET_TOKEN" not in msg
     assert "leaked" not in msg
 
@@ -334,6 +345,36 @@ async def test_list_applications_maps_response_to_records() -> None:
     assert apps[0].state.value == "STARTED"
     assert apps[1].name == "ad-hoc"
     stub.list_applications.assert_awaited_once_with(maxResults=50)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [("Spark", "SPARK"), ("Hive", "HIVE"), ("SPARK", "SPARK"), (None, "SPARK")],
+)
+async def test_list_applications_normalizes_the_service_application_type(
+    reported: str | None, expected: str
+) -> None:
+    """The service reports ``"Spark"`` for an application created as ``SPARK``.
+
+    The page and dashboard view models gate on ``"SPARK"`` and ``"HIVE"``,
+    so the domain record carries the upper-case type.
+    """
+    app: dict[str, object] = {
+        "id": "00abc",
+        "name": "etl",
+        "state": "STARTED",
+        "createdAt": datetime(2026, 6, 25, tzinfo=UTC),
+    }
+    if reported is not None:
+        app["type"] = reported
+    stub = _StubClient()
+    stub.list_applications.return_value = _fake_app_response([app])
+    client = EmrServerlessClient(session=_StubSession(stub))  # type: ignore[arg-type]
+
+    apps = await client.list_applications()
+
+    assert apps[0].type == expected
 
 
 @pytest.mark.asyncio
@@ -680,6 +721,15 @@ def test_emr_boto_config_pins_timeout_and_retry_shape() -> None:
     assert _EMR_BOTO_CONFIG.read_timeout == 60
     assert _EMR_BOTO_CONFIG.retries == {"total_max_attempts": 6, "mode": "adaptive"}
     assert EMR_BOTO_CONFIG is _EMR_BOTO_CONFIG
+
+
+def test_emr_clients_identify_aws_tui_like_every_other_client() -> None:
+    """EMR calls lacked the aws-tui user agent, so CloudTrail could not attribute them."""
+    from aws_tui.domain.emr_serverless import EMR_CANCEL_BOTO_CONFIG
+    from aws_tui.version import __version__
+
+    assert _EMR_BOTO_CONFIG.user_agent_extra == f"aws-tui/{__version__}"
+    assert EMR_CANCEL_BOTO_CONFIG.user_agent_extra == f"aws-tui/{__version__}"
 
 
 @pytest.mark.asyncio
@@ -1283,7 +1333,9 @@ async def test_cancel_job_run_maps_errors_once_and_closes_context(raised, expect
 @pytest.mark.asyncio
 async def test_cancel_job_run_maps_context_entry_credentials_failure() -> None:
     client = EmrServerlessClient(session=_ContextFailureSession())
-    with pytest.raises(AuthRequiredError, match="credential process failed"):
+    with pytest.raises(
+        AuthRequiredError, match="could not get credentials; check credential_process"
+    ):
         await client.cancel_job_run("a1", "r1")
 
 
