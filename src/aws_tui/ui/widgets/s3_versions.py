@@ -16,7 +16,7 @@ from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Static, TextArea
 
-from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.control_chars import escape_controls, value_to_save
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.file_manager.s3_versions_vm import S3VersionsVM
@@ -105,7 +105,7 @@ class VersionDestinationModal(ModalScreen[str | None]):
                 else "Enter a different exact key relative to the source prefix:",
                 markup=False,
             )
-            yield Input(self.value, id="s3-version-destination")
+            yield Input(escape_controls(self.value), id="s3-version-destination")
             yield Static(
                 "Existing destinations are never overwritten. The next step reviews source and destination.",
                 markup=False,
@@ -122,7 +122,7 @@ class VersionDestinationModal(ModalScreen[str | None]):
 
     def _submit_settled(self) -> None:
         if self.is_mounted and self.app.screen is self and not self._done and not self._invalidated:
-            value = self.query_one(Input).value
+            value = value_to_save(self.value, self.query_one(Input).value)
             if value:
                 self._done = True
                 self.dismiss(value)
@@ -187,6 +187,8 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
     ) -> None:
         super().__init__()
         self.vm, self.local_scope, self._submit = vm, local_scope, submit
+        # The key as it was when the modal opened: the key field shows its escaped display.
+        self._raw_key = vm.key
         self._on_drained = on_drained
         self._subscription: DisposableBase | None = None
         self._source_subscription: DisposableBase | None = None
@@ -203,7 +205,7 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
             )
             with Horizontal(classes="versions-key-row"):
                 yield Input(
-                    self.vm.key,
+                    escape_controls(self.vm.key),
                     placeholder="Exact key relative to this source prefix",
                     id="s3-versions-key",
                 )
@@ -263,7 +265,9 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
             index = listing.versions.index(self.vm.selected)
             if table.cursor_row != index:
                 table.move_cursor(row=index)
-        self.query_one(TextArea).load_text(version_text(self.vm))
+        self.query_one(TextArea).load_text(
+            escape_controls(version_text(self.vm), keep_newlines=True)
+        )
         self.query_one(".versions-status", Static).update(
             escape_controls(
                 self.vm.error_text
@@ -292,7 +296,7 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "s3-versions-key" and event.value == event.input.value:
-            self.vm.set_key(event.value)
+            self.vm.set_key(value_to_save(self._raw_key, event.value))
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if not self._dismiss_requested:
@@ -333,7 +337,7 @@ class S3VersionsModal(DeferredWorkerMixin, ModalScreen[None]):
 
     def _commit_key(self) -> None:
         if self.is_mounted and not self._dismiss_requested and self.app.screen is self:
-            self.vm.set_key(self.query_one(Input).value)
+            self.vm.set_key(value_to_save(self._raw_key, self.query_one(Input).value))
             self._schedule_load()
 
     def _inspect(self) -> None:

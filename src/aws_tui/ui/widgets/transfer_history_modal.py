@@ -94,14 +94,17 @@ class RetryConflictModal(ModalScreen[ConflictResolution | None]):
                 "Retry copy — fresh conflict decision", classes="modal-title", markup=False
             )
             yield TextArea(
-                f"Source: {self.plan.source_uri}\nConnection: {self.plan.source_connection.name}\n"
-                f"Fingerprint: {self.plan.source_connection.fingerprint}\n"
-                f"Destination: {self.plan.destination_uri}\nConnection: {self.plan.destination_connection.name}\n"
-                f"Fingerprint: {self.plan.destination_connection.fingerprint}\n"
-                f"Source bytes: {self.plan.source.size if self.plan.source.size is not None else 'unknown'}\n"
-                f"Destination currently: {'absent' if self.plan.destination is None else 'present'}\n"
-                "Both endpoints will be checked again after your decision.\n"
-                "Refuse overwrite is the default. No previous outcome is inferred.",
+                escape_controls(
+                    f"Source: {self.plan.source_uri}\nConnection: {self.plan.source_connection.name}\n"
+                    f"Fingerprint: {self.plan.source_connection.fingerprint}\n"
+                    f"Destination: {self.plan.destination_uri}\nConnection: {self.plan.destination_connection.name}\n"
+                    f"Fingerprint: {self.plan.destination_connection.fingerprint}\n"
+                    f"Source bytes: {self.plan.source.size if self.plan.source.size is not None else 'unknown'}\n"
+                    f"Destination currently: {'absent' if self.plan.destination is None else 'present'}\n"
+                    "Both endpoints will be checked again after your decision.\n"
+                    "Refuse overwrite is the default. No previous outcome is inferred.",
+                    keep_newlines=True,
+                ),
                 read_only=True,
                 show_line_numbers=False,
                 id="retry-endpoints",
@@ -275,12 +278,18 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
         index = self.query_one(OptionList).highlighted
         return self._rows[index] if index is not None and index < len(self._rows) else None
 
-    def _refresh_details(self) -> None:
+    def _details_text(self) -> str:
+        """The raw details of the selected record. Copying takes this value, not the display."""
         record = self.selected_record
-        self.query_one(TextArea).load_text(
+        return (
             record_details(record)
             if record
             else "Select a record to inspect full literal paths and connection fingerprints.\nRecovery never assumes publication succeeded."
+        )
+
+    def _refresh_details(self) -> None:
+        self.query_one(TextArea).load_text(
+            escape_controls(self._details_text(), keep_newlines=True)
         )
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
@@ -323,7 +332,7 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
         elif action == "copy-details":
             app = cast("AwsTuiApp", self.app)
             app.copy_value(
-                self.query_one(TextArea).text,
+                self._details_text(),
                 "transfer details",
                 on_outcome=self._show_copy_outcome,
             )

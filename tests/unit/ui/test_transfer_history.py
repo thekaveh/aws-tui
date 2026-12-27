@@ -9,6 +9,8 @@ from textual.worker import get_current_worker
 
 from aws_tui.domain.local_fs import LocalFS
 from aws_tui.domain.transfer_history import TransferHistoryDescriptor
+from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.widgets.transfer_history_modal import record_details
 from aws_tui.ui.widgets.transfers_overlay import TransfersOverlay
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 from aws_tui.vm.credential_recovery import connection_history_identity
@@ -124,7 +126,7 @@ async def test_history_details_are_literal_and_clear_requires_confirmation(tmp_p
 async def test_history_rows_show_control_sequences_as_escapes(tmp_path):
     """ESC and 8-bit CSI in a recorded source reached the terminal in the history list.
 
-    The details keep the full literal value: they are the copyable view.
+    The details show the same escapes. Copying them takes the raw value (see the copy test below).
     """
     from textual.widgets import OptionList
 
@@ -145,7 +147,51 @@ async def test_history_rows_show_control_sequences_as_escapes(tmp_path):
 
         assert_no_data_control_sequences(shown)
         assert DATA_CONTROL_SEQUENCES_SHOWN in shown
-        assert source_uri in screen.query_one("#transfer-history-details").text
+        details = screen.query_one("#transfer-history-details").text
+        assert_no_data_control_sequences(details)
+        assert escape_controls(source_uri) in details
+
+
+async def test_copy_details_copies_the_raw_value_not_the_escaped_display(tmp_path):
+    app, _, _, _, _ = history_app(tmp_path, seeded=False)
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    source_uri = f"/{DATA_CONTROL_SEQUENCES}"
+    descriptor = TransferHistoryDescriptor("delete", identity, None, source_uri, None, 7)
+    app.app_ctx.transfer_journal.begin(
+        source_uri=source_uri, destination_uri="", bytes_total=7, descriptor=descriptor
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = await open_history(app, pilot)
+        await wait_until(lambda: modal.selected_record is not None, what="history record selected")
+        raw = record_details(modal.selected_record)
+        assert source_uri in raw
+        assert escape_controls(source_uri) in modal.query_one("#transfer-history-details").text
+        await pilot.click("#history-copy-details")
+        await drain_workers(app)
+        assert app.app_ctx.clipboard_vm._clipboard.writes == [raw]
+
+
+async def test_retry_endpoints_show_control_sequences_as_escapes(tmp_path):
+    from datetime import UTC, datetime
+
+    from textual.app import App
+    from textual.widgets import TextArea
+
+    from aws_tui.domain.filesystem import EntryKind, FileEntry
+    from aws_tui.ui.widgets.transfer_history_modal import RetryConflictModal
+    from aws_tui.vm.file_manager.transfer_history_vm import RetryPlan
+
+    identity = connection_history_identity(None, LocalFS(root=tmp_path))
+    source_uri = f"/{DATA_CONTROL_SEQUENCES}"
+    entry = FileEntry("a.txt", EntryKind.FILE, 7, datetime(2026, 1, 1, tzinfo=UTC))
+    plan = RetryPlan("record", identity, identity, source_uri, "/dst", entry, None)
+    app = App()
+    async with app.run_test(size=(120, 40)):
+        modal = RetryConflictModal(plan)
+        await app.push_screen(modal)
+        endpoints = modal.query_one("#retry-endpoints", TextArea).text
+        assert_no_data_control_sequences(endpoints)
+        assert escape_controls(source_uri) in endpoints
 
 
 async def open_history(app, pilot, *, recovery=False):

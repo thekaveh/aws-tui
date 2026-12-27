@@ -30,4 +30,14 @@ def escape_controls(text: str, *, keep_newlines: bool = False) -> str:
     return text.translate(_ESCAPES_KEEPING_NEWLINES if keep_newlines else _ESCAPES)
 
 
-__all__ = ["escape_controls"]
+def value_to_save(raw: str, shown: str) -> str:
+    """Return what an editable field saves, given the raw value it was filled from.
+
+    A field shows ``escape_controls(raw)``. While its text is still that display, the field
+    saves ``raw``, so the escapes never reach the data. Once the user edits the text, it saves
+    what they typed.
+    """
+    return raw if shown == escape_controls(raw) else shown
+
+
+__all__ = ["escape_controls", "value_to_save"]

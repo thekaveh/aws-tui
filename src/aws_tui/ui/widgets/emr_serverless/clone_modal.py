@@ -25,7 +25,7 @@ from aws_tui.domain.filesystem import (
     ValidationError,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
-from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.control_chars import escape_controls, value_to_save
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin, run_owned_awaitable
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneInput, JobRunCloneVM
@@ -108,6 +108,8 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     ) -> None:
         super().__init__()
         self._vm = vm
+        # The name as it was when the form opened: the name field shows its escaped display.
+        self._raw_name = vm.name or ""
         self._error: Static | None = None
         self._submitting = False
         self._reviewed_token: str | None = None
@@ -166,7 +168,9 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
             with VerticalScroll(id="clone-edit"):
                 yield Static("Name (optional)", classes="modal-field-label")
                 yield Input(
-                    value=self._vm.name or "", placeholder="optional run name", id="clone-name"
+                    value=escape_controls(self._vm.name or ""),
+                    placeholder="optional run name",
+                    id="clone-name",
                 )
                 yield Static("Execution role ARN", classes="modal-field-label")
                 yield Input(value=self._vm.execution_role_arn, id="clone-role")
@@ -251,7 +255,7 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
             raise ValidationError("Advanced settings must be a JSON object")
         self._vm.set_model(
             JobRunCloneInput(
-                name=self.query_one("#clone-name", Input).value,
+                name=value_to_save(self._raw_name, self.query_one("#clone-name", Input).value),
                 execution_role_arn=self.query_one("#clone-role", Input).value,
                 entry_point=self.query_one("#clone-entry", Input).value,
                 entry_point_arguments=None if args is None else tuple(args),

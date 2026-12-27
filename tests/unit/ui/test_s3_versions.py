@@ -121,3 +121,87 @@ async def test_version_ids_status_and_destination_scope_show_control_sequences_a
         frame = terminal_frame(app)
         assert_no_data_control_sequences(frame)
         assert f"/tmp/{DATA_CONTROL_SEQUENCES_SHOWN}" in frame
+
+
+async def test_destination_prompt_shows_escapes_and_saves_the_raw_name_unless_edited():
+    """A download name with ESC and 8-bit CSI is shown escaped, and saved raw unless the user edits it."""
+    from textual.app import App
+    from textual.widgets import Input
+
+    from aws_tui.ui.control_chars import escape_controls
+    from aws_tui.ui.widgets.s3_versions import VersionDestinationModal
+    from tests.helpers import DATA_CONTROL_SEQUENCES, wait_until
+
+    raw = f"{DATA_CONTROL_SEQUENCES}.txt"
+    results: list[str | None] = []
+    app = App()
+    async with app.run_test(size=(120, 40)):
+        prompt = VersionDestinationModal(mode="download", scope="/tmp", value=raw)
+        await app.push_screen(prompt, callback=results.append)
+        field = prompt.query_one(Input)
+        assert field.value == escape_controls(raw)
+        prompt.action_submit()
+        await wait_until(lambda: results != [], what="unedited destination submitted")
+        assert results == [raw]
+
+        prompt = VersionDestinationModal(mode="download", scope="/tmp", value=raw)
+        await app.push_screen(prompt, callback=results.append)
+        field = prompt.query_one(Input)
+        field.value = "edited.txt"
+        prompt.action_submit()
+        await wait_until(lambda: len(results) == 2, what="edited destination submitted")
+        assert results == [raw, "edited.txt"]
+
+
+async def test_key_field_and_detail_text_show_escapes_and_commit_the_raw_key_unless_edited():
+    import reactivex.subject as rxs
+    from textual.app import App
+    from textual.widgets import Input, TextArea
+
+    from aws_tui.ui.control_chars import escape_controls
+    from aws_tui.ui.widgets.s3_versions import S3VersionsModal
+    from tests.helpers import (
+        DATA_CONTROL_SEQUENCES,
+        DATA_CONTROL_SEQUENCES_SHOWN,
+        assert_no_data_control_sequences,
+    )
+
+    async def nothing() -> None:
+        return None
+
+    raw = f"{DATA_CONTROL_SEQUENCES}/a.txt"
+    keys: list[str] = []
+    model = SimpleNamespace(
+        key=raw,
+        listing=None,
+        selected=None,
+        details=None,
+        detail_error="",
+        error_text="",
+        busy=False,
+        state="ready",
+        prefix_label=f"s3://bucket/{DATA_CONTROL_SEQUENCES}/",
+        on_property_changed=rxs.Subject(),
+        select_version=lambda _index: None,
+        set_key=keys.append,
+        load=nothing,
+        shutdown=nothing,
+        close=lambda: None,
+        dispose=lambda: None,
+    )
+    app = App()
+    async with app.run_test(size=(160, 45)):
+        browser = S3VersionsModal(model, local_scope=None, submit=lambda _mode, _value: None)
+        await app.push_screen(browser)
+        field = browser.query_one("#s3-versions-key", Input)
+        assert field.value == escape_controls(raw)
+        assert_no_data_control_sequences(field.value)
+        detail = browser.query_one(TextArea).text
+        assert_no_data_control_sequences(detail)
+        assert DATA_CONTROL_SEQUENCES_SHOWN in detail
+
+        browser._commit_key()
+        assert keys[-1] == raw
+        field.value = "other/key.txt"
+        browser._commit_key()
+        assert keys[-1] == "other/key.txt"

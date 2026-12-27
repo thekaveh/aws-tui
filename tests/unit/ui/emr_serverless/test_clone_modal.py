@@ -28,6 +28,7 @@ from vmx import NULL_DISPATCHER, Message, MessageHub, PropertyChangedMessage
 from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import JobRunDetail, JobRunState
 from aws_tui.domain.filesystem import AuthRequiredError, ProviderError
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.emr_serverless.clone_modal import JobRunCloneModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneVM
@@ -946,3 +947,30 @@ def test_a_missing_job_run_id_is_told_to_check_the_run_list() -> None:
 
     assert "run list" in message
     assert "same token" not in message
+
+
+async def test_clone_name_shows_control_characters_as_escapes_and_saves_the_raw_name() -> None:
+    """A run name with ESC and 8-bit CSI showed them to the terminal in the name field.
+
+    The field shows the escaped name. An unedited name is saved raw; an edited one saves what the user typed.
+    """
+    hub = MessageHub()
+    vm = JobRunCloneVM(
+        replace(_detail(), name=DATA_CONTROL_SEQUENCES),
+        client=_InMemoryEmr(),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    try:
+        async with _CloneModalHostApp(vm, hub).run_test(size=(120, 60)) as pilot:
+            modal = pilot.app.screen
+            name = modal.query_one("#clone-name", Input)
+            assert name.value == escape_controls(DATA_CONTROL_SEQUENCES)
+            modal.action_review()
+            assert vm.model.name == DATA_CONTROL_SEQUENCES
+
+            name.value = "edited-run"
+            modal.action_review()
+            assert vm.model.name == "edited-run"
+    finally:
+        vm.dispose()

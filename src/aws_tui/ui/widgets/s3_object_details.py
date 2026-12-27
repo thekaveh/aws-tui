@@ -151,7 +151,9 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
         if state in {S3ObjectDetailsState.READY, S3ObjectDetailsState.ERROR}:
             for detail in self.vm.fields:
                 # Rich Text bypasses markup parsing, including in table cells.
-                table.add_row(Text(detail.label), Text(detail.value), key=detail.label)
+                table.add_row(
+                    Text(detail.label), Text(escape_controls(detail.value)), key=detail.label
+                )
             if table.row_count:
                 table.move_cursor(row=min(cursor, table.row_count - 1))
         self._show_value()
@@ -167,7 +169,9 @@ class S3ObjectDetailsModal(DeferredWorkerMixin, ModalScreen[None]):
 
     def _show_value(self) -> None:
         field = self._current_field()
-        self.query_one(TextArea).load_text(field.value if field is not None else "")
+        self.query_one(TextArea).load_text(
+            escape_controls(field.value, keep_newlines=True) if field is not None else ""
+        )
         self.query_one("#s3-details-value-label", Static).update(
             f"Full value · {field.label}" if field is not None else "Full value"
         )

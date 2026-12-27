@@ -70,7 +70,12 @@ async def test_secret_bearing_errors_render_redacted_literal_fields(app_context_
 
 
 async def test_literal_table_keeps_full_text_and_viewer_is_read_only(app_context_factory):
+    """The table and the viewer show control characters as escapes; the view model and copy keep the raw value.
+
+    The newline stays a line break in the viewer and becomes ``\\n`` in the one-line table cell.
+    """
     from aws_tui.infra.clipboard import InMemoryClipboard
+    from aws_tui.ui.control_chars import escape_controls
 
     value = '[bold]雪[/bold] "quoted"\n' + "x" * 9000
     clipboard = InMemoryClipboard()
@@ -81,7 +86,7 @@ async def test_literal_table_keeps_full_text_and_viewer_is_read_only(app_context
         modal = await opened(app, pilot)
         cell = modal.query_one(DataTable).get_row_at(0)[1]
         assert isinstance(cell, Text)
-        assert cell.plain == value
+        assert cell.plain == escape_controls(value)
         assert cell.spans == []
         viewer = modal.query_one(TextArea)
         assert viewer.read_only
@@ -93,7 +98,7 @@ async def test_literal_table_keeps_full_text_and_viewer_is_read_only(app_context
         assert viewer.text == value
         assert modal.vm.fields[0].value == value
         assert modal.vm.fields[0].copy_value == value
-        assert modal.query_one(DataTable).get_row_at(0)[1].plain == value
+        assert modal.query_one(DataTable).get_row_at(0)[1].plain == escape_controls(value)
         await pilot.press("ctrl+c")
         await wait_until(lambda: clipboard.last is not None, what="viewer copies full property")
         assert viewer.text == value
