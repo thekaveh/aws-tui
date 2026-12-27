@@ -148,7 +148,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - After a CloudWatch read fails and a later reload finds no log stream, the EMR logs pane no longer shows the old error as the reason.
 - When a fatal error causes more errors while aws-tui closes, the crash summary and the dump path that aws-tui prints name the first error. Before, they named the last one.
 - The transfers box, the Athena workgroup cutoff and the EMR logs status name byte sizes in binary units (KiB, MiB, GiB), which match their 1024-based values. Before, the transfers box showed `kB` and `MB`.
-- A save of the SQL snippet library or the workspace library that was killed no longer leaves its stage file behind for good: on macOS and Linux, the next save removes stages whose writer has exited. A save also flushes the folder, so the new file survives a crash.
+- A save of the SQL snippet library or the workspace library that was killed no longer leaves its stage file behind for good: on macOS and Linux, the next save removes stages whose writer has exited and that have been unmodified for an hour, so a live writer in another PID namespace keeps its stage. A save also flushes the folder, so the new file survives a crash.
 - A view no longer stops repainting for good after a dialog that closed very quickly. A refresh queued while the dialog was open went to the dialog's screen, Textual dropped it when the dialog closed, and the view then waited for it forever. This could freeze the Athena results, a file pane, the Glue Iceberg view, the EMR log body, the Commands legend or the transfers box until restart. The legend then kept the commands of the previous service, and running transfers did not appear.
 - After an Athena query fails while aws-tui polls its status, **Run** no longer can stay disabled. The page repainted just before the Run command had settled, and nothing repainted it again.
 - A delete of more than 1,000 selected entries now says that delete batches support at most 1,000 entries. Before, the message named copy and move batches.
@@ -290,7 +290,7 @@ The Unreleased section is the promotion queue for the next package release. Entr
 - After restoring an Athena draft, focus returns to the editor even when the editor is briefly not focusable; it no longer stays on the drafts control.
 - Seeded demo objects list, download, and preview at their declared sizes, not the 4 KiB stored pad.
 - A SQL authoring message such as a format result no longer stays on the Athena status line after the editor text changes, so the query state shows.
-- A config, SQL or export save that was killed mid-write leaves a staging file; on macOS and Linux, the next save of the same file removes it once its writer has exited.
+- A config, SQL or export save that was killed mid-write leaves a staging file; on macOS and Linux, the next save of the same file removes it once its writer has exited and it has been unmodified for an hour.
 - Sending Athena results to S3 is refused, with a notice, when the Athena page cannot be captured; it no longer starts a handoff without a rollback.
 - A copy that reached its destination before its cancel took effect is recorded as completed in transfer history; the live row still shows cancelled.
 - A folder whose S3 listing has a prefix with an empty path component lists its other entries and names the omitted prefix in a notice, instead of showing an error. Copy, move and delete still refuse such a tree.

@@ -416,6 +416,7 @@ def test_a_save_sweeps_stages_left_by_a_killed_writer_and_flushes_the_folder(tmp
     proc.wait()
     orphan = tmp_path / f".workspace-{proc.pid}-{'0' * 32}.json.tmp"
     orphan.write_bytes(b"{}")
+    os.utime(orphan, (0, 0))  # idle since 1970, past the sweep's one-hour margin
     flushed: list[int] = []
     monkeypatch.setattr(
         module, "fsync_directory_descriptor", lambda fd, *, full: flushed.append(full)

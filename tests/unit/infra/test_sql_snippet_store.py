@@ -142,6 +142,7 @@ def test_a_save_sweeps_stages_left_by_a_killed_writer_and_flushes_the_folder(tmp
     proc.wait()
     orphan = tmp_path / f".snippet-{proc.pid}-abcd1234.json.tmp"
     orphan.write_text("{}", encoding="utf-8")
+    os.utime(orphan, (0, 0))  # idle since 1970, past the sweep's one-hour margin
     flushed: list[object] = []
     monkeypatch.setattr(m, "fsync_directory", flushed.append)
     store = m.SqlSnippetStore(path=tmp_path / "sql-snippets.json")

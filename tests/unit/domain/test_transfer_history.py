@@ -152,6 +152,7 @@ def test_a_save_removes_a_stage_a_killed_save_left_behind(
     dead.wait()
     orphan = tmp_path / f".history-{dead.pid}-killed.tmp"
     orphan.write_bytes(b"partial")
+    os.utime(orphan, (0, 0))  # idle since 1970, past the sweep's one-hour margin
     running = tmp_path / f".history-{os.getpid()}-running.tmp"
     running.write_bytes(b"in progress")
     store = TransferHistoryStore(base_dir=tmp_path)

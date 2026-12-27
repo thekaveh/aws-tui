@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
 from pathlib import Path
+
+# A pid that is absent here may belong to a live writer in another PID namespace (a container,
+# or another host sharing the folder). A stage is swept only once it has been idle this long.
+_STAGE_MIN_IDLE_SECONDS = 60 * 60
 
 
 def stage_prefix(prefix: str) -> str:
@@ -20,9 +25,10 @@ def sweep_orphaned_stages(directory: Path, prefix: str, suffix: str = "") -> int
     """Remove staging files whose owning process has exited; return how many were removed.
 
     A file is removed only when its name is ``<prefix><pid>-...<suffix>``, it is a regular
-    file rather than a symlink, and the process id is not running. A live owner, an unknown
-    owner, and any name outside this scheme keep their files. Windows is not swept: there,
-    signal 0 terminates a process instead of probing it.
+    file rather than a symlink, its process id is not running, and it has been unmodified
+    for an hour. A live owner, an unknown owner, a recent stage and any name outside this
+    scheme keep their files. Windows is not swept: there, signal 0 terminates a process
+    instead of probing it.
     """
     if os.name != "posix":
         return 0
@@ -39,6 +45,12 @@ def sweep_orphaned_stages(directory: Path, prefix: str, suffix: str = "") -> int
         if not (pid_text.isascii() and pid_text.isdigit()) or not owner_has_exited(int(pid_text)):
             continue
         if entry.is_symlink() or not entry.is_file():
+            continue
+        try:
+            idle_seconds = time.time() - entry.stat(follow_symlinks=False).st_mtime
+        except OSError:
+            continue
+        if idle_seconds < _STAGE_MIN_IDLE_SECONDS:
             continue
         with contextlib.suppress(OSError):
             entry.unlink()
