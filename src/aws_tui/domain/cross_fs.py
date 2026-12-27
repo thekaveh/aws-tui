@@ -60,6 +60,7 @@ from aws_tui.domain.filesystem import (
     MoveRevisionPreflight,
     NotFoundError,
     PathRef,
+    PosixFileModeProvider,
     ProgressCallback,
     ProviderError,
     StageManifestEntry,
@@ -531,6 +532,14 @@ class CrossFsCopy:
         overwrite: bool,
         stage_claim: Callable[[str], None] | None = None,
     ) -> None:
+        ownership: dict[str, Any] = {} if stage_claim is None else {"stage_claim": stage_claim}
+        if isinstance(self._source, PosixFileModeProvider) and isinstance(
+            self._destination, PosixFileModeProvider
+        ):
+            # Read before the destination file is created, so a missing source fails first.
+            file_mode = await self._source.posix_file_mode(src)
+            if file_mode is not None:
+                ownership["file_mode"] = file_mode
         stream = await self._source.read_stream(src)
         if progress is not None and self._file_progress_transform is not None:
             original_progress = progress
@@ -542,7 +551,6 @@ class CrossFsCopy:
             progress = transformed
         failure: BaseException | None = None
         try:
-            ownership: dict[str, Any] = {} if stage_claim is None else {"stage_claim": stage_claim}
             await self._destination.write_stream(
                 dst,
                 stream,

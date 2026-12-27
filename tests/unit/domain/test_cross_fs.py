@@ -2595,8 +2595,8 @@ async def test_cancelled_late_stage_opener_drains_claim_before_cleanup(
     original_open = local_fs._rooted_open
     opened: list[int] = []
 
-    def slow_open(root: Path, path: PathRef, flags: int) -> int:
-        descriptor = original_open(root, path, flags)
+    def slow_open(root: Path, path: PathRef, flags: int, mode: int = 0o666) -> int:
+        descriptor = original_open(root, path, flags, mode)
         if ".aws-tui-stage-" in path.as_posix():
             opened.append(descriptor)
             entered.set()
@@ -3068,6 +3068,94 @@ async def test_a_folder_copied_or_moved_to_local_disk_gets_the_default_folder_mo
         for folder in ("tree", "tree/sub", "tree/sub/deep")
     }
     assert modes == dict.fromkeys(modes, oct(0o777 & ~umask)), modes
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("umask", [0o022, 0o027], ids=["umask-022", "umask-027"])
+@pytest.mark.parametrize("source_mode", [0o600, 0o754], ids=["private", "group-readable"])
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "absolute"])
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_a_local_file_copied_or_moved_keeps_its_source_mode_masked_by_the_umask(
+    tmp_path: Path, operation: str, rooted: bool, source_mode: int, umask: int
+) -> None:
+    """A new local file gets the source's mode, then the umask, as ``cp`` gives it.
+
+    A private 0600 file must not arrive as 0644 (the mode a new file gets from 0o666 minus
+    the umask). The mode is set at creation, so it is never widened in between.
+    """
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    (src_root / "secret.txt").write_bytes(b"private")
+    (src_root / "secret.txt").chmod(source_mode)
+    source = LocalFS(root=src_root)
+    destination = LocalFS(root=dst_root) if rooted else LocalFS()
+    target = (
+        PathRef.from_posix("/secret.txt")
+        if rooted
+        else PathRef.from_posix(str(dst_root / "secret.txt"))
+    )
+    previous = os.umask(umask)
+    try:
+        if operation == "move":
+            done = await CrossFsMove(source=source, destination=destination).move(
+                PathRef.from_posix("/secret.txt"), target
+            )
+        else:
+            done = await CrossFsCopy(source=source, destination=destination).copy(
+                PathRef.from_posix("/secret.txt"), target
+            )
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert (dst_root / "secret.txt").read_bytes() == b"private"
+    assert oct(stat.S_IMODE((dst_root / "secret.txt").stat().st_mode)) == oct(source_mode & ~umask)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+async def test_a_local_copy_drops_the_set_id_and_sticky_bits_of_the_source(tmp_path: Path) -> None:
+    """Set-id and sticky bits are not carried over: the copy keeps only 0o777 minus the umask."""
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    source_file = src_root / "tool.bin"
+    source_file.write_bytes(b"binary")
+    source_file.chmod(0o7755)
+    if stat.S_IMODE(source_file.stat().st_mode) & 0o7000 != 0o7000:
+        pytest.skip("this file system did not keep all of the set-id and sticky bits")
+    previous = os.umask(0o022)
+    try:
+        done = await CrossFsCopy(
+            source=LocalFS(root=src_root), destination=LocalFS(root=dst_root)
+        ).copy(PathRef.from_posix("/tool.bin"), PathRef.from_posix("/tool.bin"))
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert oct(stat.S_IMODE((dst_root / "tool.bin").stat().st_mode)) == oct(0o755)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("umask", [0o022, 0o027], ids=["umask-022", "umask-027"])
+async def test_an_s3_download_keeps_the_default_file_mode(
+    s3_endpoint: str, tmp_path: Path, umask: int
+) -> None:
+    """S3 objects have no POSIX mode to keep, so a download keeps 0o666 minus the umask."""
+    s3 = await _make_s3fs(s3_endpoint, "modebucket")
+    await _put_file(s3, PathRef.from_posix("/y.txt"), b"hello-local")
+    previous = os.umask(umask)
+    try:
+        done = await CrossFsCopy(source=s3, destination=LocalFS(root=tmp_path)).copy(
+            PathRef.from_posix("/y.txt"), PathRef.from_posix("/y.txt")
+        )
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert oct(stat.S_IMODE((tmp_path / "y.txt").stat().st_mode)) == oct(0o666 & ~umask)
 
 
 @pytest.mark.skipif(

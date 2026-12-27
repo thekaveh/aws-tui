@@ -952,18 +952,21 @@ class LocalFS:
         progress: ProgressCallback | None = None,
         overwrite: bool = True,
         stage_claim: Callable[[str], None] | None = None,
+        file_mode: int | None = None,
     ) -> None:
         host = self._resolve_leaf(path)
         flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if overwrite else os.O_EXCL)
+        # The mode is given at creation, and the umask reduces it. Never set it by a later chmod.
+        create_mode = 0o666 if file_mode is None else file_mode & 0o777
         # The claim owns a late opener result until a file object takes it.
         claim = _FdClaim()
         try:
             if _WINDOWS:
                 opener = partial(_windows_open, self._root, path, flags)
             elif self._root is not None:
-                opener = partial(_rooted_open, self._root, path, flags)
+                opener = partial(_rooted_open, self._root, path, flags, create_mode)
             else:
-                opener = partial(_open_nofollow, host.as_posix(), flags)
+                opener = partial(_open_nofollow, host.as_posix(), flags, mode=create_mode)
             if stage_claim is None:
                 fd = await anyio.to_thread.run_sync(claim.open_with, opener)
             else:
@@ -1002,6 +1005,23 @@ class LocalFS:
             raise _map_os_error(exc, host.as_posix()) from exc
         finally:
             claim.abandon()
+
+    async def posix_file_mode(self, path: PathRef) -> int | None:
+        """Return the entry's permission bits masked to ``0o777``, or None on Windows.
+
+        ``lstat`` is used: a symlink reports its own mode, and the copy then refuses it.
+        """
+        if _WINDOWS:
+            return None
+        host = self._resolve_leaf(path)
+        try:
+            if self._root is not None:
+                value = await anyio.to_thread.run_sync(_rooted_lstat, self._root, path)
+            else:
+                value = await anyio.to_thread.run_sync(os.lstat, host.as_posix())
+        except OSError as exc:
+            raise _map_os_error(exc, host.as_posix()) from exc
+        return stat.S_IMODE(value.st_mode) & 0o777
 
 
 # ---------------------------------------------------------------------------
@@ -2314,13 +2334,13 @@ def _validate_relative(path: PathRef) -> None:
         raise ProviderError(f"path {path.as_posix()!r} contains an unsafe segment")
 
 
-def _open_nofollow(path: str, flags: int, *, dir_fd: int | None = None) -> int:
+def _open_nofollow(path: str, flags: int, *, dir_fd: int | None = None, mode: int = 0o666) -> int:
     nofollow = getattr(os, "O_NOFOLLOW", None)
     if nofollow is None:
         raise ProviderError("this platform does not support secure no-follow file opens")
     if dir_fd is not None and os.open not in os.supports_dir_fd:
         raise ProviderError("this platform does not support secure relative filesystem operations")
-    return os.open(path, flags | nofollow, 0o666, dir_fd=dir_fd)
+    return os.open(path, flags | nofollow, mode, dir_fd=dir_fd)
 
 
 def _open_root(root: Path) -> int:
@@ -2368,9 +2388,9 @@ def _open_rooted_directory(root: Path, path: PathRef) -> int:
         raise
 
 
-def _rooted_open(root: Path, path: PathRef, flags: int) -> int:
+def _rooted_open(root: Path, path: PathRef, flags: int, mode: int = 0o666) -> int:
     with _rooted_parent(root, path) as (parent_fd, name):
-        return _open_nofollow(name, flags, dir_fd=parent_fd)
+        return _open_nofollow(name, flags, dir_fd=parent_fd, mode=mode)
 
 
 def _rooted_lstat(root: Path, path: PathRef) -> os.stat_result:

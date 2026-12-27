@@ -186,6 +186,23 @@ class FileSystemProvider(Protocol):
 
 
 @runtime_checkable
+class PosixFileModeProvider(Protocol):
+    """Provider capability: files that carry POSIX permission bits a copy can keep.
+
+    ``posix_file_mode`` returns a regular file's mode masked to ``0o777`` (set-id and
+    sticky bits dropped), or ``None`` where the platform has no POSIX modes. When the
+    source and the destination both have this capability, a copy passes the mode to the
+    destination's ``write_stream`` as ``file_mode``. The new file is created with it, so
+    the umask applies as ``cp`` applies it. A provider without this capability keeps its
+    default mode.
+    """
+
+    async def posix_file_mode(self, path: PathRef) -> int | None:
+        """Return the file's permission bits masked to ``0o777``, or ``None``."""
+        ...
+
+
+@runtime_checkable
 class DirectoryNavigationVerifier(Protocol):
     """Providers whose successful empty listing does not prove a directory exists."""
 

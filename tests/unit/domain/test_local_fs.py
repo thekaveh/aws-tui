@@ -1224,14 +1224,14 @@ async def test_read_stream_rejects_fifo_without_waiting_for_a_writer(
     opened: list[int] = []
     real_open = local_fs._open_nofollow
 
-    def guarded_open(host: str, flags: int, *, dir_fd: int | None = None) -> int:
+    def guarded_open(host: str, flags: int, *, dir_fd: int | None = None, mode: int = 0o666) -> int:
         if Path(host).name == fifo.name:
             # Fail before a blocking FIFO open can strand the test worker.
             assert flags & os.O_NONBLOCK
-            fd = real_open(host, flags, dir_fd=dir_fd)
+            fd = real_open(host, flags, dir_fd=dir_fd, mode=mode)
             opened.append(fd)
             return fd
-        return real_open(host, flags, dir_fd=dir_fd)
+        return real_open(host, flags, dir_fd=dir_fd, mode=mode)
 
     monkeypatch.setattr(local_fs, "_open_nofollow", guarded_open)
 
