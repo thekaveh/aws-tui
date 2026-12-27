@@ -28,7 +28,6 @@ ATHENA_BOTO_OPERATIONS = (
     "list_query_executions",
     "get_query_execution",
     "batch_get_query_execution",
-    "get_query_runtime_statistics",
     "start_query_execution",
     "stop_query_execution",
     "get_query_results",
@@ -333,7 +332,7 @@ def test_athena_operation_ledger_and_minimum_iam_are_exact() -> None:
 
     operation_block = _fenced_block_after(
         ledger,
-        "Exact boto operation ledger (17)",
+        "Exact boto operation ledger (16)",
         "text",
     )
     assert tuple(operation_block.splitlines()) == ATHENA_BOTO_OPERATIONS

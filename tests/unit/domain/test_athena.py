@@ -584,35 +584,6 @@ async def test_get_query_executions_rejects_incomplete_or_duplicate_results(
         await client.get_query_executions(["q-1", "q-2"])
 
 
-async def test_get_query_runtime_statistics_maps_timeline_and_input_bytes() -> None:
-    client, boto, _ = _athena_client(
-        "get_query_runtime_statistics",
-        {
-            "QueryRuntimeStatistics": {
-                "Timeline": {
-                    "EngineExecutionTimeInMillis": 101,
-                    "QueryQueueTimeInMillis": 7,
-                    "QueryPlanningTimeInMillis": 9,
-                    "ServiceProcessingTimeInMillis": 3,
-                },
-                "Rows": {
-                    "InputBytes": 2048,
-                    "InputRows": 10,
-                    "OutputBytes": 20,
-                    "OutputRows": 2,
-                },
-            }
-        },
-    )
-
-    statistics = await client.get_query_runtime_statistics("q-123")
-
-    assert statistics == QueryStatistics(101, 7, 9, 3, 2048, False)
-    boto.get_query_runtime_statistics.assert_awaited_once_with(
-        QueryExecutionId="q-123",
-    )
-
-
 async def test_start_query_validates_before_sdk_and_sends_exact_context_and_token() -> None:
     client, boto, session = _athena_client(
         "start_query_execution",
@@ -1510,8 +1481,6 @@ async def _invoke_sensitive_operation(
         await client.get_query_execution(sensitive)
     elif method == "batch_get_query_execution":
         await client.get_query_executions([sensitive])
-    elif method == "get_query_runtime_statistics":
-        await client.get_query_runtime_statistics(sensitive)
     elif method == "stop_query_execution":
         boto.start_query_execution.return_value = {"QueryExecutionId": sensitive}
         await client.start_query("SELECT 1", CONTEXT, request_token="setup-token")
@@ -1539,7 +1508,6 @@ async def _invoke_sensitive_operation(
         "list_query_executions",
         "get_query_execution",
         "batch_get_query_execution",
-        "get_query_runtime_statistics",
         "stop_query_execution",
         "get_query_results",
         "list_named_queries",
@@ -1593,8 +1561,6 @@ async def _invoke_malformed_case(client: AthenaClient, method: str) -> None:
         await client.get_query_execution("q-123")
     elif method == "batch_get_query_execution":
         await client.get_query_executions(["q-123"])
-    elif method == "get_query_runtime_statistics":
-        await client.get_query_runtime_statistics("q-123")
     elif method == "get_query_results":
         await client.get_results_page("q-123")
     elif method == "list_named_queries":
@@ -1620,10 +1586,6 @@ async def _invoke_malformed_case(client: AthenaClient, method: str) -> None:
         (
             "batch_get_query_execution",
             {"QueryExecutions": [{"QueryExecutionId": "q-123"}]},
-        ),
-        (
-            "get_query_runtime_statistics",
-            {"QueryRuntimeStatistics": {"Timeline": []}},
         ),
         (
             "get_query_results",

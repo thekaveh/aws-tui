@@ -604,14 +604,6 @@ class InMemoryAthena:
             [await self.get_query_execution(execution_id) for execution_id in execution_ids]
         )
 
-    async def get_query_runtime_statistics(
-        self,
-        execution_id: str,
-    ) -> QueryStatistics:
-        self._record("get_query_runtime_statistics", execution_id)
-        detail = await self._query_execution_without_record(execution_id)
-        return detail.statistics
-
     async def start_query(
         self,
         sql: str,
@@ -881,16 +873,6 @@ class InMemoryAthena:
             return self.prepared_statements[(workgroup, name)]
         except KeyError:
             raise NotFoundError("Athena prepared statement not found") from None
-
-    async def _query_execution_without_record(
-        self,
-        execution_id: str,
-    ) -> QueryExecutionDetail:
-        self._raise_if_denied()
-        try:
-            return self.query_executions[execution_id]
-        except KeyError:
-            raise NotFoundError("Athena query execution not found") from None
 
     async def _publish_result_object(self, detail: QueryExecutionDetail) -> None:
         execution_id = detail.summary.ref.execution_id

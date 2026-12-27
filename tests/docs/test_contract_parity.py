@@ -21,7 +21,6 @@ _MODELED_OPERATIONS = {
         "ListQueryExecutions",
         "GetQueryExecution",
         "BatchGetQueryExecution",
-        "GetQueryRuntimeStatistics",
         "StartQueryExecution",
         "StopQueryExecution",
         "GetQueryResults",

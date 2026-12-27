@@ -659,50 +659,6 @@ class AthenaClient:
                 sensitive_values=tuple(execution_ids),
             )
 
-    async def get_query_runtime_statistics(
-        self,
-        execution_id: str,
-    ) -> QueryStatistics:
-        try:
-            async with await self._aws_session.client(
-                self._connection,
-                "athena",
-            ) as client:
-                response = await client.get_query_runtime_statistics(
-                    QueryExecutionId=execution_id,
-                )
-            runtime = _required_mapping(
-                _response_mapping(response),
-                "QueryRuntimeStatistics",
-            )
-            timeline = _optional_mapping(runtime, "Timeline")
-            rows = _optional_mapping(runtime, "Rows")
-            return QueryStatistics(
-                engine_ms=_optional_int(
-                    timeline,
-                    "EngineExecutionTimeInMillis",
-                ),
-                queue_ms=_optional_int(
-                    timeline,
-                    "QueryQueueTimeInMillis",
-                ),
-                planning_ms=_optional_int(
-                    timeline,
-                    "QueryPlanningTimeInMillis",
-                ),
-                service_ms=_optional_int(
-                    timeline,
-                    "ServiceProcessingTimeInMillis",
-                ),
-                bytes_scanned=_optional_int(rows, "InputBytes"),
-                reused_previous_result=False,
-            )
-        except Exception as exc:
-            _raise_mapped_athena_error(
-                exc,
-                sensitive_values=(execution_id,),
-            )
-
     async def start_query(
         self,
         sql: str,

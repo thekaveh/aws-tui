@@ -765,7 +765,6 @@ defines each Athena action and its resource types. This is the minimum Athena AP
       "athena:ListQueryExecutions",
       "athena:GetQueryExecution",
       "athena:BatchGetQueryExecution",
-      "athena:GetQueryRuntimeStatistics",
       "athena:StartQueryExecution",
       "athena:StopQueryExecution",
       "athena:GetQueryResults",
