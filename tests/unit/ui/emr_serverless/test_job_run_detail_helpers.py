@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from textual.app import App, ComposeResult
@@ -372,7 +372,10 @@ async def test_background_poll_keeps_the_full_detail_and_its_scroll_offset() -> 
 
 
 async def test_pending_run_labels_its_creation_time_as_submitted() -> None:
-    """A run that has not started has no start time, so its creation time is ``Submitted``."""
+    """A run that has not started has no start time, so its creation time is ``Submitted``.
+
+    The creation time is given at +02:00 and shown in UTC with its zone named.
+    """
     fake = InMemoryEmr()
     fake.add_application(app_id="a1", name="etl")
     fake.add_job_run(
@@ -380,7 +383,7 @@ async def test_pending_run_labels_its_creation_time_as_submitted() -> None:
         job_run_id="r1",
         name="nightly",
         state=JobRunState.PENDING,
-        created_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+        created_at=datetime(2026, 6, 25, 14, 0, tzinfo=timezone(timedelta(hours=2))),
     )
     fake.add_job_run_detail(application_id="a1", job_run_id="r1")
     hub: MessageHub[Message] = MessageHub()
@@ -409,5 +412,5 @@ async def test_pending_run_labels_its_creation_time_as_submitted() -> None:
         )
         shown = rows()
 
-    assert any(row.startswith("Submitted") and "2026-06-25 12:00:00" in row for row in shown)
+    assert any(row.startswith("Submitted") and "2026-06-25 12:00:00 UTC" in row for row in shown)
     assert not any("Started" in row for row in shown)

@@ -12,7 +12,7 @@ are also valid commits. ``r`` posts ``RefreshRequested``.
 
 Wide rows align three columns:
 
-         NAME              DATE & TIME
+         NAME              DATE & TIME UTC
     ●    nightly-job      2026-06-25 12:01
     ●    ad-hoc           2026-06-27 12:05
     ●    retry-7b3        2026-06-26 11:58
@@ -25,6 +25,7 @@ navigation at every width. State glyphs share the filter-chip legend.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 from typing import ClassVar
 
 from reactivex.abc import DisposableBase
@@ -155,7 +156,8 @@ class _JobRunRow(Horizontal):
     def compose(self) -> ComposeResult:
         marker = _STATE_MARKER.get(self._run.state, "?")
         name = self._run.name or self._run.job_run_id
-        ts = self._run.created_at.strftime(_DATETIME_FORMAT)
+        # The column header names the zone; the value is converted so it matches it.
+        ts = self._run.created_at.astimezone(UTC).strftime(_DATETIME_FORMAT)
         # Indicator cell USES intentional Rich markup (the colored
         # glyph in ``_STATE_MARKER`` — e.g. ``[green]✓[/green]``)
         # so it stays markup-on. NAME is AWS-controlled — job
@@ -305,7 +307,7 @@ class JobRunsPane(Widget, can_focus=True):
         with Horizontal(classes="runs-column-header"):
             yield Static("", classes="runs-cell-indicator")
             yield Static("NAME", classes="runs-cell-name")
-            yield Static("DATE & TIME", classes="runs-cell-datetime")
+            yield Static("DATE & TIME UTC", classes="runs-cell-datetime")
         # The pane owns keyboard focus. A focused scroll body would take a
         # click on a row and handle PgDn itself, as a scroll, not a load.
         yield VerticalScroll(id="runs-body", can_focus=False)

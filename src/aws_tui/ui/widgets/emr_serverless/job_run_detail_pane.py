@@ -8,6 +8,7 @@ slot is reserved."""
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import ClassVar
 
 from reactivex.abc import DisposableBase
@@ -183,7 +184,10 @@ class JobRunDetailPane(Widget, can_focus=True):
                 ("Name", metadata.name or listed_name or metadata.job_run_id),
                 ("Run ID", metadata.job_run_id),
                 ("State", _state_label(metadata)),
-                ("Submitted", metadata.created_at.strftime("%Y-%m-%d %H:%M:%S")),
+                (
+                    "Submitted",
+                    metadata.created_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                ),
             ):
                 rows.append((_format_kv(key, value), "detail-row"))
         # A background poll of a running job reloads while keeping its detail;

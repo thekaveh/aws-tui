@@ -11,6 +11,7 @@ WIDGET-level binding contract — pressing ``1`` actually reaches
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from textual.app import App, ComposeResult
@@ -19,7 +20,7 @@ from textual.widgets import Static
 from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
-from aws_tui.domain.emr_serverless import JobRunState
+from aws_tui.domain.emr_serverless import JobRunState, JobRunSummary
 from aws_tui.ui.widgets.emr_serverless.job_runs_pane import JobRunsPane, _JobRunRow
 from aws_tui.vm.emr_serverless.job_runs_vm import JobRunsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
@@ -556,3 +557,33 @@ async def test_a_lost_rows_refresh_is_queued_again_after_a_screen_change() -> No
             what="rows refresh queued again",
         )
         await wait_until(lambda: "error" in _placeholder_text(pane), what="the error shown")
+
+
+def test_a_run_row_shows_its_creation_time_in_utc() -> None:
+    """The row's time is converted to UTC, the zone its column header names."""
+    created = datetime(2026, 6, 25, 14, 0, tzinfo=timezone(timedelta(hours=2)))
+    run = JobRunSummary(
+        application_id="a1",
+        job_run_id="r1",
+        name="nightly",
+        state=JobRunState.SUCCESS,
+        created_at=created,
+        updated_at=created,
+    )
+
+    row = _JobRunRow(run, run_id="r1")
+    cells = [str(cell.render()) for cell in row.compose()]
+
+    assert "2026-06-25 12:00" in cells
+
+
+async def test_the_column_header_names_the_utc_zone() -> None:
+    """The datetime column's header says the zone its values are shown in."""
+    vm, hub, _fake = _make_vm()
+    async with _PaneApp(vm, hub).run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        header = pilot.app.query_one(JobRunsPane).query_one(
+            ".runs-column-header .runs-cell-datetime"
+        )
+
+        assert str(header.render()) == "DATE & TIME UTC"
