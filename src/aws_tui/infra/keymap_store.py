@@ -88,12 +88,22 @@ def _collision_pairs(
     }
 
 
+# Keys that stay with Textual's own App binding. The App keeps that binding, so an overlay on one
+# of these keys would silently replace it.
+_RESERVED_KEYS: frozenset[str] = frozenset({"ctrl+q"})
+
+
 def _validate_overlay_keys(action: str, keys: tuple[str, ...]) -> None:
     for key in keys:
         if not key or any(character.isspace() for character in key) or "," in key:
             raise InvalidKeybinding(
                 f"invalid keybinding {key!r} for {action!r}; "
                 "use one non-empty Textual key per list item"
+            )
+        if textual_key_name(key) in _RESERVED_KEYS:
+            raise InvalidKeybinding(
+                f"invalid keybinding {key!r} for {action!r}; "
+                "Ctrl+Q always quits and cannot be remapped"
             )
 
 

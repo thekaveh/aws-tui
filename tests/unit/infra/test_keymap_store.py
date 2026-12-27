@@ -10,7 +10,12 @@ from textual import events
 from textual._xterm_parser import XTermParser
 from textual.binding import BindingsMap
 
-from aws_tui.infra.keymap_store import KeymapStore, UnknownAction, textual_key_name
+from aws_tui.infra.keymap_store import (
+    InvalidKeybinding,
+    KeymapStore,
+    UnknownAction,
+    textual_key_name,
+)
 
 _APPROVED_ALIAS_PAIRS = (
     ("pane.quick_look", "pane.toggle_select"),
@@ -294,3 +299,11 @@ def test_athena_control_l_overlay_preserved_without_global_collision_waiver():
     assert keymap.resolve("emr.logs.follow") == ("ctrl+alt+l",)
     with pytest.raises(KeybindingCollision, match=r"athena\.load_more.*emr\.logs\.follow"):
         KeymapStore(overlay={"athena.load_more": "ctrl+l", "emr.logs.follow": "ctrl+l"})
+
+
+@pytest.mark.parametrize("key", ["ctrl+q", "Ctrl+Q", ["c", "ctrl+q"]])
+def test_overlay_refuses_ctrl_q_because_quit_cannot_be_remapped(key: str | list[str]) -> None:
+    """Textual's Ctrl+Q quit is never rebound: an overlay entry would silently replace quit."""
+    overlay = {"app.help": key} if isinstance(key, str) else {"pane.copy": key}
+    with pytest.raises(InvalidKeybinding, match="Ctrl\\+Q"):
+        KeymapStore(overlay=overlay)

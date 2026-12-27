@@ -116,7 +116,7 @@ their existing source-cycle behavior.
 | Action | Default | Notes |
 |---|---|---|
 | Cancel / dismiss modal | `Esc` | Modal-owned; works on every modal that ships in v0.9.x |
-| Quit | `q` or `Ctrl+C`; also `Ctrl+Q` | `Ctrl+Q` is Textual's built-in quit. It is not an action ID, cannot be remapped, and works while a text field has focus. All three run the same graceful shutdown. |
+| Quit | `q` or `Ctrl+C`; also `Ctrl+Q` | `Ctrl+Q` is Textual's built-in quit. It is not an action ID, cannot be remapped, and works while a text field has focus. An overlay that binds `Ctrl+Q` is refused with an invalid-keybinding warning, and the whole `[keybindings]` table then falls back to the defaults. All three run the same graceful shutdown. |
 
 ### 1.8. EMR Serverless
 

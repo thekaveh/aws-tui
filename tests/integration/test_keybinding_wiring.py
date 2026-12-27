@@ -17,6 +17,8 @@ from vmx import NULL_DISPATCHER, Message, MessageHub
 from aws_tui.app import _MODAL_ROUTED_ACTIONS, AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.domain.data_catalog import TableFormat
+from aws_tui.infra.keymap_store import KeymapStore
+from aws_tui.ui.widgets.command_palette import CommandPalette
 from aws_tui.ui.widgets.help_modal import HelpModal
 from aws_tui.vm.chrome.action_catalog import ACTION_SPECS
 from aws_tui.vm.glue.iceberg_vm import GlueIcebergVM
@@ -457,3 +459,16 @@ def test_ctrl_g_overlay_requires_explicitly_freeing_comparison_key() -> None:
     remapped = KeymapStore(overlay={"emr.clone": "ctrl+g", "glue.compare_tables": "alt+g"})
     assert remapped.resolve("emr.clone") == ("ctrl+g",)
     assert remapped.resolve("glue.compare_tables") == ("alt+g",)
+
+
+@pytest.mark.asyncio
+async def test_ctrl_p_opens_no_palette_when_fuzzy_find_is_remapped(app_context_factory) -> None:  # type: ignore[no-untyped-def]
+    """Textual's Ctrl+P must not survive when the keymap moves fuzzy find off it."""
+    keymap = KeymapStore(overlay={"pane.fuzzy_find": "ctrl+f"})
+    app = AwsTuiApp(app_context_factory(keymap=keymap))
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press("ctrl+p")
+        assert not any(isinstance(screen, CommandPalette) for screen in app.screen_stack)
+
+    assert all(key != "ctrl+p" for key, *_ in _installed(app))

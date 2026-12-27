@@ -966,9 +966,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     # Bindings are installed at runtime in ``__init__`` from
     # ``BindingResolver.to_textual_bindings()`` so ``config.toml``
     # ``[keybindings]`` overlays take effect. Textual's base-App bindings
-    # (``ctrl+q`` quit, ``ctrl+p`` command palette) survive ``super().__init__``
-    # and are preserved. The empty ClassVar keeps Textual's binding machinery
-    # happy before the resolver install.
+    # (``ctrl+q`` quit; ``ctrl+p`` command palette, unless the keymap binds
+    # ``ctrl+p``) survive ``super().__init__`` and are preserved. The empty
+    # ClassVar keeps Textual's binding machinery happy before the resolver
+    # install.
     BINDINGS: ClassVar[list[BindingType]] = []
 
     def __init__(self, context: AppContext | None = None) -> None:
@@ -1129,17 +1130,22 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._actions.register("pane.clear_filter", partial(self._listing_control, "clear"))
         self._actions.register("pane.exit_multiselect", self.action_exit_multiselect)
         self._actions.register("app.command_palette", self.action_command_palette)
-        # Install the resolver-materialized bindings, keeping Textual's built-in
-        # ``ctrl+q`` (alt-quit) and ``ctrl+p`` (command palette) that arrived via
-        # ``super().__init__``. ``ctrl+c`` is overridden by the resolver's
-        # ``app.quit`` binding (Textual's default maps it to help_quit).
+        # Install the resolver-materialized bindings over Textual's built-in ones that arrived via
+        # ``super().__init__``. Textual's ``ctrl+q`` (alt-quit) stays, because KeymapStore refuses
+        # an overlay on that key. Textual's ``ctrl+p`` (command palette) stays only while no keymap
+        # action uses that key, so a fuzzy find moved off it does not still open the palette.
+        # ``ctrl+c`` is overridden by the resolver's ``app.quit`` binding (Textual's default maps it
+        # to help_quit).
         installed = list(self._resolver.to_textual_bindings())
         # Textual has no dynamic API that both replaces a key and preserves
         # Binding.priority. App.bind() appends and drops priority, so isolate
         # this compatibility point and guard the resulting map in integration
         # tests until Textual exposes an equivalent supported operation.
-        for key, bindings in BindingsMap(installed).key_to_bindings.items():
+        resolved_keys = BindingsMap(installed).key_to_bindings
+        for key, bindings in resolved_keys.items():
             self._bindings.key_to_bindings[key] = list(bindings)
+        if "ctrl+p" not in resolved_keys:
+            self._bindings.key_to_bindings.pop("ctrl+p", None)
         # Action ring buffer feeds the crash dump per spec §7.10. Each entry
         # is a short ISO-timestamped action id string; we keep the most
         # recent ``_ACTION_RING_SIZE`` to bound memory.
