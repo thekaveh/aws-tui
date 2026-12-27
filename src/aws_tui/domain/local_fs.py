@@ -2639,6 +2639,7 @@ def _rooted_delete_empty_directory(
             _local_etag(observed), expected_etag
         ):
             raise ConflictError(f"source changed: {path.as_posix()}")
+        _require_claimable_empty_directory_at(parent_fd, name, observed)
         quarantine = operation_name("rmdir")
         _rename_no_replace_at(parent_fd, name, parent_fd, quarantine, fresh_destination=True)
         try:
@@ -2925,13 +2926,46 @@ def _supports_atomic_directory_publish(*, descriptor_relative: bool) -> bool:
     return hasattr(libc, "renamex_np") or hasattr(libc, "renameat2")
 
 
+def _require_claimable_empty_directory(src: str) -> None:
+    """Refuse what ``rmdir`` would refuse, while the folder still has its own name.
+
+    On a file system without a no-replace rename, a claim that then fails cannot be restored by
+    name, so the folder would stay hidden. ``rmdir`` needs an empty folder, and write and search
+    access to its parent. Anything else (a symlink, a file) keeps the existing path.
+    """
+    if not stat.S_ISDIR(os.lstat(src).st_mode):
+        return
+    with os.scandir(src) as entries:
+        if next(entries, None) is not None:
+            raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), src)
+    if not os.access(Path(src).parent, os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, "parent directory is not writable and searchable", src)
+
+
+def _require_claimable_empty_directory_at(parent_fd: int, name: str, value: os.stat_result) -> None:
+    """Descriptor-relative counterpart of ``_require_claimable_empty_directory``."""
+    if not stat.S_ISDIR(value.st_mode):
+        return
+    directory_fd = _open_nofollow(name, os.O_RDONLY | _O_DIRECTORY, dir_fd=parent_fd)
+    try:
+        with os.scandir(directory_fd) as entries:
+            if next(entries, None) is not None:
+                raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), name)
+    finally:
+        os.close(directory_fd)
+    if not os.access(".", os.W_OK | os.X_OK, dir_fd=parent_fd):
+        raise PermissionError(errno.EACCES, "parent directory is not writable and searchable", name)
+
+
 def _claim_and_remove_empty_directory(
     src: str, quarantine: str, expected_etag: str | None = None
 ) -> None:
     """Atomically claim ``src`` and remove it only when it is empty.
 
-    ``quarantine`` must be a fresh ``operation_name``.
+    ``quarantine`` must be a fresh ``operation_name``. The checks that ``rmdir`` would fail on
+    run before the claim, so a refused folder keeps its name.
     """
+    _require_claimable_empty_directory(src)
     _rename_no_replace(src, quarantine, fresh_destination=True)
     try:
         if expected_etag is not None and not _local_revision_matches(

@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -2443,17 +2444,90 @@ def test_a_folder_claim_never_replaces_an_entry_without_a_no_replace_rename(
 @pytest.mark.skipif(os.name == "nt", reason="POSIX rename primitives")
 @pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
 async def test_a_claimed_folder_is_never_renamed_back_without_a_no_replace_rename(
-    tmp_path: Path, no_replace_rename_unsupported: _NoReplaceRenameUnsupported, rooted: bool
+    tmp_path: Path,
+    no_replace_rename_unsupported: _NoReplaceRenameUnsupported,
+    monkeypatch: pytest.MonkeyPatch,
+    rooted: bool,
 ) -> None:
-    """Restoring a claim to the user's own name stays strict; the error says where it is."""
+    """Restoring a claim to the user's own name stays strict; the error says where it is.
+
+    A non-empty folder is refused before any claim, so it keeps its name. A folder that passes
+    the checks but whose delete then fails is claimed, and it is never renamed back without a
+    no-replace rename; the error says where it is.
+    """
     fs, ref = _rename_fs(tmp_path, rooted)
     (tmp_path / "folder").mkdir()
     (tmp_path / "folder" / "inside.txt").write_bytes(b"kept")
 
-    with pytest.raises(ProviderError, match="could not be restored") as caught:
+    with pytest.raises(ConflictError, match="not empty"):
         await fs.delete_empty_directory(ref("folder"))
 
-    [claimed] = list(tmp_path.iterdir())
+    assert no_replace_rename_unsupported.calls == 0
+    assert (tmp_path / "folder" / "inside.txt").read_bytes() == b"kept"
+    assert not [entry for entry in tmp_path.iterdir() if entry.name.startswith(".aws-tui-")]
+
+    (tmp_path / "empty").mkdir()
+    from aws_tui.domain import local_fs
+
+    def another_writer_adds_a_file(path: str, dir_fd: int | None = None) -> None:
+        # The folder passed the checks and is claimed; another writer then puts a file in it.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=dir_fd)
+        os.write(fd, b"kept")
+        os.close(fd)
+
+    if rooted:
+        real_rename_at = local_fs._rename_no_replace_at
+
+        def claim_then_another_writer(
+            src_fd: int, src: str, dst_fd: int, dst: str, *, fresh_destination: bool = False
+        ) -> None:
+            real_rename_at(src_fd, src, dst_fd, dst, fresh_destination=fresh_destination)
+            if fresh_destination:
+                another_writer_adds_a_file(f"{dst}/inside.txt", dir_fd=dst_fd)
+
+        monkeypatch.setattr(local_fs, "_rename_no_replace_at", claim_then_another_writer)
+    else:
+        real_rename = local_fs._rename_no_replace
+
+        def claim_then_another_writer_unrooted(
+            src: str, dst: str, *, fresh_destination: bool = False
+        ) -> None:
+            real_rename(src, dst, fresh_destination=fresh_destination)
+            if fresh_destination:
+                another_writer_adds_a_file(f"{dst}/inside.txt")
+
+        monkeypatch.setattr(local_fs, "_rename_no_replace", claim_then_another_writer_unrooted)
+    with pytest.raises(ProviderError, match="could not be restored") as caught:
+        await fs.delete_empty_directory(ref("empty"))
+
+    [claimed] = [entry for entry in tmp_path.iterdir() if entry.name.startswith(".aws-tui-rmdir-")]
     assert claimed.name.startswith(".aws-tui-rmdir-")
     assert claimed.name in str(caught.value)
     assert (claimed / "inside.txt").read_bytes() == b"kept"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX access modes")
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "unrooted"])
+async def test_an_empty_folder_whose_parent_refuses_removal_is_refused_before_its_claim(
+    tmp_path: Path,
+    no_replace_rename_unsupported: _NoReplaceRenameUnsupported,
+    monkeypatch: pytest.MonkeyPatch,
+    rooted: bool,
+) -> None:
+    """``rmdir`` needs write and search access to the parent; without it, the folder keeps its name."""
+    fs, ref = _rename_fs(tmp_path, rooted)
+    (tmp_path / "empty").mkdir()
+    real_access = os.access
+
+    def parent_refuses_writes(path: Any, mode: int, **kwargs: Any) -> bool:
+        if mode & os.W_OK:
+            return False
+        return real_access(path, mode, **kwargs)
+
+    monkeypatch.setattr(os, "access", parent_refuses_writes)
+    with pytest.raises(PermissionDeniedError):
+        await fs.delete_empty_directory(ref("empty"))
+
+    assert no_replace_rename_unsupported.calls == 0
+    assert (tmp_path / "empty").is_dir()
+    assert not [entry for entry in tmp_path.iterdir() if entry.name.startswith(".aws-tui-")]
