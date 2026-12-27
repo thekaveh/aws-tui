@@ -404,6 +404,24 @@ def test_sqlglot_range_is_capped_at_the_newest_fuzzed_release() -> None:
     assert "newest fuzzed release, 30.41.0" in section
 
 
+def test_sqlglot_fuzz_comparison_is_runnable_from_the_ledger() -> None:
+    """The ledger requires a fuzz comparison before a sqlglot update, so it must name a tool."""
+    assert (ROOT / "scripts" / "sqlglot_fuzz.py").is_file()
+    section = re.sub(
+        r"\s+",
+        " ",
+        _numbered_section(
+            _text("docs/contract-ledger.md"),
+            "2026-11-09 dependency maintenance pass",
+        ),
+    )
+    command = (
+        ".venv/bin/python -P scripts/sqlglot_fuzz.py --control <scratch>/control"
+        " --candidate <scratch>/candidate --count 250000"
+    )
+    assert command in section
+
+
 def test_pre_commit_revisions_are_recorded_in_the_current_ledger_pass() -> None:
     """Every pinned hook rev must appear in the current ledger pass.
 

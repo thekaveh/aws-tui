@@ -961,6 +961,16 @@ update, compare its tokenizer and repeat the fuzz comparison with an older check
 
 The declared range is `sqlglot>=30.23.0,<30.42`, capped at the newest fuzzed release, 30.41.0, because installs without the lock (`uv tool install`, `pipx install`, `pip install` from Git) would otherwise resolve an unfuzzed release. Raise the cap only in the change that records the fuzz comparison of the newer release; `tests/docs/test_contract_parity.py::test_sqlglot_range_is_capped_at_the_newest_fuzzed_release` requires this paragraph to name the declared range.
 
+The fuzz comparison is `scripts/sqlglot_fuzz.py`. It runs the control and the candidate sqlglot in separate interpreters over generated texts, compares the Athena tokenizer and parse result of each text, prints every difference, and exits 1 when there is one. It installs nothing, so first install both releases into scratch directories outside the repository, then run it from the checkout:
+
+```text
+uv pip install --python .venv/bin/python --target <scratch>/control "sqlglot==<older release>"
+uv pip install --python .venv/bin/python --target <scratch>/candidate "sqlglot==<new release>"
+.venv/bin/python -P scripts/sqlglot_fuzz.py --control <scratch>/control --candidate <scratch>/candidate --count 250000
+```
+
+A difference is a case to explain before the bump. The script runs neither the read-only check nor an engine, so a difference is not a proven bypass, and agreement does not replace the policy-level fuzz comparison that this section records.
+
 On 2026-12-21, platformdirs moved to 4.16.0, pyarrow to 26.0.1 and regex to 2026.12.19; ruff and its pre-commit hook
 to 0.17.8, mypy to 2.5.0 and pip to 26.3.1. The regex releases fix hangs and crashes in the matcher. With 2026.11.25,
 a log filter with full case folding, such as `(?f).+ss` against `ß`, timed out; a test now covers it. mypy 2.5.0
