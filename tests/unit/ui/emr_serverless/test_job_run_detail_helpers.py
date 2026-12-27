@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 
 import pytest
 from textual.app import App, ComposeResult
@@ -368,3 +369,45 @@ async def test_background_poll_keeps_the_full_detail_and_its_scroll_offset() -> 
         release.set()
         if poll is not None:
             await asyncio.gather(poll, return_exceptions=True)
+
+
+async def test_pending_run_labels_its_creation_time_as_submitted() -> None:
+    """A run that has not started has no start time, so its creation time is ``Submitted``."""
+    fake = InMemoryEmr()
+    fake.add_application(app_id="a1", name="etl")
+    fake.add_job_run(
+        application_id="a1",
+        job_run_id="r1",
+        name="nightly",
+        state=JobRunState.PENDING,
+        created_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    fake.add_job_run_detail(application_id="a1", job_run_id="r1")
+    hub: MessageHub[Message] = MessageHub()
+    vm = JobRunDetailVM(client=fake, hub=hub, dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    _dispose_later.append(hub.dispose)
+    _dispose_later.append(fake.dispose)
+    _dispose_later.append(vm.dispose)
+    vm.set_target("a1", "r1")
+    await vm.refresh()
+
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            yield JobRunDetailPane(vm, id="pane")
+
+    app = _App()
+    async with app.run_test(size=(120, 30)):
+        pane = app.query_one(JobRunDetailPane)
+
+        def rows() -> list[str]:
+            return [str(s.render()) for s in pane.query(Static)]
+
+        await wait_until(
+            lambda: any(row.startswith("Submitted") for row in rows()),
+            what="the Submitted row painted",
+        )
+        shown = rows()
+
+    assert any(row.startswith("Submitted") and "2026-06-25 12:00:00" in row for row in shown)
+    assert not any("Started" in row for row in shown)
