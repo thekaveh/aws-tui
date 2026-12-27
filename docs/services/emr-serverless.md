@@ -100,9 +100,13 @@ CloudWatch requires `enabled: true`. An omitted group uses
 
 For a custom prefix, discovery
 conservatively accepts only names starting with that literal prefix followed
-by the same complete application/run path. It does not guess an undocumented
-AWS prefix join convention or search unrelated runs. Missing groups/streams
-show **not created yet** and can be retried. Left/Right selects an exact stream.
+by the same complete application/run path. It first lists the streams under the
+prefix followed by this run's `/applications/{applicationId}/jobs/{jobRunId}/`
+path, so streams of other runs that share the prefix do not count against the
+200-stream limit. Only when that lists nothing does it list the bare prefix, and
+it still accepts only this run's path, never another run's streams. Missing
+groups/streams show **not created yet** and can be retried. Left/Right selects
+an exact stream.
 
 `f` edits the regex filter and `Shift+F` restores its defaults.
 
