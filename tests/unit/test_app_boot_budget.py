@@ -7,7 +7,17 @@ import pytest
 
 from aws_tui import app as app_module
 from aws_tui.app import AwsTuiApp
+from aws_tui.infra.aws_session import TokenState
 from aws_tui.infra.connection_resolver import Connection
+
+
+def _selected_root(**extra: object) -> SimpleNamespace:
+    """The root the boot chain reads when it restores the selected source after a fallback."""
+    return SimpleNamespace(
+        active_auth_state=TokenState.CONNECTED,
+        refresh_connection_state=lambda *_args: None,
+        **extra,
+    )
 
 
 def _connection(name: str) -> Connection:
@@ -43,6 +53,7 @@ async def test_initial_mount_bounds_the_entire_fallback_chain(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: others),
             log_sink=_Log(),
+            root_vm=_selected_root(),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)
@@ -137,6 +148,7 @@ async def test_boot_chain_stops_when_the_time_budget_is_exhausted(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: others),
             log_sink=_Log(),
+            root_vm=_selected_root(),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)
@@ -256,7 +268,9 @@ async def test_boot_chain_says_trying_next_only_when_another_source_follows(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: chain[1:]),
             log_sink=_Log(),
-            root_vm=SimpleNamespace(chrome=SimpleNamespace(toast_stack=object())),
+            root_vm=_selected_root(
+                chrome=SimpleNamespace(toast_stack=object()),
+            ),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)
@@ -319,6 +333,7 @@ async def test_a_cancelled_boot_attempt_dismisses_its_visible_attempt_toast(
         SimpleNamespace(
             connection_resolver=SimpleNamespace(list=lambda **_: []),
             log_sink=_Log(),
+            root_vm=_selected_root(),
         ),
     )
     object.__setattr__(app, "_boot_in_flight", True)

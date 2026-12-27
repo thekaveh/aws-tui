@@ -1698,6 +1698,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         chain can include connections that caller did not inspect.
         """
         ctx = self._app_ctx
+        # The boot probe's state for the selected connection. The chain overwrites the active
+        # auth state with each candidate's, so keep this one for the fallback.
+        selected_auth_state = ctx.root_vm.active_auth_state or TokenState.MISSING
         try:
             chain = self._build_attempt_chain(initial_conn)
             ctx.log_sink.info(
@@ -1794,6 +1797,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 self._raise_failure_toast(*failed, False)
             self._raise_local_fallback_toast(len(chain) - attempted)
             self.service_navigation.remember_local_fallback(initial_conn)
+            # The chain left its last candidate active. Restore the selected one, so the banner,
+            # the Glue/Athena/EMR pages and the credential retry all name the remembered source.
+            ctx.root_vm.refresh_connection_state(initial_conn, selected_auth_state)
             mounted = await self._mount_local_only_dual_pane(
                 initial_conn=initial_conn,
                 reason="chain-exhausted",

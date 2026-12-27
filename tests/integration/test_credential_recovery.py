@@ -27,6 +27,7 @@ from aws_tui.domain.filesystem import (
     PermissionDeniedError,
 )
 from aws_tui.infra.aws_session import TokenProbeResult, TokenState
+from aws_tui.infra.connection_resolver import Connection
 from aws_tui.services.athena import AthenaService
 from aws_tui.services.glue import GlueService
 from aws_tui.ui.widgets.athena.page import AthenaPage
@@ -244,6 +245,101 @@ async def test_denied_recovery_preserves_local_fallback_and_auth(app_context_fac
         assert toast.id == "credential-recovery-access-denied"
         assert "does not have permission" in toast.text
         assert "secret denial detail" not in toast.text
+
+
+_TWO_UNREACHABLE_MINIO_TOML = (
+    "".join(
+        f"[connections.{name}]\n"
+        'kind = "s3-compatible"\n'
+        'endpoint_url = "http://127.0.0.1:1"\n'  # unreachable on purpose
+        'region = "us-east-1"\n'
+        'credentials = "static"\n'
+        'access_key_id = "AKIATEST"\n'
+        'secret_access_key = "SECRETTEST"\n'
+        "force_path_style = true\n"
+        "verify_tls = false\n\n"
+        for name in ("first", "second")
+    )
+    + '[defaults]\nconnection = "first"\n'
+)
+
+
+@pytest.mark.asyncio
+async def test_retry_after_exhausted_chain_targets_the_selected_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every candidate fails, so the chain leaves its last candidate active.
+
+    The fallback remembers the selected connection, and the banner, the service pages and the
+    retry must all name that one. A failed retry changes none of it.
+    """
+    ctx = build_app_context(
+        config_dir=_prep(tmp_path, _TWO_UNREACHABLE_MINIO_TOML),
+        cache_dir=tmp_path / "cache",
+    )
+    attempts: list[str] = []
+    resolved: list[str] = []
+    retried: list[str] = []
+
+    async def unreachable(self: AwsTuiApp, connection: Connection, *, timeout: float) -> str:
+        # The real attempt switches the active source to each candidate before it fails.
+        del timeout
+        attempts.append(connection.name)
+        await self.service_navigation.switch_connection(
+            self.app_ctx.root_vm, connection, TokenState.CONNECTED
+        )
+        return "unreachable"
+
+    real_resolve = ctx.connection_resolver.resolve
+
+    def recording_resolve(name: str) -> Connection:
+        resolved.append(name)
+        return real_resolve(name)
+
+    async def failing_retry(
+        self: AwsTuiApp,
+        *,
+        connection: Connection,
+        resolved: Connection,
+        revision: int,
+        service_id: str,
+        hosted: object,
+    ) -> PaneState:
+        del self, resolved, revision, service_id, hosted
+        retried.append(connection.name)
+        return PaneState.UNREACHABLE
+
+    monkeypatch.setattr(AwsTuiApp, "_try_connection", unreachable)
+    monkeypatch.setattr(AwsTuiApp, "_refresh_source_for_credential_recovery", failing_retry)
+    monkeypatch.setattr(ctx.connection_resolver, "resolve", recording_resolve)
+    app = AwsTuiApp(ctx)
+
+    async with app.run_test(size=(120, 40)):
+        await _await_local_fallback(app)
+        root = ctx.root_vm
+        dual = app._dual_pane()
+        assert dual is not None
+        assert attempts == ["first", "second"]
+        assert root.active_connection is not None
+        assert root.active_connection.name == "first"
+        assert "first" in app._compact_identity()
+        assert "second" not in app._compact_identity()
+        banner_before = app._compact_identity()
+        auth_before = root.active_auth_state
+        connection_before = root.active_connection
+
+        resolved.clear()
+        await app.action_authenticate()
+
+        assert resolved == ["first"]
+        assert retried == ["first"]
+        # A failed retry leaves the fallback as it was: same local panes, connection, auth and banner.
+        assert app._dual_pane() is dual
+        assert root.active_connection == connection_before
+        assert root.active_auth_state is auth_before
+        assert app._compact_identity() == banner_before
+        assert root.content_host.current_id == "s3"
+        assert app._chain_resolved_to_local is True
 
 
 @pytest.mark.asyncio

@@ -206,12 +206,14 @@ or role source and verify it with `aws sts get-caller-identity --profile
 <name>`. aws-tui never runs the AWS CLI or writes credentials.
 
 The retry acts on the active connection only. After a startup fallback
-([§3](#3-auto-discovery-and-sso-cache-probe)), that is the connection that
-opened, not the selected one that failed.
+([§3](#3-auto-discovery-and-sso-cache-probe)), the active connection is the
+selected one that failed, not the last candidate that startup tried. The
+banner and the Glue, Athena and EMR pages name that same connection, so the
+retry, the banner and those pages agree.
 
 Startup can end with both panes local, because every connection failed or the
 launch budget ran out during or between attempts. The active connection is then
-the last one that startup switched to.
+the selected connection, and a retry tries it again.
 
 Startup does not switch to a connection whose SSO session has expired or that
 has no AWS credentials. It also does not switch to a connection whose offline
