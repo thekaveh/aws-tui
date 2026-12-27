@@ -369,26 +369,25 @@ def test_zebra_stripe_is_visible_but_subordinate(name: str) -> None:
 def test_brand_banner_titles_match_pane_border_chrome(name: str) -> None:
     """The banner's tagline and pedigree are passive chrome, like every Pane.
 
-    These previously used ``$text``, which rendered them brighter than any
-    other border text in the app and made the attribution line compete with
-    the banner art. They now use ``$text-dim``, the same token ``Pane`` uses
-    for its own border title and subtitle.
-
-    This is a deliberate legibility trade: ``$text-dim`` sits between 2.47:1
-    and 5.30:1 against ``$bg`` depending on theme, below the 4.5:1 that
-    ``test_muted_text_is_readable_on_both_content_backgrounds`` enforces for
-    body text. Border chrome is not body text, and the app already holds every
-    pane title to exactly this contrast -- so the banner matching it is the
-    consistent choice. Raising it is a theme-wide ``$text-dim`` decision, not
-    a banner-only one.
+    Both use ``$text``, the same token ``Pane`` uses for its own border title
+    and subtitle. The S3 pane's border title is the only place its live path
+    appears, so that title must be legible in every theme. It used to be
+    ``$text-dim``, a deliberate trade that sat at 2.47:1 to 3.50:1 against
+    ``$bg`` in eight of the ten themes; ``$text`` clears 4.5:1 in all of them.
     """
-    banner = _bodies_for_selector(ThemeStore().load(name), "BrandBanner")
-    pane = _bodies_for_selector(ThemeStore().load(name), "Pane")
+    content = ThemeStore().load(name)
+    tokens = _theme_tokens(content)
+    banner = _bodies_for_selector(content, "BrandBanner")
+    pane = _bodies_for_selector(content, "Pane")
 
-    assert any("border-title-color: $text-dim;" in body for body in banner)
-    assert any("border-subtitle-color: $text-dim;" in body for body in banner)
+    assert any("border-title-color: $text;" in body for body in banner)
+    assert any("border-subtitle-color: $text;" in body for body in banner)
     # Pin the relationship, not just the literal: the banner tracks Pane.
-    assert any("border-title-color: $text-dim;" in body for body in pane)
+    assert any("border-title-color: $text;" in body for body in pane)
+    assert any("border-subtitle-color: $text;" in body for body in pane)
+
+    ratio = _contrast_ratio(tokens["$text"], tokens["$bg"])
+    assert ratio >= 4.5, f"theme {name}: $text on $bg contrast is {ratio:.2f}:1"
 
 
 def test_docs_accent_meets_light_and_dark_theme_contrast() -> None:

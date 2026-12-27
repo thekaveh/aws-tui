@@ -43,8 +43,8 @@ Pane {
     background: $bg;
     color: $text;
     border: round $rule-dim;
-    border-title-color: $text-dim;
-    border-subtitle-color: $text-dim;
+    border-title-color: $text;
+    border-subtitle-color: $text;
 }
 
 Pane.-focused {
@@ -347,8 +347,8 @@ Toast {
 BrandBanner {
     border: round $rule-dim;
     background: $bg;
-    border-title-color: $text-dim;
-    border-subtitle-color: $text-dim;
+    border-title-color: $text;
+    border-subtitle-color: $text;
 }
 
 TransfersOverlay {
