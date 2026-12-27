@@ -116,7 +116,7 @@ their existing source-cycle behavior.
 | Action | Default | Notes |
 |---|---|---|
 | Cancel / dismiss modal | `Esc` | Modal-owned; works on every modal that ships in v0.9.x |
-| Quit | `q` or `Ctrl+C`; also `Ctrl+Q` | `Ctrl+Q` is Textual's built-in quit. It is not an action ID, cannot be remapped, and works while a text field has focus. An overlay that binds `Ctrl+Q` is refused with an invalid-keybinding warning, and the whole `[keybindings]` table then falls back to the defaults. All three run the same graceful shutdown. |
+| Quit | `q` or `Ctrl+C`; also `Ctrl+Q` | `Ctrl+Q` is Textual's built-in quit. It is not an action ID, cannot be remapped, and works while a text field has focus. An overlay that binds `Ctrl+Q` is refused with an invalid-keybinding warning, and the whole `[keybindings]` table then falls back to the defaults. All three run the same graceful shutdown. In an editable text field on the base screen, `Ctrl+C` with nothing selected does not quit; it shows a hint to leave the field and press `q` ([§2](#2-customizing) explains the text-field rule). |
 
 ### 1.8. EMR Serverless
 
@@ -347,13 +347,20 @@ priority over text fields. So does a named key, such as `enter`, `escape` or
 does not receive it. A single printable character, such as `o` or `Y`, goes
 to a focused text field first.
 
-These actions always let a focused text field have their key: `app.quit`,
-`athena.cancel`, `pane.exit_multiselect`, `pane.filter`, `pane.fuzzy_find`,
-`pane.mark_up`, `pane.mark_down`, `pane.modal_left` and `pane.modal_right`.
+These actions always let a focused text field have their key: `athena.cancel`,
+`pane.exit_multiselect`, `pane.filter`, `pane.fuzzy_find`, `pane.mark_up`,
+`pane.mark_down`, `pane.modal_left` and `pane.modal_right`. `app.quit` also
+yields its printable key `q` to a text field, so `q` types a letter there.
 
 Text fields use `ctrl+a`, `ctrl+c`, `ctrl+d`, `ctrl+e`, `ctrl+k`, `ctrl+u`,
 `ctrl+v`, `ctrl+w`, `ctrl+x`, `ctrl+y` and `ctrl+z` for editing. Do not move
 an action to one of these keys. The field would lose that editing command.
+
+`Ctrl+C` in an editable text field on the base screen copies the selected
+text. With nothing selected it does not quit, so a running transfer is not
+cancelled. aws-tui shows the hint "Ctrl+C does not quit from a text field.
+Leave the field, then press q to quit." Modal screens keep their own key
+handling, and a read-only text area keeps the default quit keys.
 
 The default map already binds `ctrl+k` to `app.command_palette`. `Ctrl+K`
 opens the palette from a text field, and the field does not receive its

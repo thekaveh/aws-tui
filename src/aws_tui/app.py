@@ -2655,7 +2655,33 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # Synchronous fallback for the BindingResolver bridge that
         # cannot await. Schedule the async path on the event loop
         # so cleanup still runs instead of being silently dropped.
+        if self._base_text_field_has_focus():
+            # Ctrl+C reaches here from a field only with nothing selected to copy. Quitting
+            # would cancel running transfers, so say how to quit instead.
+            notifications.advise(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Command",
+                message=(
+                    "Ctrl+C does not quit from a text field. Leave the field, then press q to quit."
+                ),
+                toast_id="quit-from-text-field",
+            )
+            return
         self._run_lifecycle_worker(self.action_quit, group="shutdown")
+
+    def _base_text_field_has_focus(self) -> bool:
+        """True when an editable text field on the base screen has focus.
+
+        An editable field consumes printable keys, so ``q`` reaches the App only from a read-only
+        text area, which keeps quitting. Modal screens and the command palette have their own
+        focus, so they are not affected.
+        """
+        if len(self.screen_stack) != 1:
+            return False
+        focused = self.focused
+        if isinstance(focused, TextArea):
+            return not focused.read_only
+        return isinstance(focused, Input)
 
     def action_dispatch(self, action_id: str, key: str | None = None) -> Awaitable[None] | None:
         """Single Textual action behind every resolver-materialized binding.
