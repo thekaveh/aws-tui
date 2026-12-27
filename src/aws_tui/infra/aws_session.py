@@ -21,14 +21,17 @@ import contextlib
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
 import aioboto3
+import botocore.exceptions
 from botocore.config import Config as BotoConfig
 
 from aws_tui.infra.aws_config_sections import config_profile_name
@@ -39,6 +42,33 @@ _logger = logging.getLogger("aws_tui.infra.aws_session")
 
 #: Seconds of skew tolerated before a token is treated as expired.
 _SKEW_BUFFER: Final[timedelta] = timedelta(seconds=60)
+
+# A failure of these ends the cached session, so the next call logs in again. Infra may not
+# import ``domain/aws_auth.py`` (``scripts/check-layers.sh``), so these mirror its
+# ``AWS_CREDENTIAL_EXCEPTIONS`` and ``AWS_AUTH_ERROR_CODES``. Keep the two lists in step.
+_CREDENTIAL_EXCEPTIONS: Final[tuple[type[Exception], ...]] = (
+    botocore.exceptions.NoCredentialsError,
+    botocore.exceptions.PartialCredentialsError,
+    botocore.exceptions.ProfileNotFound,
+    botocore.exceptions.TokenRetrievalError,
+    botocore.exceptions.CredentialRetrievalError,
+    botocore.exceptions.SSOTokenLoadError,
+    botocore.exceptions.UnauthorizedSSOTokenError,
+    botocore.exceptions.NoAuthTokenError,
+)
+_AUTH_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "AuthFailure",
+        "ExpiredToken",
+        "ExpiredTokenException",
+        "InvalidAccessKeyId",
+        "InvalidClientTokenId",
+        "InvalidSignatureException",
+        "SignatureDoesNotMatch",
+        "TokenRefreshRequired",
+        "UnrecognizedClientException",
+    }
+)
 
 
 class TokenState(StrEnum):
@@ -89,6 +119,8 @@ class AwsSession:
         )
         # Open client context managers we still need to __aexit__ on shutdown.
         self._open_clients: list[AbstractAsyncContextManager[Any]] = []
+        # One aioboto3 session per credential route, so botocore's credential cache is reused.
+        self._sessions: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Token probe
@@ -211,8 +243,11 @@ class AwsSession:
     ) -> AbstractAsyncContextManager[Any]:
         """Return an aioboto3 client context manager for ``service``.
 
-        Each opened client is tracked so :meth:`aclose_all_clients` can
-        ``__aexit__`` them all on app shutdown.
+        The aioboto3 session for the connection's credential route is reused, so botocore
+        resolves the credentials once rather than on every request. A credential failure
+        drops that session, and :meth:`drop_cached_sessions` drops all of them (Retry).
+        Each opened client is tracked so :meth:`aclose_all_clients` can ``__aexit__`` them
+        all on app shutdown.
         """
         boto_config = BotoConfig(
             s3={"addressing_style": "path" if connection.force_path_style else "auto"},
@@ -221,30 +256,39 @@ class AwsSession:
             read_timeout=60,
             user_agent_extra=f"aws-tui/{__version__}",
         )
+        if connection.kind not in {"aws", "s3-compatible"}:
+            raise ValueError(f"unsupported connection kind: {connection.kind!r}")
 
+        key = _session_key(connection)
+        session = self._sessions.get(key)
+        if session is None:
+            session = _new_session(connection)
+            self._sessions[key] = session
         if connection.kind == "aws":
-            session = aioboto3.Session(
-                profile_name=connection.profile,
-                region_name=connection.region,
-            )
             client_cm = session.client(service, config=boto_config)
-        elif connection.kind == "s3-compatible":
-            session = aioboto3.Session(
-                aws_access_key_id=connection.access_key_id,
-                aws_secret_access_key=connection.secret_access_key,
-                aws_session_token=connection.session_token,
-                region_name=connection.region,
-            )
+        else:
             client_cm = session.client(
                 service,
                 endpoint_url=connection.endpoint_url,
                 verify=connection.verify_tls,
                 config=boto_config,
             )
-        else:
-            raise ValueError(f"unsupported connection kind: {connection.kind!r}")
+        return _TrackedClientCM(
+            client_cm,
+            self._open_clients,
+            on_failure=partial(self._forget_session_after_failure, key, session),
+        )
 
-        return _TrackedClientCM(client_cm, self._open_clients)
+    def drop_cached_sessions(self) -> None:
+        """Forget every cached session, so the next call resolves credentials again.
+
+        Retry active source credentials calls this after the user has logged in again.
+        """
+        self._sessions.clear()
+
+    def _forget_session_after_failure(self, key: str, session: Any, error: BaseException) -> None:
+        if _is_credential_failure(error) and self._sessions.get(key) is session:
+            del self._sessions[key]
 
     async def aclose_all_clients(self) -> None:
         """Exit every still-open client context manager. Safe to call twice."""
@@ -301,30 +345,80 @@ def _parse_iso8601(value: str) -> datetime:
     return dt
 
 
+def _session_key(connection: Connection) -> str:
+    """Name the credential route of a connection by digest, so no secret is kept as a key."""
+    fields: tuple[str | None, ...]
+    if connection.kind == "aws":
+        fields = (connection.kind, connection.profile, connection.region)
+    else:
+        fields = (
+            connection.kind,
+            connection.access_key_id,
+            connection.secret_access_key,
+            connection.session_token,
+            connection.region,
+        )
+    return hashlib.sha256(json.dumps(fields).encode("utf-8")).hexdigest()
+
+
+def _new_session(connection: Connection) -> Any:
+    if connection.kind == "aws":
+        return aioboto3.Session(profile_name=connection.profile, region_name=connection.region)
+    return aioboto3.Session(
+        aws_access_key_id=connection.access_key_id,
+        aws_secret_access_key=connection.secret_access_key,
+        aws_session_token=connection.session_token,
+        region_name=connection.region,
+    )
+
+
+def _is_credential_failure(error: BaseException) -> bool:
+    if isinstance(error, _CREDENTIAL_EXCEPTIONS):
+        return True
+    if isinstance(error, botocore.exceptions.ClientError):
+        return error.response.get("Error", {}).get("Code") in _AUTH_ERROR_CODES
+    return False
+
+
 class _TrackedClientCM(AbstractAsyncContextManager[Any]):
-    """Wraps an aioboto3 client CM so we can de-register it on exit."""
+    """Wraps an aioboto3 client CM so we can de-register it on exit.
+
+    ``on_failure`` sees an error that leaves the client block or stops it entering.
+    """
 
     def __init__(
         self,
         inner: AbstractAsyncContextManager[Any],
         registry: list[AbstractAsyncContextManager[Any]],
+        on_failure: Callable[[BaseException], None] | None = None,
     ) -> None:
         self._inner = inner
         self._registry = registry
+        self._on_failure = on_failure
         self._client: Any = None
 
     async def __aenter__(self) -> Any:
-        self._client = await self._inner.__aenter__()
+        try:
+            self._client = await self._inner.__aenter__()
+        except BaseException as exc:
+            self._report_failure(exc)
+            raise
         if self not in self._registry:
             self._registry.append(self)
         return self._client
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        if exc is not None:
+            self._report_failure(exc)
         result = await self._inner.__aexit__(exc_type, exc, tb)
         with contextlib.suppress(ValueError):
             self._registry.remove(self)
         self._client = None
         return result
+
+    def _report_failure(self, error: BaseException) -> None:
+        if self._on_failure is not None:
+            self._on_failure(error)
 
 
 __all__ = [

@@ -5487,6 +5487,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if self._shutdown_task is not None or self.service_navigation.closed:
             return
         self.record_action("auth.authenticate")
+        self._app_ctx.aws_session.drop_cached_sessions()
         task = self._auth_recovery_task
         if task is None or task.done():
             task = asyncio.create_task(
