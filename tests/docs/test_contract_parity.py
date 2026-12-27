@@ -379,6 +379,31 @@ def test_dependency_ledger_matches_locked_runtime_and_build_versions() -> None:
     assert harness_image in _text("docs/cookbook.md")
 
 
+def test_sqlglot_range_is_capped_at_the_newest_fuzzed_release() -> None:
+    """The read-only check is fuzzed per sqlglot release, so the range stops at the newest one.
+
+    The ledger must name the declared range, so raising the cap cannot land without the
+    ledger change that records the fuzz comparison of the new release.
+    """
+    project = tomllib.loads(_text("pyproject.toml"))
+    (requirement,) = [
+        dependency
+        for dependency in project["project"]["dependencies"]
+        if dependency.startswith("sqlglot")
+    ]
+    assert requirement == "sqlglot>=30.23.0,<30.42"
+    section = re.sub(
+        r"\s+",
+        " ",
+        _numbered_section(
+            _text("docs/contract-ledger.md"),
+            "2026-11-09 dependency maintenance pass",
+        ),
+    )
+    assert f"`{requirement}`" in section
+    assert "newest fuzzed release, 30.41.0" in section
+
+
 def test_pre_commit_revisions_are_recorded_in_the_current_ledger_pass() -> None:
     """Every pinned hook rev must appear in the current ledger pass.
 

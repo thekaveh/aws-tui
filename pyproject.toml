@@ -56,7 +56,9 @@ dependencies = [
   "tomli-w>=1.0,<2",
   "keyring>=24,<26",
   "platformdirs>=4,<5",
-  "sqlglot>=30.23.0,<31",
+  # Capped at the newest release the read-only check was fuzzed with; raise the
+  # cap only in the change that records the fuzz comparison (contract ledger §20).
+  "sqlglot>=30.23.0,<30.42",
   "pyarrow>=25.0.1,<27",
 ]
 dynamic = ["version"]
