@@ -64,6 +64,14 @@ name the key. Use a `#` comment for your own notes.
 Every S3-compatible entry requires one of the credential specifications below;
 `static` also requires nonblank `access_key_id` and `secret_access_key`.
 
+Keys by kind: `profile`, `region` and `protected` apply to both kinds.
+`endpoint_url`, `credentials`, `access_key_id`, `secret_access_key`,
+`session_token`, `force_path_style` and `verify_tls` apply only to
+`kind = "s3-compatible"`. An `aws` entry that sets one of them still loads, and
+aws-tui ignores the key. It logs a warning that names the ignored keys and never
+their values. The next minor release refuses those keys on an `aws` entry as
+configuration errors, so move them to an `s3-compatible` entry before then.
+
 ## 2. Credential sources for S3-compatible connections
 The `credentials` field is dispatched at runtime:
 

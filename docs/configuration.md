@@ -26,7 +26,8 @@ preserved when present.
 `config.toml` accepts only the tables `[connections.<name>]`, `[defaults]`,
 `[keybindings]` and `[athena]`, and only the keys that these guides describe. A file
 with any other table or key is refused as a whole. No configured connection opens
-until you repair it.
+until you repair it. Which connection keys apply to each `kind` is listed in
+[Connections](connections.md#1-config-schema).
 
 A `[keybindings]` value that is not a string or a list of strings, for example
 `false` or `1`, is a configuration error: aws-tui refuses the whole file, as for
