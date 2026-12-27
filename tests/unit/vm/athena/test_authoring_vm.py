@@ -30,7 +30,6 @@ def make_authoring(tmp_path, *, files=None, snippets=None, **kwargs):
     hub = kwargs.pop("hub", None) or MessageHub()
     vm = m.AthenaAuthoringVM(
         query=query,
-        client=client,
         hub=hub,
         dispatcher=NULL_DISPATCHER,
         files=files,
@@ -628,7 +627,7 @@ def test_owned_actions_cannot_form_a_shutdown_join_cycle(tmp_path):
         async def main():
             client = InMemoryAthena()
             query = make_query_vm(client)
-            vm = AthenaAuthoringVM(query=query, client=client, hub=MessageHub(), dispatcher=NULL_DISPATCHER, snippets=SqlSnippetStore(path=Path(sys.argv[1])))
+            vm = AthenaAuthoringVM(query=query, hub=MessageHub(), dispatcher=NULL_DISPATCHER, snippets=SqlSnippetStore(path=Path(sys.argv[1])))
             query.set_sql("SELECT 1")
             entered = asyncio.Event()
             never = asyncio.Event()

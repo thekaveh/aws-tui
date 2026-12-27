@@ -140,7 +140,6 @@ class AthenaQueryVM(IsolatedComponentVM):
         self._request_intent_key: str | None = None
         self._request_intent_token: str | None = None
         self._last_execution_available = self._execution_context_available()
-        self._client = client
         self._runner = runner or AthenaQueryRunner(
             client,
             policy,

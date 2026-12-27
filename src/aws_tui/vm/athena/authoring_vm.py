@@ -90,7 +90,6 @@ class AthenaAuthoringVM(IsolatedComponentVM):
         self,
         *,
         query: AthenaQueryVM,
-        client: Any,
         hub: MessageHub[Message],
         dispatcher: Dispatcher,
         files: SqlFileStore | None = None,
@@ -99,7 +98,6 @@ class AthenaAuthoringVM(IsolatedComponentVM):
     ) -> None:
         super().__init__(name="athena.authoring", hub=hub, dispatcher=dispatcher)
         self._query = query
-        self._client = client
         self._files = files or SqlFileStore()
         self._store = snippets or SqlSnippetStore()
         self._context_revision = context_revision

@@ -276,7 +276,6 @@ class AthenaPageVM(IsolatedComponentVM):
         self._table_query_prime_guard_revision = 0
         self.authoring = AthenaAuthoringVM(
             query=self.query,
-            client=client,
             hub=hub,
             dispatcher=dispatcher,
             files=sql_files,
