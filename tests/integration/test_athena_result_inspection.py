@@ -72,7 +72,6 @@ async def show_loaded_results(pilot, *, pages=None):
     await _dismiss_demo_startup_advisory(pilot)
     pages = LoadedPages() if pages is None else pages
     page.vm.results._client = pages
-    page.vm.query._client = pages
     await page.vm.results.load("acceptance")
     await pilot.press("3")
     table = app.query_one("#athena-results-table", DataTable)

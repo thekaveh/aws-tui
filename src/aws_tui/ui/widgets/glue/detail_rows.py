@@ -15,6 +15,7 @@ from textual.widget import Widget
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.option_ids import PLACEHOLDER_OPTION_ID
 from aws_tui.vm.file_manager.pane_vm import PaneState
 
@@ -147,13 +148,17 @@ class ResourceListPane(Widget):
                 if classes:
                     options.add_class(classes)
                 options.add_option(
-                    Option(Text(text, no_wrap=False), id=PLACEHOLDER_OPTION_ID, disabled=True)
+                    Option(
+                        Text(escape_controls(text, keep_newlines=True), no_wrap=False),
+                        id=PLACEHOLDER_OPTION_ID,
+                        disabled=True,
+                    )
                 )
             else:
                 for row_id, label in rows:
                     options.add_option(
                         Option(
-                            Text(label, no_wrap=True, overflow="ellipsis"),
+                            Text(escape_controls(label), no_wrap=True, overflow="ellipsis"),
                             id=row_id,
                         )
                     )
@@ -237,14 +242,15 @@ class DetailRows(Widget):
             text, classes = placeholder
             body.mount(
                 Static(
-                    text,
+                    escape_controls(text, keep_newlines=True),
                     classes=f"glue-detail-placeholder {classes}".strip(),
                     markup=False,
                 )
             )
             return
         for row in rows:
-            line = f"{row.key:<14}  {row.value}"
+            key = escape_controls(row.key)
+            line = f"{key:<14}  {escape_controls(row.value, keep_newlines=True)}"
             body.mount(
                 Static(
                     line,

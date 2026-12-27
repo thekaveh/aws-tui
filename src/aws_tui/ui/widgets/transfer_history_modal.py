@@ -17,10 +17,12 @@ from vmx import Message, MessageHub
 
 from aws_tui.domain.cross_fs import ConflictResolution
 from aws_tui.domain.transfer_history import TransferConnectionIdentity, TransferHistoryRecord
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.ui.widgets.confirm_modal import ask_confirmation
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.chrome.confirm_vm import ConfirmRequest
+from aws_tui.vm.clipboard_vm import ClipboardChannel, status_line
 from aws_tui.vm.file_manager.transfer_history_vm import (
     RecoveryRefused,
     RetryPlan,
@@ -92,14 +94,17 @@ class RetryConflictModal(ModalScreen[ConflictResolution | None]):
                 "Retry copy — fresh conflict decision", classes="modal-title", markup=False
             )
             yield TextArea(
-                f"Source: {self.plan.source_uri}\nConnection: {self.plan.source_connection.name}\n"
-                f"Fingerprint: {self.plan.source_connection.fingerprint}\n"
-                f"Destination: {self.plan.destination_uri}\nConnection: {self.plan.destination_connection.name}\n"
-                f"Fingerprint: {self.plan.destination_connection.fingerprint}\n"
-                f"Source bytes: {self.plan.source.size if self.plan.source.size is not None else 'unknown'}\n"
-                f"Destination currently: {'absent' if self.plan.destination is None else 'present'}\n"
-                "Both endpoints will be checked again after your decision.\n"
-                "Refuse overwrite is the default. No previous outcome is inferred.",
+                escape_controls(
+                    f"Source: {self.plan.source_uri}\nConnection: {self.plan.source_connection.name}\n"
+                    f"Fingerprint: {self.plan.source_connection.fingerprint}\n"
+                    f"Destination: {self.plan.destination_uri}\nConnection: {self.plan.destination_connection.name}\n"
+                    f"Fingerprint: {self.plan.destination_connection.fingerprint}\n"
+                    f"Source bytes: {self.plan.source.size if self.plan.source.size is not None else 'unknown'}\n"
+                    f"Destination currently: {'absent' if self.plan.destination is None else 'present'}\n"
+                    "Both endpoints will be checked again after your decision.\n"
+                    "Refuse overwrite is the default. No previous outcome is inferred.",
+                    keep_newlines=True,
+                ),
                 read_only=True,
                 show_line_numbers=False,
                 id="retry-endpoints",
@@ -229,7 +234,7 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             # remains selectable/copyable in details. OptionList wraps Text even
             # with no_wrap, so constrain the preview to its measured viewport.
             label = Text(
-                f"{record.operation} · {record.status.replace('_', ' ')} · {record.publication.replace('_', ' ')} · {record.source_uri}"
+                f"{record.operation} · {record.status.replace('_', ' ')} · {record.publication.replace('_', ' ')} · {escape_controls(record.source_uri)}"
             )
             label.truncate(max(1, choices.scrollable_content_region.width - 2), overflow="ellipsis")
             choices.add_option(Option(label, id=record.id))
@@ -246,6 +251,9 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             else None
         )
         self._refresh_details()
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
         state = self.vm.load_state
         status = (
             "Loading transfer history…"
@@ -256,9 +264,11 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             if self._rows
             else f"{self.mode.title()}: no records"
         )
+        # The save warning gets its own line, so it never hides the status.
         self.query_one("#history-status", Static).update(
-            "\n".join(text for text in (self._feedback, self.vm.runtime.error_text) if text)
-            or status
+            "\n".join(
+                text for text in (self._feedback or status, self.vm.runtime.error_text) if text
+            )
         )
 
     @property
@@ -268,12 +278,18 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
         index = self.query_one(OptionList).highlighted
         return self._rows[index] if index is not None and index < len(self._rows) else None
 
-    def _refresh_details(self) -> None:
+    def _details_text(self) -> str:
+        """The raw details of the selected record. Copying takes this value, not the display."""
         record = self.selected_record
-        self.query_one(TextArea).load_text(
+        return (
             record_details(record)
             if record
             else "Select a record to inspect full literal paths and connection fingerprints.\nRecovery never assumes publication succeeded."
+        )
+
+    def _refresh_details(self) -> None:
+        self.query_one(TextArea).load_text(
+            escape_controls(self._details_text(), keep_newlines=True)
         )
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
@@ -315,7 +331,11 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
             self.action_recovery()
         elif action == "copy-details":
             app = cast("AwsTuiApp", self.app)
-            app.copy_value(self.query_one(TextArea).text, "transfer details")
+            app.copy_value(
+                self._details_text(),
+                "transfer details",
+                on_outcome=self._show_copy_outcome,
+            )
         elif not self._busy:
             record = self.selected_record
             if action in {"recheck", "retry"} and record is None:
@@ -327,6 +347,14 @@ class TransferHistoryModal(HubSubscriberMixin, ModalScreen[None]):
                 group="transfer-copy" if action == "retry" else "transfer-history-operation",
                 exclusive=False,
             )
+
+    def _show_copy_outcome(self, channel: ClipboardChannel) -> None:
+        # The outcome toast is under this dialog, so the status line repeats it.
+        if not self._history_closed and self.is_mounted:
+            self._feedback = status_line(channel, "Details")
+            # Only the status changes: a full refresh reloads the details text,
+            # which moves it back to the top and drops its selection.
+            self._refresh_status()
 
     async def _decide_conflict(self, plan: RetryPlan) -> ConflictResolution | None:
         if self._history_closed:

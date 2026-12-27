@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from aws_tui.fsync import fsync_directory
+from aws_tui.infra.staging import stage_prefix, sweep_orphaned_stages
 
 Operation = Literal["copy", "move", "delete"]
 HistoryStatus = Literal["completed", "skipped", "failed", "cancelled", "outcome_unknown"]
@@ -399,7 +400,11 @@ class TransferHistoryStore:
             target = self.base_dir / f"{record.id}.json"
             if target.is_symlink():
                 raise ValueError("refusing symlink metadata destination")
-            fd, temporary = tempfile.mkstemp(prefix=".history-", suffix=".tmp", dir=self.base_dir)
+            # Named with this process id, so a later save can remove one a killed save left.
+            sweep_orphaned_stages(self.base_dir, ".history-", ".tmp")
+            fd, temporary = tempfile.mkstemp(
+                prefix=stage_prefix(".history-"), suffix=".tmp", dir=self.base_dir
+            )
             staging = Path(temporary)
             try:
                 try:

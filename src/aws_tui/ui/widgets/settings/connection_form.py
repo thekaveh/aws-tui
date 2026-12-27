@@ -6,17 +6,21 @@ Round-3 directive §9.bis.11: the form's validation state is owned
 by :class:`S3ConnectionFormVM` (composes
 :class:`vmx.FormVM[S3CompatForm]`), not by a private View-side
 helper. The widget consumes the VM's
-``can_submit`` / ``errors`` / ``model`` surface and routes
+``has_errors`` / ``errors`` / ``model`` surface and routes
 ``Input.Changed`` through ``form_vm.set_field`` so the
-validators (field-presence + name-format + URL-format +
-endpoint-IFF-force-path-style cross-field) live in one place.
+validators (field presence, name format, endpoint URL format and
+region format) live in one place.
+The VM's persister is a no-op and its ``submit_command`` is unused:
+the parent panel persists the submitted model.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlsplit
 
 from textual import on
 from textual.app import ComposeResult
@@ -36,6 +40,19 @@ if TYPE_CHECKING:
     from reactivex.abc import DisposableBase
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+# The host and region rules of botocore.utils (is_valid_endpoint_url,
+# is_valid_ipv6_endpoint_url and validate_region_name). botocore refuses a client
+# for an endpoint or region that breaks them, so every S3 call of a saved
+# connection fails. The View layer may not import botocore, so the rules are
+# restated here; tests/unit/ui/test_connection_form_inline.py checks them against
+# botocore.
+_UNSAFE_URL_CHARS = frozenset("\t\r\n")
+_HOST_NAME_RE = re.compile(
+    r"^((?!-)[A-Z\d-]{1,63}(?<!-)\.)*((?!-)[A-Z\d-]{1,63}(?<!-))$", re.IGNORECASE
+)
+_IPV6_ZONE_RE = re.compile(r"^(?:[A-Za-z0-9._!~-]|%[0-9A-Fa-f]{2})+$")
+_REGION_RE = re.compile(r"^(?![0-9]+$)(?!-)[a-zA-Z0-9-]{,63}(?<!-)$")
 
 _FIELDS: tuple[tuple[str, str, str, bool], ...] = (
     ("name", "Name", "minio-local", False),
@@ -65,14 +82,46 @@ def _validate_endpoint_url(form: S3CompatForm) -> str | None:
     if not form.endpoint_url.strip():
         return None  # field-presence validator already flagged it
     error = validate_endpoint_url(form.endpoint_url)
-    return None if error is None else error.removeprefix("is ")
+    if error is not None:
+        return error.removeprefix("is ")
+    if not _sdk_accepts_endpoint_host(form.endpoint_url.strip()):
+        return "contains an invalid host name: use letters, digits, hyphens and dots"
+    return None
+
+
+def _sdk_accepts_endpoint_host(url: str) -> bool:
+    """Whether botocore accepts the host of ``url``, a URL that already passed
+    :func:`validate_endpoint_url`."""
+    if _UNSAFE_URL_CHARS.intersection(url):
+        return False
+    host = urlsplit(url).hostname or ""
+    address, _, zone = host.partition("%")
+    try:
+        ipaddress.IPv6Address(address)
+    except ValueError:
+        pass
+    else:
+        return not zone or _IPV6_ZONE_RE.match(zone) is not None
+    return 0 < len(host) <= 255 and _HOST_NAME_RE.match(host.removesuffix(".")) is not None
+
+
+def _validate_region(form: S3CompatForm) -> str | None:
+    """``region`` must be a name botocore accepts: letters, digits and
+    hyphens, at most 63 characters, not only digits, and no hyphen at
+    either end."""
+    region = form.region.strip()
+    if not region:
+        return None  # field-presence validator already flagged it
+    if _REGION_RE.fullmatch(region) is None:
+        return "must be a region name such as us-east-1"
+    return None
 
 
 async def _noop_persister(_m: S3CompatForm) -> None:
     """The widget's S3ConnectionFormVM persister is a no-op — the
     actual persistence (config-store write + hub publish) is the
-    parent panel's job. We only use the VM for its validation +
-    can_submit surface."""
+    parent panel's job. We only use the VM for its validation
+    surface."""
     pass
 
 
@@ -129,7 +178,7 @@ class ConnectionFormInline(Widget):
     publicly; consumers see the same ``ConnectionFormSubmitted`` /
     ``ConnectionFormCancelled`` message surface as before. Each
     ``Input.Changed`` calls ``form_vm.set_field``; the save button is
-    gated on ``form_vm.can_submit``.
+    gated on ``form_vm.has_errors``.
     """
 
     DEFAULT_CSS = """
@@ -179,6 +228,8 @@ class ConnectionFormInline(Widget):
         self._errors_sub: DisposableBase | None = None
         # Re-entrancy guard for _submit — see _submit docstring.
         self._submitting: bool = False
+        # The form control that had focus when Save was pressed.
+        self._submit_focus: Widget | None = None
         self._intent_revision = 0
 
     @staticmethod
@@ -198,6 +249,7 @@ class ConnectionFormInline(Widget):
             validators={
                 "name": _validate_name,
                 "endpoint_url": _validate_endpoint_url,
+                "region": _validate_region,
             },
         )
 
@@ -269,6 +321,12 @@ class ConnectionFormInline(Widget):
     def has_errors(self) -> bool:
         """Whether the existing validation model currently rejects submission."""
         return self._form_vm.has_errors
+
+    @property
+    def editing_name(self) -> str | None:
+        """The connection that the open Edit form changes, or ``None``."""
+        ctx = self._ctx
+        return ctx.original_name if ctx is not None and ctx.mode == "edit" else None
 
     def open_for_add(self) -> None:
         """Show the form in Add mode (all fields empty, name unlocked)."""
@@ -361,19 +419,27 @@ class ConnectionFormInline(Widget):
     def _reset_form_vm(self, model: S3CompatForm) -> None:
         """Dispose the prior form VM and build a fresh one with
         ``model`` as both the working and snapshot values, then
-        re-install validators + the errors subscription."""
+        re-install validators + the errors subscription.
+
+        Edit locks the name, so the Add name pattern does not apply to it: a
+        connection in config.toml can have a name that the pattern refuses.
+        """
         if self._errors_sub is not None:
             self._errors_sub.dispose()
             self._errors_sub = None
         self._form_vm.dispose()
+        validators = {
+            "name": _validate_name,
+            "endpoint_url": _validate_endpoint_url,
+            "region": _validate_region,
+        }
+        if self._ctx is not None and self._ctx.mode == "edit":
+            del validators["name"]
         self._form_vm = S3ConnectionFormVM(
             initial=model,
             persister=_noop_persister,
             strict=False,
-            validators={
-                "name": _validate_name,
-                "endpoint_url": _validate_endpoint_url,
-            },
+            validators=validators,
         )
         self._errors_sub = self._form_vm.on_errors_changed.subscribe(
             on_next=self._on_errors_changed
@@ -396,7 +462,7 @@ class ConnectionFormInline(Widget):
         if event.value != event.input.value:
             return
         # Drive the form VM — re-runs all validators and updates
-        # ``errors`` / ``can_submit`` reactively.
+        # ``errors`` / ``has_errors`` reactively.
         self._form_vm.set_field(field, event.value)
         # Per-field error class still applied directly because the
         # focus event for THIS input may have already fired
@@ -463,11 +529,10 @@ class ConnectionFormInline(Widget):
                 break
         if save_btn is None:
             return
-        # The VM's ``can_submit`` reflects "all validators pass" —
-        # under non-strict mode (this widget's choice) the form does
-        # NOT also require is_dirty. Pristine-but-valid stays
-        # enabled, preserving the prior "save always available when
-        # all fields valid" semantics the form had pre-round-3.
+        # Save follows ``has_errors`` alone, so the form does NOT also
+        # require is_dirty. Pristine-but-valid stays enabled,
+        # preserving the prior "save always available when all
+        # fields valid" semantics the form had pre-round-3.
         save_btn.disabled = self._submitting or self._form_vm.has_errors
         for button in self.query(ModalButton):
             if button.button_id == "form-cancel-btn":
@@ -490,9 +555,11 @@ class ConnectionFormInline(Widget):
         :meth:`close`, so this is the single seam where the form
         learns "your last submit failed; you can try again".
         """
-        self.query_one("#form-name", Input).add_class("-invalid")
+        name = self.query_one("#form-name", Input)
+        name.add_class("-invalid")
         self._submitting = False
         self._refresh_save_button()
+        self._refocus_after_failed_submit(name)
 
     def clear_submitting(self) -> None:
         """Clear the ``_submitting`` re-entrancy flag.
@@ -505,6 +572,51 @@ class ConnectionFormInline(Widget):
         """
         self._submitting = False
         self._refresh_save_button()
+        self._refocus_after_failed_submit(None)
+
+    def _refocus_after_failed_submit(self, preferred: Widget | None) -> None:
+        """Put focus back in the form after a failed save.
+
+        The save disables every control, so the focused one loses focus and
+        Tab does not enter the form again. Deferred: a control enabled again
+        takes focus only after the next refresh. Focus that the user moved
+        meanwhile, or a reopened or closed form, is left alone.
+        """
+        revision = self._intent_revision
+        candidates = (preferred, self._submit_focus)
+        self._submit_focus = None
+
+        def refocus() -> None:
+            if (
+                revision != self._intent_revision
+                or self._submitting
+                or not self.has_class("-open")
+                or not self.is_attached
+                or self.screen is not self.app.screen
+                or self.app.focused is not None
+            ):
+                return
+            target = next(
+                (
+                    widget
+                    for widget in candidates
+                    if widget is not None and widget.is_attached and widget.focusable
+                ),
+                None,
+            )
+            if target is None:
+                target = next(
+                    (
+                        widget
+                        for widget in self.walk_children(Widget)
+                        if isinstance(widget, (Input, ModalButton)) and widget.focusable
+                    ),
+                    None,
+                )
+            if target is not None:
+                target.focus()
+
+        self.call_after_refresh(refocus)
 
     def _submit(self) -> None:
         """Validate fields and post :class:`ConnectionFormSubmitted`.
@@ -543,6 +655,10 @@ class ConnectionFormInline(Widget):
         if self._submitting:
             return
         self._intent_revision += 1
+        focused = self.app.focused
+        self._submit_focus = (
+            focused if focused is not None and self in focused.ancestors_with_self else None
+        )
         self._submitting = True
         self._refresh_save_button()
         # Pull the live model from the form VM. set_field has been
@@ -557,32 +673,6 @@ class ConnectionFormInline(Widget):
                 form=model, mode=ctx.mode, original_name=ctx.original_name, control=self
             )
         )
-
-
-# Keep the legacy helper exported so tests importing it still work;
-# implementation mirrors the validators supplied to the VMx FormVM builder.
-# Tests that import the function directly get
-# the standalone regex/URL behavior unchanged.
-def _validate_s3_form_value(field: str, value: str) -> str | None:
-    """Standalone validator preserved for tests that import it.
-
-    The widget supplies equivalent validators while constructing
-    :class:`S3ConnectionFormVM`. Tests that call this function against
-    arbitrary (field, value) pairs continue to work unchanged.
-    """
-    stripped = value.strip()
-    if field == "name":
-        return None if _NAME_RE.match(value) else "1-32 chars, alphanumeric + dash/underscore only"
-    if field == "endpoint_url":
-        if not stripped:
-            return "required"
-        error = validate_endpoint_url(value)
-        return None if error is None else error.removeprefix("is ")
-    if field == "session_token":
-        return None
-    if not stripped:
-        return "required"
-    return None
 
 
 __all__ = [

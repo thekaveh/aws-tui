@@ -79,6 +79,7 @@ from aws_tui.domain.s3_versions import (
 )
 from aws_tui.domain.sync_checksum import SyncChecksum, check_sync_cancellation
 from aws_tui.domain.task_outcome import report_abandoned_outcome
+from aws_tui.version import __version__
 
 # Family of transport-layer failures that the user should see as
 # "endpoint unreachable" rather than a generic provider error. We
@@ -204,16 +205,17 @@ class S3FS:
         self._endpoint_url: str | None = endpoint_url
         self._verify_tls: bool = verify_tls
         self._move_namespace = move_namespace
-        # Apply the same retry / timeout policy spec §6.3 + §7.3 mandates for
-        # every AWS client. infra/AwsSession.client() does the equivalent for
-        # service callers; S3FS is constructed directly with an aioboto3
-        # Session by S3Service, so the budget has to live here too.
+        # Apply the same retry / timeout policy and user agent that design spec
+        # §8.3 mandates for every AWS client. infra/AwsSession.client() does the
+        # equivalent for service callers; S3FS is constructed directly with an
+        # aioboto3 Session by S3Service, so the policy has to live here too.
         self._config = BotoConfig(
             s3={"addressing_style": "path" if force_path_style else "auto"},
             signature_version="s3v4",
             retries={"total_max_attempts": 6, "mode": "adaptive"},
             connect_timeout=10,
             read_timeout=60,
+            user_agent_extra=f"aws-tui/{__version__}",
         )
 
     @property
@@ -724,6 +726,10 @@ class S3FS:
                     ):
                         raise ProviderError("invalid or repeated S3 version pagination marker pair")
                     seen_markers.add((next_key, next_version))
+                    # A key sorts before every longer key it prefixes, so a marker past it
+                    # means the next pages hold only neighbours: the history is complete.
+                    if next_key != key:
+                        break
                     request.update(KeyMarker=next_key, VersionIdMarker=next_version)
                 else:
                     raise ProviderError(
@@ -1003,7 +1009,8 @@ class S3FS:
         bucket, key = self._resolve(path)
         key = f"{key}/"
         try:
-            async with self._client() as s3:
+            # One attempt: a retry of a marker stored with its reply lost gets 412.
+            async with self._upload_client() as s3:
                 await s3.put_object(Bucket=bucket, Key=key, Body=b"", IfNoneMatch="*")
         except _AUTH_FAILURE_EXCEPTIONS as exc:
             raise _auth_error(exc) from exc
@@ -1104,6 +1111,17 @@ class S3FS:
                             "S3 returned a truncated delete listing without a new continuation token"
                         )
                     objects = resp.get("Contents") or []
+                    # list, copy and move refuse a key with an empty component;
+                    # the pane shows no row for it, so delete refuses it too.
+                    if any(
+                        rel.startswith("/") or "//" in rel
+                        for rel in (o["Key"][len(prefix) :] for o in objects)
+                    ):
+                        raise ProviderError(
+                            "S3 delete found an empty or unsupported path component after "
+                            f"deleting {deleted_count} object(s); inspect the literal keys "
+                            "with the AWS console / CLI"
+                        )
                     if objects:
                         if deleted_count + len(objects) > _MAX_LISTING_ENTRIES:
                             raise ProviderError(
@@ -1215,6 +1233,7 @@ class S3FS:
                         )
                     source_etag = _quoted_etag(source_revision.etag)
                     if source_entry.size <= _MAX_COPY_OBJECT_SIZE:
+                        head = await s3.head_object(Bucket=bucket, Key=src_key, IfMatch=source_etag)
                         copy_task = asyncio.create_task(
                             s3.copy_object(
                                 Bucket=bucket,
@@ -1222,6 +1241,7 @@ class S3FS:
                                 CopySource={"Bucket": bucket, "Key": src_key},
                                 CopySourceIfMatch=source_etag,
                                 IfNoneMatch="*",
+                                **_copy_object_metadata(head),
                             )
                         )
                         try:
@@ -1251,10 +1271,7 @@ class S3FS:
                     raise _map_client_error(exc, src_key) from exc
                 response_revision = _copy_response_revision(copy_response, size=source_entry.size)
                 if response_revision is None:
-                    message = _manual_cleanup_message(
-                        dst_key,
-                        "the copy response ETag ownership token was missing",
-                    )
+                    message = _manual_cleanup_message(dst_key, _COPY_RESPONSE_WITHOUT_ETAG)
                     if copy_cancelled:
                         cancellation = asyncio.CancelledError()
                         cancellation.add_note(message)
@@ -2321,6 +2338,11 @@ def _cleanup_revision_args(bucket: str, key: str, token: str) -> dict[str, Any]:
     return {"Bucket": bucket, "Key": key, "VersionId": revision.version_id}
 
 
+# Without an ETag in the copy response, a rename cannot prove that it wrote the
+# destination revision, so it leaves that revision for manual cleanup.
+_COPY_RESPONSE_WITHOUT_ETAG = "the copy response had no ETag to prove ownership"
+
+
 def _manual_cleanup_message(key: str, detail: str) -> str:
     return f"S3 rename could not safely remove {key}; manual cleanup required: {detail}"
 
@@ -2429,6 +2451,22 @@ def _multipart_copy_metadata(head: dict[str, Any]) -> dict[str, Any]:
         "ObjectLockMode",
         "ObjectLockRetainUntilDate",
         "ObjectLockLegalHoldStatus",
+    )
+    return {field: head[field] for field in fields if field in head}
+
+
+def _copy_object_metadata(head: dict[str, Any]) -> dict[str, Any]:
+    """Translate source HEAD fields that CopyObject does not copy by itself.
+
+    CopyObject keeps the content headers, user metadata and tags. It does not keep the
+    storage class, the encryption settings or the website redirect.
+    """
+    fields = (
+        "WebsiteRedirectLocation",
+        "StorageClass",
+        "ServerSideEncryption",
+        "SSEKMSKeyId",
+        "BucketKeyEnabled",
     )
     return {field: head[field] for field in fields if field in head}
 
@@ -2618,7 +2656,7 @@ _AUTH_HINT: str = (
     "  - `aws sso login --profile <name>` to refresh SSO\n"
     "  - check ~/.aws/config for `credential_process` / `source_profile`\n"
     "  - export AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and, for temporary "
-    "credentials, AWS_SESSION_TOKEN explicitly"
+    "credentials, AWS_SESSION_TOKEN"
 )
 
 
@@ -2627,7 +2665,9 @@ def _auth_error(exc: BaseException) -> AuthRequiredError:
     the project's canonical recovery hint. Used by every auth catch
     site in :class:`S3FS` so the hint stays in one place."""
     if isinstance(exc, CredentialRetrievalError):
-        return AuthRequiredError(f"AWS auth: credential process failed.\n{_AUTH_HINT}")
+        return AuthRequiredError(
+            f"AWS auth: could not get credentials; check credential_process.\n{_AUTH_HINT}"
+        )
     return AuthRequiredError(f"AWS auth: {exc}.\n{_AUTH_HINT}")
 
 

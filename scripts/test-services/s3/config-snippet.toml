@@ -17,7 +17,8 @@ credentials = "static"
 access_key_id = "test"
 secret_access_key = "test"
 force_path_style = true
-verify_tls = false
+# Plain http never uses TLS; false here would only add a startup warning.
+verify_tls = true
 
 # Optional — make dev-s3 the default startup connection.
 # [defaults]

@@ -27,7 +27,9 @@ except ValidationError as error:
 else:
     raise AssertionError('filter unexpectedly completed')
 """
-    subprocess.run([sys.executable, "-c", code], timeout=3, check=True)
+    # The filter's own limit is the assertion. This bound only stops a hang: starting Python and
+    # importing the app took over 4 s on a busy machine, and this pattern never finishes unbounded.
+    subprocess.run([sys.executable, "-c", code], timeout=30, check=True)
 
 
 def test_parse_log_uri_extracts_bucket_and_prefix() -> None:

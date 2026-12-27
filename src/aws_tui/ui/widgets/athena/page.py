@@ -1212,6 +1212,10 @@ class AthenaPage(DeferredWorkerMixin, Widget):
             if self._focus_coordinator is not None
             else FocusSlot.ATHENA_PRIMARY
         )
+        if current_slot is FocusSlot.ATHENA_SAVED_OPEN_EDITOR and self._vm.active_view == "query":
+            # Open in editor leaves Saved for the editor it filled. The nearest
+            # slot in the page order is the navigation rail.
+            current_slot = FocusSlot.ATHENA_PRIMARY
         if current_slot not in dict(targets):
             if self._focus_coordinator is None:
                 current_slot = FocusSlot.ATHENA_PRIMARY

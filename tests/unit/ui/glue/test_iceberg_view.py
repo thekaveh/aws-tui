@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import ClassVar
 
 import pytest
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.coordinate import Coordinate
@@ -16,6 +17,7 @@ from textual.worker import NoActiveWorker, Worker, get_current_worker
 from vmx import NULL_DISPATCHER, Message, MessageHub
 
 from aws_tui.domain.data_catalog import TableFormat
+from aws_tui.domain.iceberg import IcebergDataFile
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.infra.duckdb import DuckDbOutcome, DuckDbPort, InMemoryDuckDb
 from aws_tui.ui.widgets.glue.iceberg_view import GlueIcebergView
@@ -24,9 +26,13 @@ from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM, FocusSlot
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.page_vm import GluePageVM
 from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
     EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
     drain_workers,
     focus_and_settle,
+    terminal_frame,
     wait_for_queued_callbacks,
     wait_until,
 )
@@ -764,6 +770,134 @@ async def test_snapshot_pagination_preserves_selection_and_removed_row_falls_bac
 
 
 @pytest.mark.asyncio
+async def test_load_more_keeps_the_cursor_and_scroll_on_a_metadata_tab() -> None:
+    """Load more cleared the table and added every row again.
+
+    The cursor went back to the first row and the table scrolled to the top, so
+    the user lost their place in a long Manifests list.
+    """
+    from aws_tui.domain.iceberg import IcebergManifest
+
+    vm, inspector = _build_vm()
+    inspector.manifests = tuple(
+        IcebergManifest(f"s3://w/metadata/m-{i}.avro", 100 + i, 0, 43, 1, 0, 0, None)
+        for i in range(80)
+    )
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(120, 40)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-manifests")
+        iceberg = vm.catalog.iceberg
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(
+            lambda: iceberg.active_view == "manifests" and table.row_count == 50,
+            what="first manifests page shown",
+        )
+        assert iceberg.has_more
+        table.focus()
+        table.move_cursor(row=45, animate=False)
+        await wait_until(lambda: table.scroll_y > 0, what="cursor row scrolled into view")
+        scrolled = table.scroll_y
+
+        await pilot.app.query_one(GluePage).action_load_more()
+        await wait_until(lambda: table.row_count == 80, what="second manifests page shown")
+        await wait_for_queued_callbacks(pilot.app.query_one(GlueIcebergView))
+
+        assert table.cursor_row == 45
+        assert table.scroll_y == scrolled
+        assert str(table.get_row_at(79)[0]).endswith("m-79.avro")
+
+
+def _shown_table(table: DataTable) -> tuple[tuple[str, ...], list[str]]:
+    """Return the column labels and the first cell of each row the table shows."""
+    labels = tuple(str(column.label) for column in table.ordered_columns)
+    return labels, [str(table.get_row_at(row)[0]) for row in range(table.row_count)]
+
+
+@pytest.mark.asyncio
+async def test_a_longer_re_read_with_a_changed_first_row_rebuilds_the_table() -> None:
+    """Only a list that starts with the rows shown may be appended.
+
+    A re-read can return more rows and also change the earlier ones. Appending
+    then kept the old first rows and added only a tail of the new list.
+    """
+    from aws_tui.domain.iceberg import IcebergManifest
+
+    def manifests(*names: str) -> tuple[IcebergManifest, ...]:
+        return tuple(
+            IcebergManifest(f"s3://w/metadata/{name}.avro", 100, 0, 43, 1, 0, 0, None)
+            for name in names
+        )
+
+    vm, inspector = _build_vm()
+    inspector.manifests = manifests("old-0", "old-1")
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(120, 40)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-manifests")
+        iceberg = vm.catalog.iceberg
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(
+            lambda: iceberg.active_view == "manifests" and table.row_count == 2,
+            what="first manifests read shown",
+        )
+        inspector.manifests = manifests("new-0", "old-1", "new-2")
+
+        assert await iceberg.retry()
+        await wait_until(lambda: len(iceberg.items) == 3, what="the re-read rows in the VM")
+        await wait_for_queued_callbacks(pilot.app.query_one(GlueIcebergView))
+
+        assert _shown_table(table)[1] == [
+            "s3://w/metadata/new-0.avro",
+            "s3://w/metadata/old-1.avro",
+            "s3://w/metadata/new-2.avro",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_switching_from_an_empty_metadata_tab_to_a_loaded_one_shows_its_columns() -> None:
+    """Rows are appended only on the tab that showed them.
+
+    An empty tab's rows are a prefix of any list. Going back to a loaded tab
+    appended its rows and kept the empty tab's columns over them.
+    """
+    vm, inspector = _build_vm()
+    inspector.refs = ()
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(120, 40)) as pilot:
+        iceberg = vm.catalog.iceberg
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await _click(pilot, "#glue-iceberg-tab-files")
+        await wait_until(
+            lambda: iceberg.active_view == "files" and table.row_count == 1,
+            what="the Files tab loaded",
+        )
+        await _click(pilot, "#glue-iceberg-tab-refs")
+        await wait_until(
+            lambda: (
+                iceberg.active_view == "refs"
+                and iceberg.state is PaneState.EMPTY
+                and _shown_table(table)[0][0] == "Name"
+            ),
+            what="the empty Refs tab shown",
+        )
+
+        await _click(pilot, "#glue-iceberg-tab-files")
+        await wait_until(
+            lambda: iceberg.active_view == "files" and table.row_count == 1,
+            what="the Files row shown again",
+        )
+        await wait_for_queued_callbacks(pilot.app.query_one(GlueIcebergView))
+
+        assert [view for view, _ref in inspector.calls].count("files") == 1
+        assert _shown_table(table) == (
+            ("Path", "Format", "Spec", "Records", "Bytes", "Content"),
+            ["s3://warehouse/data/a.parquet"],
+        )
+
+
+@pytest.mark.asyncio
 async def test_retry_and_load_more_buttons_run_current_view_actions() -> None:
     vm, inspector = _build_vm()
     vm.catalog.iceberg._page_size = 1  # type: ignore[attr-defined]
@@ -1318,6 +1452,106 @@ async def test_a_preview_column_with_brackets_shows_its_literal_name() -> None:
 
     assert "status[x]" in labels
     assert "a[/x]" in labels
+
+
+@pytest.mark.asyncio
+async def test_iceberg_tables_show_control_sequences_as_escapes() -> None:
+    """Iceberg data with ESC or an 8-bit CSI reached the terminal as written.
+
+    A Peek column name or value, or a metadata cell such as a data file path, could
+    write a hyperlink, colour the screen or move the cursor.
+    """
+    port = InMemoryDuckDb(columns=(DATA_CONTROL_SEQUENCES,), rows=((DATA_CONTROL_SEQUENCES,),))
+    vm, inspector = _build_vm(duckdb_port=port)
+    inspector.files = (
+        IcebergDataFile(
+            0, f"s3://warehouse/{DATA_CONTROL_SEQUENCES}", "PARQUET", 0, None, 10, 100, None, 0
+        ),
+    )
+    await vm.setup()
+
+    async with _GlueIcebergApp(vm).run_test(size=(160, 42)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-preview")
+        await wait_until(
+            lambda: vm.catalog.iceberg.preview.state is PaneState.IDLE,
+            what="the preview pane finished loading",
+        )
+        await _peek_repainted(pilot, vm)
+        frame = terminal_frame(pilot.app)
+
+        assert_no_data_control_sequences(frame)
+        assert frame.count(DATA_CONTROL_SEQUENCES_SHOWN) >= 2
+
+        await _click(pilot, "#glue-iceberg-tab-files")
+        table = pilot.app.query_one("#glue-iceberg-table", DataTable)
+        await wait_until(
+            lambda: len(table.columns) == 6 and table.row_count == 1,
+            what="the Files table painted",
+        )
+        frame = terminal_frame(pilot.app)
+
+        assert_no_data_control_sequences(frame)
+        assert f"s3://warehouse/{DATA_CONTROL_SEQUENCES_SHOWN}" in frame
+
+
+# Athena NameString has no pattern, so a federated catalog can name a database
+# with ESC or an 8-bit CSI and a table with a line feed.
+_CONTROL_REF = replace(
+    ICEBERG_REF, database_name=f"db{DATA_CONTROL_SEQUENCES}", table_name="ev\nFORGED"
+)
+
+
+@pytest.mark.asyncio
+async def test_info_identity_shows_control_characters_in_the_table_ref_as_escapes() -> None:
+    """The Info dialog showed the table identity as written, so ESC and an 8-bit
+    CSI reached the terminal and a line feed drew a forged identity line."""
+    from aws_tui.ui.widgets.glue.iceberg_info import IcebergInfoModal
+
+    vm, _inspector = _build_vm()
+    await vm.setup()
+    await vm.catalog.iceberg.bind_table(_CONTROL_REF, table_format=TableFormat.ICEBERG)
+    async with _GlueIcebergApp(vm).run_test(size=(160, 42)) as pilot:
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        await wait_until(
+            lambda: vm.catalog.iceberg.state is PaneState.IDLE, what="snapshots loaded"
+        )
+        await drain_workers(pilot.app)
+        await _click(pilot, "#glue-iceberg-info")
+        await wait_until(lambda: isinstance(pilot.app.screen, IcebergInfoModal), what="Info")
+        identity = str(pilot.app.screen.query_one("#iceberg-info-identity", Static).render())
+
+        assert_no_data_control_sequences(terminal_frame(pilot.app))
+        assert f"db{DATA_CONTROL_SEQUENCES_SHOWN}.ev\\nFORGED" in identity
+        assert len(identity.splitlines()) == 3, "the table name drew a forged identity line"
+
+
+@pytest.mark.asyncio
+async def test_plan_tooltip_shows_control_characters_in_the_table_ref_as_escapes() -> None:
+    """The plan footer tooltip showed the table identity and the SQL as written, so
+    ESC and an 8-bit CSI reached the terminal and a line feed drew forged lines."""
+    vm, _inspector = _build_vm()
+    await vm.setup()
+    await vm.catalog.iceberg.bind_table(_CONTROL_REF, table_format=TableFormat.ICEBERG)
+    async with _GlueIcebergApp(vm).run_test(size=(160, 42)) as pilot:
+        view = pilot.app.query_one(GlueIcebergView)
+        footer = pilot.app.query_one("#glue-iceberg-footer", Static)
+        tooltips: list[str] = []
+        acknowledge = view._acknowledge_plan_paint
+
+        def record_tooltip(plan, pending):
+            tooltip = footer.tooltip
+            tooltips.append(tooltip.plain if isinstance(tooltip, Text) else str(tooltip))
+            acknowledge(plan, pending)
+
+        view._acknowledge_plan_paint = record_tooltip  # type: ignore[method-assign]
+        await _click(pilot, "#glue-iceberg-tab-snapshots")
+        await wait_until(lambda: bool(tooltips), what="plan tooltip painted")
+        tooltip = tooltips[0]
+
+        assert_no_data_control_sequences(tooltip)
+        assert f"db{DATA_CONTROL_SEQUENCES_SHOWN}.ev\\nFORGED" in tooltip
+        assert f'"db{DATA_CONTROL_SEQUENCES_SHOWN}"."ev\\nFORGED$snapshots"' in tooltip
+        assert len(tooltip.splitlines()) == 3, "the table name drew a forged tooltip line"
 
 
 @pytest.mark.asyncio

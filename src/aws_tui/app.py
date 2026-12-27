@@ -20,12 +20,15 @@ from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import cached_property, partial
+from functools import cache, cached_property, partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import reactivex as rx
 from reactivex.abc import DisposableBase
+from rich.console import RenderableType
+from rich.text import Text
 from textual import events
 from vmx import PropertyChangedMessage, when_property_changed
 
@@ -34,11 +37,15 @@ if TYPE_CHECKING:
     from aws_tui.vm.file_manager.entry_vm import EntryVM
     from aws_tui.vm.file_manager.pane_vm import PaneVM
 
+from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import BindingsMap, BindingType
 from textual.containers import Container, Horizontal
 from textual.css.errors import StylesheetError
+from textual.css.stylesheet import Stylesheet, StylesheetParseError
 from textual.css.tokenizer import TokenError
+from textual.css.types import CSSLocation
+from textual.dom import DOMNode
 from textual.driver import Driver
 from textual.screen import Screen
 from textual.widget import Widget
@@ -98,6 +105,7 @@ from aws_tui.services.s3 import S3Service
 from aws_tui.ui import notifications
 from aws_tui.ui.actions import ActionRegistry
 from aws_tui.ui.bindings import BindingResolver
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.paste_guard import guarded_driver_class
 from aws_tui.ui.query_cache import release_detached_query_results
 from aws_tui.ui.terminal_protocol import prefer_sigwinch_resize
@@ -307,7 +315,67 @@ class _ThemeApplyFailure:
     error: Exception
 
 
+_DefaultCssSource = tuple[CSSLocation, str, int, str]
+_WIDGET_DEFAULT_CSS: weakref.WeakKeyDictionary[type[Widget], tuple[_DefaultCssSource, ...]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _widget_default_css(widget_class: type[Widget]) -> tuple[_DefaultCssSource, ...]:
+    """Return the ``DEFAULT_CSS`` sources that Textual adds when the class mounts.
+
+    ``DOMNode._get_default_css`` reads only ``_node_bases``, so it runs here
+    without an instance and gives each source Textual's location, tie breaker
+    and scope. A class's sources do not change, so they are read once.
+    """
+    sources = _WIDGET_DEFAULT_CSS.get(widget_class)
+    if sources is None:
+        node = SimpleNamespace(_node_bases=widget_class._css_bases(widget_class))
+        sources = tuple(DOMNode._get_default_css(cast(DOMNode, node)))
+        _WIDGET_DEFAULT_CSS[widget_class] = sources
+    return sources
+
+
+def _parse_with_widget_default_css(candidate: Stylesheet) -> None:
+    """Parse ``candidate`` together with the default CSS of every loaded widget.
+
+    Textual parses a widget class's ``DEFAULT_CSS`` only when the class first
+    mounts, and that CSS takes a theme's value of a Textual palette name such
+    as ``$border``. A throwaway copy holds the candidate's sources in their
+    order and then that CSS, as a later mount adds it. So this parse also
+    checks the candidate, and a loaded class cannot fail at a later mount on a
+    value that it accepted. The candidate keeps its own sources.
+
+    Raises:
+        StylesheetError: If the candidate or a widget's default CSS is invalid.
+        TokenError: If the CSS cannot be tokenized.
+    """
+    probe = candidate.copy()
+    pending: list[type[Widget]] = [Widget]
+    seen: set[type[Widget]] = set()
+    while pending:
+        widget_class = pending.pop()
+        if widget_class in seen:
+            continue
+        seen.add(widget_class)
+        pending.extend(widget_class.__subclasses__())
+        for read_from, css, tie_breaker, scope in _widget_default_css(widget_class):
+            probe.add_source(
+                css,
+                read_from=read_from,
+                is_default_css=True,
+                tie_breaker=tie_breaker,
+                scope=scope,
+            )
+    probe.parse()
+
+
 _SOURCE_SERVICE_IDS = frozenset({"s3", "emr-serverless", "glue", "athena"})
+# The one retry that works on every page and in every pane state. A key does not:
+# on EMR Serverless ``a`` opens the application picker, ``a`` selects all rows in an
+# idle file pane, ``r`` only lists the local panes again, and a user can remap keys.
+# The toast redaction rule reads the word after "credentials" as a secret, so the hint ends on it.
+_RETRY_CREDENTIALS_HINT = "open the command palette and choose Retry active source credentials"
 _ATHENA_SQL_ACTIONS = {
     "athena.sql_authoring": "menu",
     "athena.complete": "complete",
@@ -508,6 +576,7 @@ def _build_quick_look_content(
 
 def _build_swap_candidates(
     ctx: AppContext,
+    connections: tuple[Connection, ...] | None = None,
 ) -> tuple[list[tuple[str, str | Connection]], list[str]]:
     """Build the (label, payload) ring for ``action_swap_source``,
     filtering out connections in ``ctx.unreachable_connections``.
@@ -516,12 +585,13 @@ def _build_swap_candidates(
     the list of TOML section names / profile names that were filtered
     out (used by ``_raise_skip_toast`` to inform the user).
     Payloads carry no secrets: the swap reads the chosen one's with ``_read_source_secrets``.
+    ``connections`` is a listing that the caller already has; without it the ring lists them.
     """
     from aws_tui.services.s3.service import _format_pane_title
 
     candidates: list[tuple[str, str | Connection]] = [("local", "local")]
     skipped: list[str] = []
-    for conn in _live_connections(ctx):
+    for conn in _live_connections(ctx) if connections is None else connections:
         if (conn.kind, conn.name) in ctx.unreachable_connections:
             skipped.append(conn.name)
             continue
@@ -529,12 +599,19 @@ def _build_swap_candidates(
     return candidates, skipped
 
 
-def _service_source_candidates(ctx: AppContext, service_id: str) -> tuple[Connection, ...]:
-    """Return AWS connections supported by one single-context service."""
+def _service_source_candidates(
+    ctx: AppContext,
+    service_id: str,
+    connections: tuple[Connection, ...] | None = None,
+) -> tuple[Connection, ...]:
+    """Return AWS connections supported by one single-context service.
+
+    ``connections`` is a listing that the caller already has; without it this lists them.
+    """
     service = ctx.registry.get(service_id)
     return tuple(
         connection
-        for connection in _live_connections(ctx)
+        for connection in (_live_connections(ctx) if connections is None else connections)
         if connection.kind == "aws" and service.supports(connection)
     )
 
@@ -674,11 +751,14 @@ def _raise_config_risk_toasts(ctx: AppContext) -> None:
             tls_disabled_names.append(entry.name)
 
     if static_names:
+        # The toast redaction rule reads the word after "credentials" as a secret, so the
+        # wording ends on it.
+        verb = "stores" if len(static_names) == 1 else "store"
         notifications.advise(
             ctx.root_vm.chrome.toast_stack,
             subject="Settings",
-            message=f"plaintext static credentials in {', '.join(static_names)}",
-            action="move secrets to keychain or env-backed credentials",
+            message=f"{', '.join(static_names)} {verb} plaintext static credentials",
+            action="switch to keychain or env-backed credentials",
             toast_id="config-static-credentials",
         )
     if tls_disabled_names:
@@ -689,6 +769,11 @@ def _raise_config_risk_toasts(ctx: AppContext) -> None:
             action="enable verify_tls unless this is local development",
             toast_id="config-verify-tls-disabled",
         )
+
+
+def _redacted_traceback(error: BaseException) -> Text:
+    """Render ``error`` as a plain traceback without frame locals, redacted."""
+    return Text(redact_text("".join(traceback.format_exception(error)).rstrip()))
 
 
 def _join_path(base: str, name: str) -> str:
@@ -740,6 +825,33 @@ def _show_operation(src_pane: object, targets: list[object], *, running: bool) -
 
 
 SHUTDOWN_NOTICE_SECONDS = 3.0
+
+
+# What a quit still waits for, by the first part of a shutdown step id. Step ids are not
+# wording: "credential recovery" came back from redaction as "credential [REDACTED]".
+_SHUTDOWN_STEP_NOTICES = {
+    "glue_comparison": "closing the Glue comparison",
+    "s3_versions": "closing the S3 version browser",
+    "recursive_upload": "closing the upload review",
+    "workspace_library": "closing the workspace library",
+    "scoped_overview": "closing the overview",
+    "credential_recovery": "stopping the sign-in retry",
+    "command_palette": "closing the command palette",
+    "service_navigation": "finishing the service change",
+    "table_navigation": "finishing the table handoff",
+    "transfer_workers": "stopping transfers",
+    "transfer_history": "saving the transfer history",
+    "athena_drafts": "saving Athena drafts",
+    "content_host": "closing the open view",
+    "aws_session": "closing AWS connections",
+    "demo_emrs": "closing the demo EMR service",
+}
+
+
+def _shutdown_step_notice(step: str) -> str:
+    """Return what a quit still waits for, for the shutdown ``step`` id."""
+    action = _SHUTDOWN_STEP_NOTICES.get(step.split(".", 1)[0], "closing aws-tui")
+    return f"Still {action}…"
 
 
 async def _await_with_notice(
@@ -854,9 +966,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     # Bindings are installed at runtime in ``__init__`` from
     # ``BindingResolver.to_textual_bindings()`` so ``config.toml``
     # ``[keybindings]`` overlays take effect. Textual's base-App bindings
-    # (``ctrl+q`` quit, ``ctrl+p`` command palette) survive ``super().__init__``
-    # and are preserved. The empty ClassVar keeps Textual's binding machinery
-    # happy before the resolver install.
+    # (``ctrl+q`` quit; ``ctrl+p`` command palette, unless the keymap binds
+    # ``ctrl+p``) survive ``super().__init__`` and are preserved. The empty
+    # ClassVar keeps Textual's binding machinery happy before the resolver
+    # install.
     BINDINGS: ClassVar[list[BindingType]] = []
 
     def __init__(self, context: AppContext | None = None) -> None:
@@ -1017,17 +1130,22 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         self._actions.register("pane.clear_filter", partial(self._listing_control, "clear"))
         self._actions.register("pane.exit_multiselect", self.action_exit_multiselect)
         self._actions.register("app.command_palette", self.action_command_palette)
-        # Install the resolver-materialized bindings, keeping Textual's built-in
-        # ``ctrl+q`` (alt-quit) and ``ctrl+p`` (command palette) that arrived via
-        # ``super().__init__``. ``ctrl+c`` is overridden by the resolver's
-        # ``app.quit`` binding (Textual's default maps it to help_quit).
+        # Install the resolver-materialized bindings over Textual's built-in ones that arrived via
+        # ``super().__init__``. Textual's ``ctrl+q`` (alt-quit) stays, because KeymapStore refuses
+        # an overlay on that key. Textual's ``ctrl+p`` (command palette) stays only while no keymap
+        # action uses that key, so a fuzzy find moved off it does not still open the palette.
+        # ``ctrl+c`` is overridden by the resolver's ``app.quit`` binding (Textual's default maps it
+        # to help_quit).
         installed = list(self._resolver.to_textual_bindings())
         # Textual has no dynamic API that both replaces a key and preserves
         # Binding.priority. App.bind() appends and drops priority, so isolate
         # this compatibility point and guard the resulting map in integration
         # tests until Textual exposes an equivalent supported operation.
-        for key, bindings in BindingsMap(installed).key_to_bindings.items():
+        resolved_keys = BindingsMap(installed).key_to_bindings
+        for key, bindings in resolved_keys.items():
             self._bindings.key_to_bindings[key] = list(bindings)
+        if "ctrl+p" not in resolved_keys:
+            self._bindings.key_to_bindings.pop("ctrl+p", None)
         # Action ring buffer feeds the crash dump per spec §7.10. Each entry
         # is a short ISO-timestamped action id string; we keep the most
         # recent ``_ACTION_RING_SIZE`` to bound memory.
@@ -1038,6 +1156,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # unhandled exception so ``main()`` can print the dump path and
         # re-raise after the app has torn down.
         self._crash_report: CrashReport | None = None
+        # The first-run rail is remounted while the app is busy; a new section
+        # takes this state so it cannot start a second selection.
+        self._first_run_rail_busy = False
         self._content_mount_hosts: weakref.WeakKeyDictionary[
             Widget, tuple[Container, tuple[str, int] | None]
         ] = weakref.WeakKeyDictionary()
@@ -1083,6 +1204,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # change doesn't spawn a duplicate mount worker that races the
         # on_mount direct mount (blank-screen-at-startup regression).
         self._boot_in_flight: bool = False
+        # True while the default-mount worker chooses and adopts the first source. A nav
+        # choice made then waits for that worker, because cancelling it drops the source.
+        self._boot_resolving: bool = False
         # Set to the active connection key while ``_initial_mount_worker``
         # is waiting for the LEFT pane to reach a terminal state for
         # that connection. ``_on_pane_state_changed`` resolves
@@ -1123,10 +1247,6 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     @property
     def _service_navigation_lock(self) -> asyncio.Lock:
         return self.service_navigation.service_lock
-
-    @property
-    def _table_navigation_lock(self) -> asyncio.Lock:
-        return self.service_navigation.table_lock
 
     @property
     def _table_navigation_tasks(self) -> frozenset[asyncio.Task[None]]:
@@ -1297,42 +1417,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self._run_lifecycle_worker(self._explicit_mount_worker, group="content-mount")
             return
 
-        initial_conn = self._resolve_initial_connection()
-        if initial_conn is not None:
-            try:
-                auth_state = ctx.aws_session.probe_token(initial_conn).state
-            except Exception as exc:
-                ctx.log_sink.error(
-                    "app.initial_probe.failed",
-                    name=initial_conn.name,
-                    error=str(exc),
-                    error_type=type(exc).__name__,
-                )
-                auth_state = TokenState.MISSING
-            await self.service_navigation.switch_connection(ctx.root_vm, initial_conn, auth_state)
-            # Run the initial DualPane build in a background worker
-            # so on_mount returns immediately and Textual paints the
-            # chrome (banner, nav rail, hint legend, etc.) without
-            # waiting for boto3 — see the worker docstring for the
-            # blank-screen-on-launch history.
-            #
-            # AWS+EXPIRED is NOT routed to a special "auth required"
-            # placeholder anymore (PR #55 originally did that). User
-            # feedback after PR #59: an error-message-instead-of-panes
-            # is a worse UX than panes-with-graceful-fallback. The
-            # worker checks the auth state itself and, when EXPIRED,
-            # skips the S3 build entirely (which would otherwise
-            # block 15s on boto3 trying to refresh the SSO token) and
-            # builds a LocalFS-only DualPane directly with a toast
-            # telling the user how to recover.
-            self._boot_in_flight = True
-            self._run_lifecycle_worker(
-                partial(self._initial_mount_worker, initial_conn=initial_conn),
-                group="content-mount",
-            )
-        else:
-            await self._mount_no_connection_placeholder()
-            self._request_first_run_discovery()
+        # Choose the first source in the content-mount worker: its keys can come from the
+        # keychain, and a locked keychain or an unlock prompt blocks that read. on_mount
+        # returns at once and Textual paints the chrome (banner, nav rail, hint legend).
+        self._boot_in_flight = True
+        self._boot_resolving = True
+        self._run_lifecycle_worker(
+            partial(self._default_mount_worker, boot_screen=self.screen),
+            group="content-mount",
+        )
 
         if ctx.demo:
             self.call_after_refresh(self._focus_demo_launch_nav)
@@ -1345,7 +1438,40 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 subject="Source",
                 message="Demo mode active — AWS data resets; local pane is real",
             )
-        else:
+
+    async def _default_mount_worker(self, *, boot_screen: object) -> None:
+        """Choose the first source off the event loop, then boot it or mount setup."""
+        ctx = self._app_ctx
+        try:
+            initial_conn = await self._resolve_initial_connection()
+            if initial_conn is not None:
+                try:
+                    auth_state = ctx.aws_session.probe_token(initial_conn).state
+                except Exception as exc:
+                    ctx.log_sink.error(
+                        "app.initial_probe.failed",
+                        name=initial_conn.name,
+                        error=str(exc),
+                        error_type=type(exc).__name__,
+                    )
+                    auth_state = TokenState.MISSING
+                await self.service_navigation.switch_connection(
+                    ctx.root_vm, initial_conn, auth_state
+                )
+        finally:
+            self._boot_resolving = False
+        chosen = ctx.root_vm.services_menu.selected_id
+        if chosen is not None and chosen != "s3":
+            # The user chose a service during the read; show it now.
+            self._boot_in_flight = False
+            await self._mount_external_navigation(chosen, self._supersede_table_navigation())
+            return
+        if initial_conn is None:
+            self._boot_in_flight = False
+            await self._mount_no_connection_placeholder()
+            self._request_first_run_discovery()
+            return
+        if not ctx.demo:
             # Drop Textual's automatic first-focus pass. By default Textual
             # focuses the first focusable widget on mount, which on the S3
             # screen is the NavMenu's services OptionList — the user then
@@ -1355,8 +1481,21 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             # (``_UnfocusedMixin``); deferred via ``call_after_refresh`` so
             # it runs AFTER Textual's first focus pass instead of being
             # silently undone by it.
-            if initial_conn is not None:
-                self.call_after_refresh(partial(self._drop_initial_focus, self.screen))
+            self.call_after_refresh(partial(self._drop_initial_focus, boot_screen))
+        # The DualPane build runs in this worker so Textual paints the
+        # chrome without waiting for boto3 — see the worker docstring for
+        # the blank-screen-on-launch history.
+        #
+        # AWS+EXPIRED is NOT routed to a special "auth required"
+        # placeholder anymore (PR #55 originally did that). User
+        # feedback after PR #59: an error-message-instead-of-panes
+        # is a worse UX than panes-with-graceful-fallback. The
+        # worker checks the auth state itself and, when EXPIRED,
+        # skips the S3 build entirely (which would otherwise
+        # block 15s on boto3 trying to refresh the SSO token) and
+        # builds a LocalFS-only DualPane directly with a toast
+        # telling the user how to recover.
+        await self._initial_mount_worker(initial_conn=initial_conn)
 
     def _drop_initial_focus(self, boot_screen: object) -> None:
         """Clear Textual's automatic first-focus pass — but only if the
@@ -1565,6 +1704,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         chain can include connections that caller did not inspect.
         """
         ctx = self._app_ctx
+        # The boot probe's state for the selected connection. The chain overwrites the active
+        # auth state with each candidate's, so keep this one for the fallback.
+        selected_auth_state = ctx.root_vm.active_auth_state or TokenState.MISSING
         try:
             chain = self._build_attempt_chain(initial_conn)
             ctx.log_sink.info(
@@ -1574,6 +1716,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
             loop = asyncio.get_running_loop()
             deadline = loop.time() + _BOOT_CHAIN_BUDGET_SECONDS
+            # A failure toast says "trying next" only once the next attempt is sure to start.
+            failed: tuple[Connection, str] | None = None
+            attempted = 0
             for index, conn in enumerate(chain, start=1):
                 remaining = deadline - loop.time()
                 if remaining <= 0:
@@ -1583,6 +1728,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                         total=len(chain),
                     )
                     break
+                if failed is not None:
+                    self._raise_failure_toast(*failed, True)
+                    failed = None
+                attempted = index
                 # Defer the "▸ Trying X…" toast so a fast happy boot
                 # (e.g. silent SSO succeeds in <500ms) stays silent.
                 # The deferred task self-cancels if the attempt
@@ -1630,7 +1779,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     )
                     return
                 self._mark_connection_unreachable(conn.kind, conn.name)
-                self._raise_failure_toast(conn, outcome)
+                failed = (conn, outcome)
                 ctx.log_sink.info(
                     "app.boot_chain.attempt_failed",
                     kind=conn.kind,
@@ -1650,8 +1799,13 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             # toggle reproduces the local-on-both state instead of
             # walking the chain again (which would just replay the
             # same failures the user already saw).
-            self._raise_local_fallback_toast()
+            if failed is not None:
+                self._raise_failure_toast(*failed, False)
+            self._raise_local_fallback_toast(len(chain) - attempted)
             self.service_navigation.remember_local_fallback(initial_conn)
+            # The chain left its last candidate active. Restore the selected one, so the banner,
+            # the Glue/Athena/EMR pages and the credential retry all name the remembered source.
+            ctx.root_vm.refresh_connection_state(initial_conn, selected_auth_state)
             mounted = await self._mount_local_only_dual_pane(
                 initial_conn=initial_conn,
                 reason="chain-exhausted",
@@ -1835,7 +1989,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 toast_id=self._outcome_toast_id(conn),
             )
 
-    def _raise_failure_toast(self, conn: Connection, outcome: str) -> None:
+    def _raise_failure_toast(self, conn: Connection, outcome: str, trying_next: bool) -> None:
+        """Report one failed source; ``trying_next`` only when another source is tried next."""
         ctx = self._app_ctx
         reason = self._friendly_outcome(outcome)
         with contextlib.suppress(Exception):
@@ -1843,18 +1998,31 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ctx.root_vm.chrome.toast_stack,
                 subject="Source",
                 message=f"{conn.name} {reason}",
-                action="trying next",
+                action="trying next" if trying_next else None,
                 toast_id=self._outcome_toast_id(conn),
             )
 
-    def _raise_local_fallback_toast(self) -> None:
+    def _raise_local_fallback_toast(
+        self, untried: int = 0, *, source: Connection | None = None
+    ) -> None:
+        """Report the local fallback; ``untried`` counts the sources that were not tried.
+
+        ``source`` is the one source that a retry tried, when the retry did not try a chain.
+        """
         ctx = self._app_ctx
+        if source is not None:
+            message = f"{source.name} unavailable, both panes set to local"
+        elif untried:
+            sources = "source" if untried == 1 else "sources"
+            message = f"stopped with {untried} {sources} not tried, both panes set to local"
+        else:
+            message = "all sources unavailable, both panes set to local"
         with contextlib.suppress(Exception):
             notifications.advise(
                 ctx.root_vm.chrome.toast_stack,
                 subject="Fallback",
-                message="all sources unavailable, both panes set to local",
-                action="press r in a pane to retry",
+                message=message,
+                action=_RETRY_CREDENTIALS_HINT,
                 toast_id="boot-fallback-local",
             )
 
@@ -1865,7 +2033,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     @staticmethod
     def _friendly_outcome(outcome: str) -> str:
         return {
-            "aws-sso-expired": "SSO token expired",
+            "aws-sso-expired": "SSO session expired",
             "aws-no-creds": "no AWS credentials",
             "unreachable": "endpoint unreachable",
             "auth-required": "authentication required",
@@ -1979,37 +2147,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
             return False
 
-        # Recovery-hint toast. Originally sticky so the user could read
-        # the recovery command at their own pace; the user reported the
-        # sticky behavior felt intrusive ("remains there which is not
-        # something I want, I want it to disappear after a count down"),
-        # so switched to a non-sticky toast with a generous 12-second
-        # timeout. That's long enough to read a one-line command,
-        # short enough not to crowd subsequent toasts.
-        profile = initial_conn.profile or initial_conn.name
-        message, action = {
-            "aws-sso-expired": (
-                f"SSO expired for [b]{profile}[/], both panes set to local",
-                f"run [b]aws sso login --profile {profile}[/], then press [b]a[/] to retry",
-            ),
-            "aws-no-creds": (
-                f"no session for [b]{profile}[/], both panes set to local",
-                "repair credentials externally, then press [b]a[/] to retry",
-            ),
-        }.get(
-            reason,
-            (f"{initial_conn.name} unavailable, both panes set to local", None),
-        )
-        # ``chain-exhausted`` callers (``_initial_mount_worker``)
-        # already raised the boot-chain's own local-fallback toast;
-        # don't double-up. Other callers (legacy direct invocation)
-        # still get the per-reason recovery hint.
+        # ``chain-exhausted`` callers (the boot chain and the service mount
+        # fallback) already raised the boot chain's own local-fallback toast;
+        # don't double up. Any other caller gets one short notice.
         if reason != "chain-exhausted":
             notifications.advise(
                 ctx.root_vm.chrome.toast_stack,
                 subject="Auth",
-                message=message,
-                action=action,
+                message=f"{initial_conn.name} unavailable, both panes set to local",
                 toast_id=f"initial-fallback-{reason}-{initial_conn.name}",
             )
         ctx.log_sink.info(
@@ -2077,7 +2222,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             fallback_name=fallback_name,
         )
 
-    def _resolve_initial_connection(self) -> Connection | None:
+    async def _resolve_initial_connection(self) -> Connection | None:
         """Pick the initial connection in this order:
 
         1. ``[defaults].connection`` from config.toml, if it resolves.
@@ -2145,7 +2290,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if initial_conn is None or initial_conn.kind != "s3-compatible":
             return initial_conn
         try:
-            return ctx.connection_resolver.resolve_selected(initial_conn.name)
+            # Off the event loop: a locked keychain or an unlock prompt blocks this read.
+            return await asyncio.to_thread(
+                ctx.connection_resolver.resolve_selected, initial_conn.name
+            )
         except Exception as exc:
             ctx.log_sink.error(
                 "app.initial_connection.secrets_failed",
@@ -2238,6 +2386,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             view.focus_default()
 
     def _set_first_run_busy(self, busy: bool) -> None:
+        self._first_run_rail_busy = busy
         view = self._first_run_view()
         if view is not None:
             view.set_busy(busy)
@@ -2281,6 +2430,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if view is not None:
             view.show_discovery(snapshot)
         await self.query_one(NavMenu).show_first_run_connections(snapshot)
+        # The menu mounted a new rail section; keep it as busy as the one it replaced.
+        for section in self.query(FirstRunConnectionList):
+            section.disabled = self._first_run_rail_busy
         if not self._first_run_owned(generation):
             return None
         return snapshot
@@ -2503,7 +2655,33 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # Synchronous fallback for the BindingResolver bridge that
         # cannot await. Schedule the async path on the event loop
         # so cleanup still runs instead of being silently dropped.
+        if self._base_text_field_has_focus():
+            # Ctrl+C reaches here from a field only with nothing selected to copy. Quitting
+            # would cancel running transfers, so say how to quit instead.
+            notifications.advise(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Command",
+                message=(
+                    "Ctrl+C does not quit from a text field. Leave the field, then press q to quit."
+                ),
+                toast_id="quit-from-text-field",
+            )
+            return
         self._run_lifecycle_worker(self.action_quit, group="shutdown")
+
+    def _base_text_field_has_focus(self) -> bool:
+        """True when an editable text field on the base screen has focus.
+
+        An editable field consumes printable keys, so ``q`` reaches the App only from a read-only
+        text area, which keeps quitting. Modal screens and the command palette have their own
+        focus, so they are not affected.
+        """
+        if len(self.screen_stack) != 1:
+            return False
+        focused = self.focused
+        if isinstance(focused, TextArea):
+            return not focused.read_only
+        return isinstance(focused, Input)
 
     def action_dispatch(self, action_id: str, key: str | None = None) -> Awaitable[None] | None:
         """Single Textual action behind every resolver-materialized binding.
@@ -3895,11 +4073,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 exit_on_error=False,
             )
         except Exception as error:
-            notifications.error(
-                ctx.root_vm.chrome.toast_stack,
-                subject="Transfer",
-                message=redact_text(str(error)) or "Historical transfer unavailable",
-            )
+            message = redact_text(str(error)) or "Historical transfer unavailable"
+            # The opaque browser covers the toast, so its status line says it too.
+            screen.vm.report_transfer_error(message)
+            notifications.error(ctx.root_vm.chrome.toast_stack, subject="Transfer", message=message)
         finally:
             self._confirmation_pending = False
 
@@ -4195,7 +4372,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ("glue.time_travel_in_athena", glue.vm.can_time_travel_in_athena),
                 (
                     "glue.iceberg_info",
-                    any(view.info_available for view in glue.query(GlueIcebergView)),
+                    glue.vm.active_view == "catalog"
+                    and any(view.info_available for view in glue.query(GlueIcebergView)),
                 ),
                 ("glue.load_more", glue.can_load_more(focused_ids=focused_ids)),
             ):
@@ -4279,7 +4457,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 return
         self._app_ctx.root_vm.services_menu.switch_service_command.execute(service_id)
 
-    def _discovery_unavailability(self, origin: _DiscoveryOrigin) -> dict[str, str]:
+    def _discovery_unavailability(
+        self,
+        origin: _DiscoveryOrigin,
+        live: Callable[[], tuple[Connection, ...]],
+    ) -> dict[str, str]:
         reasons = {
             action: "selection_required" for action in self._readiness_disabled(origin.focused_ids)
         }
@@ -4341,7 +4523,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not self._folder_upload_origin_current(origin.folder_upload):
                 reasons["pane.upload_folder"] = "selection_required"
                 reasons["pane.sync_folder"] = "selection_required"
-            if len(_build_swap_candidates(self._app_ctx)[0]) <= 1:
+            if len(_build_swap_candidates(self._app_ctx, live())[0]) <= 1:
                 reasons["app.swap_source"] = "source_missing"
         athena = self._athena_page()
         if athena is not None:
@@ -4398,14 +4580,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not (result_location or history_location):
                 reasons["athena.open_result_location"] = "selection_required"
         glue = self._glue_page()
-        if glue is not None:
-            glue_detail = glue.vm.catalog.table_detail
-            if (
-                not glue.vm.actions_available
-                or glue_detail is None
-                or parse_s3_uri(glue_detail.storage.location) is None
-            ):
-                reasons["glue.open_s3_location"] = "selection_required"
+        if glue is not None and not glue.vm.can_open_s3_location:
+            reasons["glue.open_s3_location"] = "selection_required"
         emr = self._emr_page()
         if emr is not None:
             if emr.vm.dashboard_target() is None or emr.vm.dashboards.busy:
@@ -4445,7 +4621,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             "emr-serverless",
         } and (
             origin.service_id not in self._app_ctx.registry
-            or not _service_source_candidates(self._app_ctx, origin.service_id)
+            or not _service_source_candidates(self._app_ctx, origin.service_id, live())
         ):
             reasons["app.swap_source"] = "source_missing"
         if self._discovery_can_descend(origin):
@@ -4461,8 +4637,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             reasons.update(dict.fromkeys(self._discovery_source_targets, "focus_required"))
         return reasons
 
-    def _discovery_source_candidates(self, service_id: str | None) -> tuple[Connection, ...]:
-        """List the sources discovery offers; only a switch needs their secrets."""
+    def _discovery_source_candidates(
+        self,
+        service_id: str | None,
+        live: Callable[[], tuple[Connection, ...]] | None = None,
+    ) -> tuple[Connection, ...]:
+        """List the sources discovery offers; only a switch needs their secrets.
+
+        ``live`` returns a listing that the caller shares; without it this lists them.
+        """
         ctx = self._app_ctx
         if (
             service_id not in {"s3", "athena", "glue", "emr-serverless"}
@@ -4472,7 +4655,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         service = ctx.registry.get(service_id)
         return tuple(
             connection
-            for connection in _live_connections(ctx)
+            for connection in (_live_connections(ctx) if live is None else live())
             if service.supports(connection)
             and (
                 (connection.kind, connection.name) not in ctx.unreachable_connections
@@ -4481,9 +4664,13 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
         )
 
-    def _reconcile_discovery_sources(self, origin: _DiscoveryOrigin) -> tuple[ActionSpec, ...]:
+    def _reconcile_discovery_sources(
+        self,
+        origin: _DiscoveryOrigin,
+        live: Callable[[], tuple[Connection, ...]] | None = None,
+    ) -> tuple[ActionSpec, ...]:
         service_id = origin.service_id
-        candidates = self._discovery_source_candidates(service_id)
+        candidates = self._discovery_source_candidates(service_id, live)
         targets = tuple(
             dict.fromkeys(
                 _DiscoverySourceTarget(
@@ -4613,12 +4800,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def _project_discovery_actions(
         self, origin: _DiscoveryOrigin
     ) -> tuple[ActionPresentation, ...]:
+        # One projection reads the connection files at most once, and only when it needs them.
+        live = cache(partial(_live_connections, self._app_ctx))
         return project_actions(
-            (*ACTION_SPECS, *self._reconcile_discovery_sources(origin)),
+            (*ACTION_SPECS, *self._reconcile_discovery_sources(origin, live)),
             registered_ids=frozenset(self._actions.known_actions()),
             bindings=self._app_ctx.keymap_store.all(),
             active_service_id=origin.service_id,
-            unavailable_reasons=self._discovery_unavailability(origin),
+            unavailable_reasons=self._discovery_unavailability(origin, live),
         )
 
     def _refresh_discovery_surfaces(self) -> None:
@@ -4778,6 +4967,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         with contextlib.suppress(Exception):
             return self.query_one("#content-athena-page", AthenaPage)
         return None
+
+    def _focus_shows_emr_applications(self) -> bool:
+        """Return whether focus is on a control that shows the EMR application list.
+
+        The application picker and the source header show that list. Other
+        focus, such as the navigation rail, leaves ``r`` on the runs.
+        """
+        focused = self.focused
+        return focused is not None and any(
+            isinstance(node, (ApplicationPicker, ServiceSourceHeader))
+            for node in focused.ancestors_with_self
+        )
 
     def _emr_active_pane(self, emr_page: EmrServerlessPage) -> object | None:
         """Return the focused EMR pane for refresh routing."""
@@ -4962,7 +5163,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         with contextlib.suppress(Exception):
             nav.focus()
 
-    def _consumed_by_modal(self, *action_names: str) -> bool:
+    def _consumed_by_modal(self, *action_names: str, focused_actions: tuple[str, ...] = ()) -> bool:
         """Route a key to the active modal and report whether the modal
         layer consumed it.
 
@@ -4980,6 +5181,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         ↑/↓ moved a cursor the user could not see. Every screen this app
         pushes is a :class:`ModalScreen`, so an active screen stack is
         always an overlay that must swallow the key.
+
+        When the modal has none of ``action_names``, the first of
+        ``focused_actions`` that the focused widget of the modal implements
+        runs instead. The priority binding took the key before a focused list
+        or scroll area could see it, so ↑/↓ did nothing there.
         """
         if len(self.screen_stack) <= 1:
             return False
@@ -4987,7 +5193,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             forward = getattr(self.screen, name, None)
             if forward is not None:
                 forward()
-                break
+                return True
+        focused = self.focused
+        if focused is not None and focused.screen is self.screen:
+            for name in focused_actions:
+                action = getattr(focused, name, None)
+                if callable(action):
+                    # A widget that cannot act, such as a scroll area with no
+                    # overflow, raises SkipAction; the key is still consumed.
+                    with contextlib.suppress(SkipAction):
+                        action()
+                    break
         return True
 
     def action_move_up(self) -> None:
@@ -5000,7 +5216,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if callable(move):
                 move()
             return
-        if self._consumed_by_modal("action_move_up"):
+        if self._consumed_by_modal(
+            "action_move_up", focused_actions=("action_cursor_up", "action_scroll_up")
+        ):
             return
         self._move_cursor(-1)
 
@@ -5014,7 +5232,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if callable(move):
                 move()
             return
-        if self._consumed_by_modal("action_move_down"):
+        if self._consumed_by_modal(
+            "action_move_down", focused_actions=("action_cursor_down", "action_scroll_down")
+        ):
             return
         self._move_cursor(1)
 
@@ -5193,8 +5413,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             self.focused.action_delete_left()
             return
         # Forward Backspace to the active modal as a cancel-by-key
-        # gesture (esc still works too).
-        if self._consumed_by_modal("action_cancel", "action_close", "action_dismiss"):
+        # gesture (esc still works too). ``action_dismiss`` is not on the
+        # list: Textual's ``Screen.action_dismiss`` is a coroutine, and the
+        # forward calls handlers without awaiting them. A dialog with no
+        # cancel or close handler, such as the crash dialog, keeps the key.
+        if self._consumed_by_modal("action_cancel", "action_close"):
             return
         # EMR page: Backspace is currently a deliberate no-op (the
         # page is a 2-slot master-detail with no hierarchical
@@ -5263,6 +5486,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         # logs calls ``action_reload`` to refresh/reload logs.
         emr_page = self._emr_page()
         if emr_page is not None:
+            if self._focus_shows_emr_applications():
+                # ``r`` there re-reads the application list, in the page's
+                # applications poll group.
+                run_deferred_worker(
+                    emr_page,
+                    partial(emr_page.vm.refresh_focused, "applications"),
+                    group="emr-poll-apps",
+                )
+                return
             emr_pane = self._emr_active_pane(emr_page)
             if emr_pane is not None:
                 # Try refresh request first (LEFT pane).
@@ -5293,6 +5525,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if self._shutdown_task is not None or self.service_navigation.closed:
             return
         self.record_action("auth.authenticate")
+        self._app_ctx.aws_session.drop_cached_sessions()
         task = self._auth_recovery_task
         if task is None or task.done():
             task = asyncio.create_task(
@@ -5321,7 +5554,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
             subject="Auth",
-            message="The view changed during the retry; retry the credentials again.",
+            message="The view changed during the retry; retry again.",
             toast_id="credential-recovery-stale",
         )
 
@@ -5344,12 +5577,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     @staticmethod
     def _credential_error_for_state(state: PaneState) -> BaseException:
         if state is PaneState.AUTH_REQUIRED:
-            return AuthRequiredError("credential recovery read requires authentication")
+            return AuthRequiredError("recovery read requires authentication")
         if state is PaneState.FORBIDDEN:
-            return PermissionDeniedError("credential recovery read was denied")
+            return PermissionDeniedError("recovery read was denied")
         if state is PaneState.UNREACHABLE:
-            return ProviderUnreachableError("credential recovery endpoint is unreachable")
-        return RuntimeError("credential recovery read failed")
+            return ProviderUnreachableError("recovery endpoint is unreachable")
+        return RuntimeError("recovery read failed")
 
     def _show_credential_guidance(self, guidance: RecoveryGuidance) -> None:
         notifications.advise(
@@ -5361,7 +5594,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     def _show_generic_credential_guidance(self, connection: Connection) -> None:
         self._show_credential_guidance(
-            classify_recovery_failure(connection, error=RuntimeError("recovery failed"))
+            classify_recovery_failure(
+                connection,
+                error=RuntimeError("recovery failed"),
+                retry=_RETRY_CREDENTIALS_HINT,
+            )
         )
 
     async def _recover_active_source(self) -> None:
@@ -5382,13 +5619,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             return
 
         try:
-            resolved = ctx.connection_resolver.resolve(connection.name)
+            # A keychain read can wait for the user to unlock it, so it runs off the event loop.
+            resolved = await asyncio.to_thread(ctx.connection_resolver.resolve, connection.name)
         except Exception as exc:
             ctx.log_sink.warning(
                 "credential_recovery.resolve_failed",
                 error_type=type(exc).__name__,
             )
             self._show_generic_credential_guidance(connection)
+            return
+        if self._source_revision != revision or self.service_navigation.owner != navigation_owner:
+            self._announce_retry_not_applied(revision)
             return
         if connection_binding_identity(resolved) != connection_binding_identity(connection):
             ctx.log_sink.warning(
@@ -5411,7 +5652,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             return
         if token_state is not TokenState.CONNECTED:
             self._show_credential_guidance(
-                classify_recovery_failure(resolved, token_state=token_state)
+                classify_recovery_failure(
+                    resolved,
+                    token_state=token_state,
+                    retry=_RETRY_CREDENTIALS_HINT,
+                )
             )
             return
 
@@ -5427,7 +5672,12 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             raise
         except (AuthRequiredError, PermissionDeniedError, ProviderUnreachableError) as exc:
             self._show_credential_guidance(
-                classify_recovery_failure(resolved, token_state=token_state, error=exc)
+                classify_recovery_failure(
+                    resolved,
+                    token_state=token_state,
+                    error=exc,
+                    retry=_RETRY_CREDENTIALS_HINT,
+                )
             )
             return
         except Exception as exc:
@@ -5470,6 +5720,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     resolved,
                     token_state=token_state,
                     error=self._credential_error_for_state(state),
+                    retry=_RETRY_CREDENTIALS_HINT,
                 )
             )
             return
@@ -5529,7 +5780,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         notifications.success(
             root.chrome.toast_stack,
             subject="Auth",
-            message=f"credentials refreshed for {resolved.name}",
+            message=f"refreshed and reconnected {resolved.name}",
             toast_id="credential-recovery-success",
         )
 
@@ -5572,7 +5823,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if not isinstance(hosted, EmrServerlessPageVM):
                 return _NO_PANE_FOR_SOURCE
             page = self._emr_page()
-            if page is not None:
+            # Focus on the application picker or the source header keeps the
+            # applications read, as ``r`` does.
+            if page is not None and not self._focus_shows_emr_applications():
                 active = self._emr_active_pane(page)
                 if active is page.left_pane:
                     focus = "runs"
@@ -5716,7 +5969,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if hosted.cancel_busy:
                 raise ValueError("EMR recovery is unavailable during cancellation")
             return (hosted.export_credential_recovery_snapshot(), hosted.job_run_logs.following)
-        raise TypeError("unsupported credential recovery page")
+        raise TypeError("unsupported recovery page")
 
     async def _discard_staged_service_recovery(self, candidate: object) -> None:
         """Drain and dispose an off-screen candidate that was not adopted."""
@@ -6007,11 +6260,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             pane.commit_provider_recovery(candidate)
         return PaneState.IDLE
 
-    async def _put_dashboard_on_clipboard(self, value: str) -> None:
-        await self._put_on_clipboard(value, "EMR dashboard link", retain=False)
+    async def _put_dashboard_on_clipboard(self, value: str) -> ClipboardChannel:
+        return await self._put_on_clipboard(value, "EMR dashboard link", retain=False)
 
-    async def _put_on_clipboard(self, value: str, label: str, *, retain: bool = True) -> None:
+    async def _put_on_clipboard(
+        self, value: str, label: str, *, retain: bool = True
+    ) -> ClipboardChannel:
         """Copy ``value`` on both channels and report what actually happened.
+
+        Returns the channel the copy reached, so a dialog that covers the
+        toast can show the same outcome in its own status line.
 
         Two channels, only one of which can be checked. ``copy_to_clipboard``
         emits OSC 52, and OSC 52 has no acknowledgement: macOS Terminal.app
@@ -6072,7 +6330,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 message=f"copied {label}",
                 toast_id=f"clipboard-{slug}",
             )
-            return
+            return write.channel
         if write.channel is ClipboardChannel.HELPER_FAILED:
             # A helper was there and refused the payload. That is a fault
             # worth a durable record; the toast carries which helper failed
@@ -6093,7 +6351,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ),
                 toast_id=f"clipboard-failed-{slug}",
             )
-            return
+            return write.channel
         if write.channel is ClipboardChannel.TERMINAL_ONLY:
             # No helper is not a fault -- ssh, tmux, a headless CI shell --
             # so no log line. The toast names the one channel that was used
@@ -6105,7 +6363,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 action="no native clipboard helper; your terminal may ignore it",
                 toast_id=f"clipboard-osc52-{slug}",
             )
-            return
+            return write.channel
         notifications.advise(
             stack,
             subject="Source",
@@ -6113,8 +6371,15 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             action="no native clipboard helper, and the terminal refused OSC 52",
             toast_id=f"clipboard-unavailable-{slug}",
         )
+        return write.channel
 
-    def copy_value(self, value: str, label: str) -> None:
+    def copy_value(
+        self,
+        value: str,
+        label: str,
+        *,
+        on_outcome: Callable[[ClipboardChannel], None] | None = None,
+    ) -> None:
         """Put ``value`` on the clipboard without blocking the caller.
 
         The one seam every copy goes through: widgets that hold a value but
@@ -6124,11 +6389,18 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         ``exclusive`` in the ``clipboard`` group means a second copy
         supersedes a first that is still waiting, which is what the user
         meant.
+
+        ``on_outcome`` receives the channel the copy reached. A dialog that
+        covers the toast passes it to show the outcome itself. The worker stays
+        the App's, so closing that dialog never cancels the copy or its toast.
         """
-        self._run_lifecycle_worker(
-            partial(self._put_on_clipboard, value, label),
-            group="clipboard",
-        )
+
+        async def copy() -> None:
+            channel = await self._put_on_clipboard(value, label)
+            if on_outcome is not None:
+                on_outcome(channel)
+
+        self._run_lifecycle_worker(copy, group="clipboard")
 
     async def action_copy_entry_path(self) -> None:
         """Copy the focused pane's cursor entry path.
@@ -6370,7 +6642,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if not identity:
             key = pane.current_connection_key
             identity = " · ".join(part for part in key if part) if key else "Local"
-        return f"{identity}\n{pane.viewmodel.border_title}"
+        # Each part is escaped, so the only line break is the one between the
+        # connection and the path. A line feed in a folder name shows as ``\n``.
+        return f"{escape_controls(identity)}\n{escape_controls(pane.viewmodel.border_title)}"
 
     async def action_move(self) -> None:
         """Review a move to the opposite pane, or rename one captured entry."""
@@ -6854,7 +7128,6 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         focused = getattr(dual, "focused_pane", None)
         if focused is None:
             return
-        _LOCAL_LABEL = "local"
         # The ring needs names only; secrets are read below for the next source alone.
         candidates, skipped = _build_swap_candidates(ctx)
         # Bug 4 fix: deduplicate skip toasts — only raise when the skipped
@@ -6882,11 +7155,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 )
             return
 
-        current_label = focused.identity_label or _LOCAL_LABEL
+        # Match by connection key, not by title: two sources can share a pane title.
+        current_key = focused.current_connection_key
         try:
-            idx = next(i for i, (label, _) in enumerate(candidates) if label == current_label)
+            idx = next(
+                i
+                for i, (_, listed) in enumerate(candidates)
+                if (None if isinstance(listed, str) else (listed.kind, listed.name)) == current_key
+            )
         except StopIteration:
-            idx = -1  # current label unknown → start of ring on next++
+            idx = -1  # current source not in the ring → start of ring on next++
         # A source whose secrets cannot be read is skipped, so one locked keychain entry does
         # not stop the ring there. Local needs no secrets, so the walk ends at the latest there.
         ring = len(candidates)
@@ -7202,7 +7480,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         page = self._glue_page()
         if page is None:
             return
-        if not page.vm.actions_available:
+        # Off Catalog the selected table is hidden: there is nothing to open or report.
+        if not page.vm.actions_available or page.vm.active_view != "catalog":
             return
         if page.vm.open_s3_location():
             return
@@ -7216,9 +7495,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     async def action_query_glue_table_in_athena(self) -> None:
         self.record_action("glue.query_in_athena")
         page = self._glue_page()
-        if page is not None and not page.vm.actions_available:
+        if page is None:
             return
-        if page is not None and page.query_in_athena():
+        if not page.vm.actions_available:
+            return
+        if page.query_in_athena():
             return
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
@@ -7262,9 +7543,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def action_copy_glue_table_reference(self) -> None:
         self.record_action("glue.copy_table_ref")
         page = self._glue_page()
-        if page is not None and not page.vm.actions_available:
+        if page is None:
             return
-        if page is not None and page.vm.copy_table_reference():
+        if not page.vm.actions_available:
+            return
+        if page.vm.copy_table_reference():
             return
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
@@ -7316,15 +7599,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def action_glue_iceberg_info(self) -> None:
         self.record_action("glue.iceberg_info")
         page = self._glue_page()
-        if page is not None and page.vm.actions_available:
+        if page is not None and page.vm.actions_available and page.vm.active_view == "catalog":
             page.query_one(GlueIcebergView).show_info()
 
     async def action_time_travel_glue_table_in_athena(self) -> None:
         self.record_action("glue.time_travel_in_athena")
         page = self._glue_page()
-        if page is not None and not page.vm.actions_available:
+        if page is None:
             return
-        if page is not None and page.vm.time_travel_in_athena():
+        if not page.vm.actions_available:
+            return
+        if page.vm.time_travel_in_athena():
             return
         notifications.advise(
             self._app_ctx.root_vm.chrome.toast_stack,
@@ -7928,7 +8213,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         candidate.set_variables(self.get_css_variables())
         candidate.add_source(theme_css, read_from=self._THEME_SOURCE_KEY)
         try:
-            candidate.parse()
+            _parse_with_widget_default_css(candidate)
         except (StylesheetError, TokenError) as exc:
             return _ThemeApplyFailure("validate", exc)
 
@@ -8065,6 +8350,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         """Walk both panes; rebind any pane bound to a connection in ``names``."""
         dual = self._dual_pane()
         if dual is None:
+            if not deleted:
+                await self._apply_edit_to_unmounted_source(names)
+            else:
+                self._drop_deleted_unmounted_source(names)
             return
         for pane in (dual.left, dual.right):
             key = pane.current_connection_key
@@ -8079,7 +8368,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 await self._rebind_pane_to_local(pane)
             else:
                 try:
-                    conn = self._app_ctx.connection_resolver.resolve(pane_name)
+                    # A keychain read can wait for the user to unlock it, so it runs off the
+                    # event loop. The result applies only if the pane still uses this source.
+                    conn = await asyncio.to_thread(
+                        self._app_ctx.connection_resolver.resolve, pane_name
+                    )
                 except ConnectionNotFound:
                     # The connection was deleted in Settings; falling back to
                     # the local filesystem is the intended recovery. A broader
@@ -8087,7 +8380,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     # config.toml, silently turning a live remote pane into a
                     # local one -- so the next copy targeted ``~`` instead of
                     # the bucket, with no toast and no log line.
-                    await self._rebind_pane_to_local(pane)
+                    if self._dual_pane() is dual and pane.current_connection_key == key:
+                        await self._rebind_pane_to_local(pane)
                 except Exception as exc:
                     self._app_ctx.log_sink.error(
                         "pane.rebind.resolve_failed",
@@ -8102,7 +8396,97 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                         toast_id=f"pane-rebind-{pane_name}",
                     )
                 else:
-                    await self._rebind_pane_to_connection(pane, conn)
+                    if self._dual_pane() is dual and pane.current_connection_key == key:
+                        await self._rebind_edited_pane(pane, conn)
+
+    def _drop_deleted_unmounted_source(self, names: tuple[str, ...]) -> None:
+        """Forget a deleted active source while no file panes show, so S3 cannot reopen it."""
+        root = self._app_ctx.root_vm
+        active = root.active_connection
+        if active is not None and active.kind == "s3-compatible" and active.name in names:
+            root.clear_connection_state()
+        failed = self._chain_initial_conn
+        if failed is not None and failed.kind == "s3-compatible" and failed.name in names:
+            self._chain_initial_conn = None
+
+    async def _apply_edit_to_unmounted_source(self, names: tuple[str, ...]) -> None:
+        """Carry a Settings edit into the active source while no file panes show.
+
+        Settings replaces the file panes, so no pane rebinds after an edit there. The next
+        S3 view builds from the active source, and the retry after a local fallback builds
+        from the source that failed. Both must carry the edit.
+        """
+        root = self._app_ctx.root_vm
+        active = root.active_connection
+        auth_state = root.active_auth_state
+        failed = self._chain_initial_conn
+        edited = [
+            source
+            for source in (active, failed)
+            if source is not None and source.kind == "s3-compatible" and source.name in names
+        ]
+        if not edited:
+            return
+        name = edited[0].name
+        try:
+            # A keychain read can wait for the user to unlock it, so it runs off the loop.
+            conn = await asyncio.to_thread(self._app_ctx.connection_resolver.resolve, name)
+        except ConnectionNotFound:
+            # The connection was deleted after the edit; its own message follows.
+            return
+        except Exception as exc:
+            self._app_ctx.log_sink.error(
+                "connection.refresh.resolve_failed",
+                connection=name,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            notifications.error(
+                root.chrome.toast_stack,
+                subject="Connection",
+                message=f"could not read connection '{name}'",
+                toast_id=f"pane-rebind-{name}",
+            )
+            return
+        if failed in edited and self._chain_initial_conn is failed:
+            self._chain_initial_conn = conn
+        if (
+            active in edited
+            and auth_state is not None
+            and root.active_connection is active
+            and self._dual_pane() is None
+        ):
+            root.refresh_connection_state(conn, auth_state)
+
+    async def _rebind_edited_pane(self, pane: PaneVM, conn: Connection) -> None:
+        """Rebind one pane after its connection changed, keeping its source on failure.
+
+        This runs in an exit-on-error worker for every bound pane. A connection whose
+        keys cannot be read must not end the app or leave the other pane unreloaded.
+        """
+        try:
+            await self._rebind_pane_to_connection(pane, conn)
+        except AuthRequiredError:
+            self._app_ctx.log_sink.warning("pane.rebind.auth_required", connection=conn.name)
+            notifications.advise(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Connection",
+                message=f"authentication required for {conn.name} — keeping current source",
+                toast_id=f"pane-rebind-{conn.name}",
+            )
+        except Exception as exc:
+            self._app_ctx.log_sink.error(
+                "pane.rebind.failed",
+                connection=conn.name,
+                error=redact_text(str(exc)),
+                error_type=type(exc).__name__,
+            )
+            notifications.error(
+                self._app_ctx.root_vm.chrome.toast_stack,
+                subject="Connection",
+                message=f"could not reload connection '{conn.name}' — keeping current source",
+                toast_id=f"pane-rebind-{conn.name}",
+            )
 
     def _on_service_navigation_message(self, msg: object) -> None:
         if self.service_navigation.closed:
@@ -8606,16 +8990,55 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         )
 
     @staticmethod
+    async def _load_glue_recovery_value(
+        value: str,
+        unavailable: str,
+        *,
+        names: Callable[[], tuple[str, ...]],
+        state: Callable[[], PaneState],
+        more: Callable[[], bool],
+        limited: Callable[[], bool],
+        load_more: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Load list pages until ``value`` is loaded, or raise ``ValueError(unavailable)``.
+
+        A fresh page loads only the first page, and it selects by name from the
+        loaded rows, so a selection on a later page needs this bounded paging.
+        """
+        from aws_tui.vm.workspace_navigation import (
+            WorkspaceNavigationError,
+            find_navigation_value,
+        )
+
+        try:
+            await find_navigation_value(
+                value, names=names, state=state, more=more, limited=limited, load_more=load_more
+            )
+        except WorkspaceNavigationError:
+            raise ValueError(unavailable) from None
+
+    @staticmethod
     async def _restore_glue_page_snapshot(
         page: GluePageVM,
         snapshot: _GluePageSnapshot,
     ) -> None:
+        load_value = AwsTuiApp._load_glue_recovery_value
         if page.active_view != snapshot.active_view:
             await page.select_view(snapshot.active_view)
         if snapshot.active_view == "catalog":
             if snapshot.table_ref is not None:
                 await page.open_table(snapshot.table_ref)
             elif snapshot.database_name is not None:
+                catalog = page.catalog
+                await load_value(
+                    snapshot.database_name,
+                    "Glue recovery database is unavailable",
+                    names=lambda: tuple(row.ref.database_name for row in catalog.databases),
+                    state=lambda: catalog.databases_state,
+                    more=lambda: catalog.has_more_databases,
+                    limited=lambda: catalog.database_limit_reached,
+                    load_more=catalog.load_more_databases,
+                )
                 await page.select_database(snapshot.database_name)
             if snapshot.table_ref is not None and snapshot.iceberg_view is not None:
                 iceberg = page.catalog.iceberg
@@ -8639,9 +9062,28 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 raise ValueError("Glue recovery table is unavailable")
         elif snapshot.active_view == "jobs":
             await page.set_job_run_states(snapshot.job_run_states)
+            jobs = page.jobs
             if snapshot.job_name is not None:
+                await load_value(
+                    snapshot.job_name,
+                    "Glue recovery job is unavailable",
+                    names=lambda: tuple(row.name for row in jobs.jobs),
+                    state=lambda: jobs.jobs_state,
+                    more=lambda: jobs.has_more_jobs,
+                    limited=lambda: jobs.job_limit_reached,
+                    load_more=jobs.load_more_jobs,
+                )
                 await page.select_job(snapshot.job_name)
             if snapshot.job_run_id is not None:
+                await load_value(
+                    snapshot.job_run_id,
+                    "Glue recovery job run is unavailable",
+                    names=lambda: tuple(row.run_id for row in jobs.runs),
+                    state=lambda: jobs.runs_state,
+                    more=lambda: jobs.has_more_runs,
+                    limited=lambda: jobs.run_limit_reached,
+                    load_more=jobs.load_more_runs,
+                )
                 page.select_job_run(snapshot.job_run_id)
             if page.jobs.run_state_filter != snapshot.job_run_states:
                 raise ValueError("Glue recovery job filter is unavailable")
@@ -8652,6 +9094,16 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         else:
             await page.set_crawler_state(snapshot.crawler_state)
             if snapshot.crawler_name is not None:
+                crawlers = page.crawlers
+                await load_value(
+                    snapshot.crawler_name,
+                    "Glue recovery crawler is unavailable",
+                    names=lambda: tuple(row.name for row in crawlers.crawlers),
+                    state=lambda: crawlers.state,
+                    more=lambda: crawlers.has_more_crawlers,
+                    limited=lambda: crawlers.limit_reached,
+                    load_more=crawlers.load_more_crawlers,
+                )
                 await page.select_crawler(snapshot.crawler_name)
             if page.crawlers.state_filter != snapshot.crawler_state:
                 raise ValueError("Glue recovery crawler filter is unavailable")
@@ -9035,7 +9487,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         from aws_tui.domain.filesystem import PathRef
 
         if not request.reveal_object:
-            return PathRef.from_posix(bucket + raw_path), None
+            # Keep empty key segments, as ``launch._location`` does: ``a//b/`` is not ``a/b/``.
+            # Only the one trailing listing delimiter is dropped.
+            return PathRef(tuple((bucket + raw_path).removesuffix("/").split("/"))), None
         key = raw_path.removeprefix("/")
         if (
             not key
@@ -9227,8 +9681,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     def _on_hub_message_cursor(self, msg: object) -> None:
         """Hub subscriber: when ANY PaneVM emits a cursor / entries
-        change, recompute which Commands chips are disabled based on
-        the focused pane's cursor target. Today's only rule: the
+        change, or the hosted DualPaneVM switches focus, recompute which
+        Commands chips are disabled based on the focused pane's cursor
+        target. Today's only rule: the
         ``..`` parent row disables ``pane.copy`` and ``pane.delete``
         (no source to copy/delete — the parent reference is
         navigation-only). EMR selection, detail, and busy events also
@@ -9278,6 +9733,10 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             athena_page.vm.results,
             athena_page.vm.saved,
         }:
+            self._recompute_hint_disables()
+            return
+        if msg.property_name == "focused" and msg.sender_object is self._dual_pane():
+            # A focus switch changes the pane whose cursor the chips describe.
             self._recompute_hint_disables()
             return
         if msg.property_name not in {"cursor_index", "viewmodel", "entries"}:
@@ -9370,9 +9829,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
     def _on_nav_selection_changed(self, msg: object) -> None:
         """Hub subscriber: route NavMenuVM selected_id changes to the content host.
 
-        When "settings" is selected, calls ``ContentHostVM.set_content`` with
-        ``settings_vm`` and mounts ``SettingsView`` in the content host.
-        For any other service id, rebuilds the DualPane-based S3 view.
+        A new choice starts a ``content-mount`` worker. "settings" mounts a new
+        ``SettingsView``. Any other service id mounts the view of that service,
+        or the setup screen when no source is active.
         """
         ctx = self._app_ctx
         selected = ctx.root_vm.services_menu.selected_id
@@ -9387,12 +9846,14 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
         if self.service_navigation.consume_selection(selected, msg):
             return
         generation = self._supersede_table_navigation()
-        # Skip the seed selected_id change that on_mount fires while
-        # priming the initial service. on_mount drives that mount
-        # synchronously via _mount_initial_service_view; if we ALSO
-        # spawn a mount worker here, the two race against the same
-        # #content-host and one silently clobbers the other → blank
-        # screen at startup.
+        # While the first mount is in flight, the startup worker owns
+        # #content-host (_default_mount_worker, or _explicit_mount_worker for
+        # a launch target). Skip the selection that the startup worker sets:
+        # a second mount worker races it for #content-host, and one silently
+        # replaces the other (a blank screen at startup). A different choice
+        # cancels the startup mount and mounts that choice. While
+        # _boot_resolving is set, the startup worker reads the choice when it
+        # has set the first source.
         if self._boot_in_flight:
             launch = getattr(ctx, "launch", None)
             if launch is not None:
@@ -9404,6 +9865,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                     partial(self._mount_external_navigation, selected, generation),
                     group="content-mount",
                 )
+                return
+            if self._boot_resolving:
+                # The default-mount worker shows this choice once the first source is set.
                 return
             if selected != "s3":
                 self._boot_in_flight = False
@@ -9453,6 +9917,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             if menu.selected_id != selected:
                 with self.service_navigation.suppress_selection(selected):
                     menu.switch_service_command.execute(selected)
+            self._first_run_rail_busy = False
             for section in self.query(FirstRunConnectionList):
                 section.disabled = False
             if selected == SETTINGS_NAV_ID:
@@ -9548,12 +10013,17 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 error=str(exc),
                 error_type=type(exc).__name__,
             )
-            # Same recovery as the ``set_content`` failure branch above.
             # ``_replace_content_widget`` mounts its own generic placeholder,
-            # but without this the nav rail still showed Settings selected and
-            # no toast fired -- so a one-off mount failure read as "Settings is
-            # broken forever" rather than "that failed, try again".
-            self._restore_navigation_after_failed_adoption("Settings")
+            # but without a toast a one-off mount failure read as "Settings is
+            # broken forever" rather than "that failed, try again". Settings is
+            # still the current view here, so there is no view to restore.
+            with contextlib.suppress(Exception):
+                notifications.error(
+                    ctx.root_vm.chrome.toast_stack,
+                    subject="Mount",
+                    message="Could not open Settings; try again",
+                    toast_id="navigation-adoption-failed",
+                )
 
     async def _mount_service_view(
         self, service_id: str, *, required_connection: Connection | None = None
@@ -9583,7 +10053,8 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
         def report_retry_failure(connection: Connection, outcome: str) -> None:
             self._mark_connection_unreachable(connection.kind, connection.name)
-            self._raise_failure_toast(connection, outcome)
+            # The retry tries the remembered source alone, so no other source follows.
+            self._raise_failure_toast(connection, outcome, False)
 
         return await self.service_navigation.mount_service(
             service_id,
@@ -9599,7 +10070,9 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 ),
                 begin_retry=begin_retry,
                 report_retry_failure=report_retry_failure,
-                report_local_fallback=self._raise_local_fallback_toast,
+                report_local_fallback=lambda connection: self._raise_local_fallback_toast(
+                    source=connection
+                ),
                 restore_navigation=self._restore_navigation_after_failed_adoption,
                 refresh_hints=self._recompute_hint_disables,
             ),
@@ -9902,9 +10375,47 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
             )
             return
         try:
-            self._crash_report = self._build_crash_report(error)
+            report = self._build_crash_report(error)
+            if self._crash_report is None:
+                # Textual reports the first fatal error, and the teardown it starts
+                # can raise more. Keep the report, and the dump path main() prints,
+                # on that root cause; a later error still writes its own dump.
+                self._crash_report = report
         finally:
             super()._handle_exception(error)
+
+    def _fatal_error(self) -> None:
+        """Exit after an unhandled error, keeping frame locals off the terminal.
+
+        Textual 8.2.8 prints a traceback with frame locals after the terminal is
+        restored. Locals and the message can hold secrets, so the app prints the
+        redacted traceback without locals instead.
+        """
+        self.bell()
+        error = sys.exc_info()[1] or self._exception
+        if error is not None:
+            self._exit_renderables.append(_redacted_traceback(error))
+        self._close_messages_no_wait()
+
+    def panic(self, *renderables: RenderableType) -> None:
+        """Exit and print ``renderables``; an exception prints redacted.
+
+        Textual 8.2.8 panics with an unhandled exception that has ``__rich__``
+        and prints that rendering, which can hold secrets. Textual's stylesheet
+        errors keep their own report: it holds packaged stylesheet source and
+        the invalid CSS values. A value can come from a custom theme or the
+        ``theme.tcss`` overlay, which is CSS that the user writes, not
+        credentials.
+        """
+        super().panic(
+            *(
+                _redacted_traceback(renderable)
+                if isinstance(renderable, BaseException)
+                and not isinstance(renderable, (StylesheetParseError, TokenError))
+                else renderable
+                for renderable in renderables
+            )
+        )
 
     async def show_crash_modal(self, report: CrashReport) -> CrashChoice:
         """Push the crash modal for ``report`` and await the user's choice.
@@ -9943,7 +10454,7 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
 
     @property
     def crash_report(self) -> CrashReport | None:
-        """The last crash report captured via ``_handle_exception``."""
+        """The first crash report captured via ``_handle_exception``."""
         return self._crash_report
 
     def _close_service_navigation_intake(self) -> None:
@@ -10010,12 +10521,11 @@ class AwsTuiApp(DeferredWorkerMixin, App[None]):
                 errors.append((step, exc))
 
         def announce_pending(step: str) -> None:
-            label = step.split(".", 1)[0].replace("_", " ")
             with contextlib.suppress(Exception):
                 notifications.advise(
                     ctx.root_vm.chrome.toast_stack,
                     subject="Transfer",
-                    message=f"Still saving {label}…",
+                    message=_shutdown_step_notice(step),
                     toast_id="shutdown-still-saving",
                 )
 
@@ -10165,8 +10675,8 @@ def _unsafe_metadata_directory_message(exc: UnsafeMetadataDirectory) -> str:
     """Startup advice when the cache folder is reached through a symbolic link."""
     return redact_text(
         "\naws-tui failed to start: its cache folder is reached through a symbolic link.\n"
-        f"  Folder: {exc.directory}\n"
-        f"  Link:   {exc.link}\n"
+        f"  Folder: {escape_controls(str(exc.directory))}\n"
+        f"  Link:   {escape_controls(str(exc.link))}\n"
         "aws-tui keeps transfer records only in a folder with no symbolic link in its path,\n"
         "so that another program cannot redirect them. Replace the link with a real folder.\n"
         'See "Transfer history and keybindings" in the configuration guide.\n'
@@ -10179,8 +10689,8 @@ def main() -> None:
     Invoked by the ``aws-tui`` console script and ``python -m aws_tui``.
     If the app surfaces an unhandled exception, ``_handle_exception``
     writes a crash dump under the runtime cache's crash directory and the
-    saved :class:`CrashReport` is printed here before the exception is
-    re-raised so the user knows where the dump landed.
+    saved, redacted :class:`CrashReport` is printed here before the app
+    exits with status 1, so the user knows where the dump landed.
 
     Recognises ``doctor``, ``--help``, ``--version``, and ``--demo`` before
     launching the UI. Doctor renders a read-only report and exits without
@@ -10291,7 +10801,7 @@ def main() -> None:
         if launch is not None:
             print("aws-tui: explicit launch could not be constructed", file=sys.stderr)
             raise SystemExit(1) from None
-        message = redact_text(str(exc)) or "startup failed"
+        message = escape_controls(redact_text(str(exc))) or "startup failed"
         print(
             f"\naws-tui failed to start.\n  {type(exc).__name__}: {message}\n",
             file=sys.stderr,
@@ -10308,14 +10818,18 @@ def main() -> None:
         report = app.crash_report
         if report is None:
             report = app._build_crash_report(exc)
-        # Print to stderr (after Textual has restored the terminal).
+        # Print to stderr (after Textual has restored the terminal). The message can
+        # name an S3 key or a local file, so its controls are shown as escapes.
         print(
             "\naws-tui crashed.\n"
-            f"  {report.exception_type}: {report.exception_message}\n"
+            f"  {report.exception_type}: {escape_controls(report.exception_message)}\n"
             f"  dump: {report.dump_path}\n",
             file=sys.stderr,
         )
-        raise
+        if not isinstance(exc, Exception):
+            raise
+        # Python's own report would repeat the unredacted message; the dump has the traceback.
+        raise SystemExit(1) from None
     else:
         if launch is not None and app.launch_error is not None:
             print(f"aws-tui: {app.launch_error}", file=sys.stderr)
@@ -10327,7 +10841,7 @@ def main() -> None:
         if report is not None:
             print(
                 "\naws-tui crashed.\n"
-                f"  {report.exception_type}: {report.exception_message}\n"
+                f"  {report.exception_type}: {escape_controls(report.exception_message)}\n"
                 f"  dump: {report.dump_path}\n",
                 file=sys.stderr,
             )

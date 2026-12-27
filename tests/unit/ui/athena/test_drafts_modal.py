@@ -11,7 +11,16 @@ from textual.widgets import Button, OptionList, Static
 
 from aws_tui.infra.athena_draft_store import DraftPermit
 from tests.athena_drafts_helpers import record, runtime_at
-from tests.helpers import drain_workers, focus_and_settle, wait_for_queued_callbacks, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    terminal_frame,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 from tests.unit.vm.athena.test_page_vm import PageClient, make_page_vm
 
 
@@ -47,6 +56,43 @@ async def test_manager_selection_never_restores_and_escape_closes(tmp_path):
             await pilot.press("escape")
             await pilot.pause()
             assert results == ["closed"]
+    finally:
+        await page.shutdown()
+        page.dispose()
+        await runtime.shutdown()
+        runtime.dispose()
+
+
+async def test_draft_context_values_show_control_characters_as_escapes(tmp_path):
+    """The manager showed each saved context value as written, so ESC and an 8-bit
+    CSI reached the terminal and a line feed drew a forged detail line.
+
+    Athena NameString and DatabaseString have no pattern, so a federated catalog
+    can return such a name.
+    """
+    from aws_tui.ui.widgets.athena.drafts_modal import AthenaDraftsModal
+
+    runtime, store = runtime_at(tmp_path)
+    page = make_page_vm(PageClient(), drafts=runtime)
+    await page.setup()
+    context = ("analytics", "us-west-2", "primary", DATA_CONTROL_SEQUENCES, "db\nSaved: forged")
+    assert store.save(record(context=context), permit=DraftPermit()).code is None
+    app = App()
+    try:
+        async with app.run_test(size=(160, 40)):
+            modal = AthenaDraftsModal(page, hub=page._hub)
+            app.push_screen(modal)
+            await manager_loaded(app, modal)
+            option = modal.query_one(OptionList).get_option_at_index(0)
+            detail = str(modal.query_one("#athena-drafts-detail", Static).content)
+
+            assert_no_data_control_sequences(terminal_frame(app))
+            assert str(option.prompt).endswith(
+                f"{DATA_CONTROL_SEQUENCES_SHOWN} · db\\nSaved: forged"
+            )
+            assert f"Catalog: {DATA_CONTROL_SEQUENCES_SHOWN}" in detail
+            assert "Database: db\\nSaved: forged" in detail
+            assert detail.count("\nSaved: ") == 1, "the database name drew a forged Saved line"
     finally:
         await page.shutdown()
         page.dispose()
@@ -376,6 +422,106 @@ async def test_manager_main_refresh_requires_complete_projection(tmp_path, remov
             assert page.query.sql == ""
             assert client.start_calls == []
             assert client.result_calls == []
+    finally:
+        await page.shutdown()
+        page.dispose()
+        await runtime.shutdown()
+        runtime.dispose()
+
+
+async def test_a_draft_block_says_why_run_is_disabled(tmp_path):
+    """A failed draft source check disabled Run while the status read "Ready · read-only SQL".
+
+    The status now points to the Drafts manager, which gives the reason.
+    """
+    from textual.widgets import TextArea
+
+    from aws_tui.ui.widgets.athena.page import AthenaPage
+    from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
+    from tests.helpers import seed_athena_sql
+
+    runtime, _store = runtime_at(tmp_path)
+
+    async def source_changed() -> bool:
+        return False
+
+    page = make_page_vm(PageClient(), drafts=runtime, source_is_current=source_changed)
+    await page.setup()
+
+    class _App(App[None]):
+        def compose(self):
+            yield AthenaPage(page, hub=page._hub)
+
+    app = _App()
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            editor = app.query_one("#athena-editor", TextArea)
+            await seed_athena_sql(pilot, page.query, editor, "SELECT 1")
+            assert page.query.draft_execution_blocked
+            assert page.draft_recovery_error is not None
+            await wait_until(
+                lambda: app.query_one("#athena-execute", Button).disabled, what="Run disabled"
+            )
+            await wait_for_queued_callbacks(app.query_one(AthenaQueryView))
+            status = str(app.query_one("#athena-query-status", Static).render())
+
+            assert "read-only SQL" not in status
+            assert "Run blocked · see Drafts" in status
+            assert page.query.sql == "SELECT 1"
+    finally:
+        await page.shutdown()
+        page.dispose()
+        await runtime.shutdown()
+        runtime.dispose()
+
+
+async def test_a_draft_block_replaces_an_authoring_message(tmp_path):
+    """A context change that blocked the saved draft left the status on "SQL file opened".
+
+    Execution states replace an authoring message; the draft block did not, so the
+    status gave no reason why Run was disabled.
+    """
+    from aws_tui.ui.widgets.athena.page import AthenaPage
+    from tests.unit.vm.athena.test_page_vm import _accept_sql_replacement
+
+    runtime, _store = runtime_at(tmp_path)
+
+    async def source_current() -> bool:
+        return True
+
+    client = PageClient()
+    client.databases[("primary", "AwsDataCatalog")].append("analytics")
+    page = make_page_vm(client, drafts=runtime, source_is_current=source_current)
+    await page.setup()
+    path = tmp_path / "query.sql"
+    path.write_text("SELECT 1")
+
+    class _App(App[None]):
+        def compose(self):
+            yield AthenaPage(page, hub=page._hub)
+
+    app = _App()
+    try:
+        async with app.run_test(size=(120, 40)):
+            status = app.query_one("#athena-query-status", Static)
+            assert await page.authoring.open_sql(path, confirm=_accept_sql_replacement)
+            await wait_until(lambda: page.query.draft_state == "saved", what="draft saved")
+            await wait_until(
+                lambda: "SQL file opened" in str(status.render()), what="authoring message shown"
+            )
+            assert not page.query.draft_execution_blocked
+
+            await page.select_database("analytics", confirm=_accept_sql_replacement)
+
+            assert page.query.context.database == "analytics"
+            assert page.query.draft_execution_blocked
+            assert page.authoring.status_message == "SQL file opened"
+            await wait_until(
+                lambda: "Run blocked · see Drafts" in str(status.render()),
+                what="the status to show the draft block",
+            )
+            assert page.query.sql == "SELECT 1"
+            assert client.start_calls == []
     finally:
         await page.shutdown()
         page.dispose()

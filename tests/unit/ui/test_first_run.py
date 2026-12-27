@@ -28,7 +28,7 @@ from aws_tui.ui.widgets.settings.connection_form import (
 )
 from aws_tui.vm.nav_menu_vm import NavMenuVM
 from aws_tui.vm.services_protocol import ServiceRegistry
-from tests.helpers import new_hub
+from tests.helpers import new_hub, wait_until
 
 
 def _connection(name: str = "[bold]literal[/]", source: str = "auto-aws-profile") -> Connection:
@@ -207,33 +207,44 @@ async def test_actions_keyboard_setup_retry_form_and_cancel(
             "AWS profile setup",
             "Retry discovery",
         ]
-        assert _focused(app) is buttons[0]
+        await wait_until(lambda: _focused(app) is buttons[0], what="the first action to take focus")
         assert "No AWS profiles or S3-compatible connections found." in _screen_text(app)
         _assert_visible_configuration_path(view, tmp_path / "config[local].toml")
         await pilot.press("tab")
         assert _focused(app) is buttons[1]
         assert app.cycles[-1] is True
+        assert "aws configure sso" not in _screen_text(app)
         await pilot.press("enter")
-        assert "aws configure sso" in _screen_text(app)
+        await wait_until(
+            lambda: "aws configure sso" in _screen_text(app),
+            what="the AWS profile setup guidance to render",
+        )
         assert "aws configure" in _screen_text(app)
         await pilot.press("tab", "enter")
         assert _focused(app) is buttons[2]
-        assert app.retries == 1
-        await pilot.press("shift+tab", "shift+tab", "enter")
+        await wait_until(lambda: app.retries == 1, what="the retry request to reach the host")
         form = view.query_one(ConnectionFormInline)
-        assert form.has_class("-open")
+        assert not form.has_class("-open")
+        await pilot.press("shift+tab", "shift+tab", "enter")
+        await wait_until(lambda: form.has_class("-open"), what="the connection form to open")
         assert form.has_errors
         save = form.query_one(".form-footer").query(ModalButton).last()
         assert _plain(save) == "Save and open"
         assert save.disabled
-        assert _focused(app) is form.query_one("#form-name", Input)
+        name = form.query_one("#form-name", Input)
+        await wait_until(lambda: _focused(app) is name, what="the form to focus its first field")
+        endpoint = form.query_one("#form-endpoint_url", Input)
         await pilot.press("enter")
-        assert _focused(app) is form.query_one("#form-endpoint_url", Input)
+        await wait_until(lambda: _focused(app) is endpoint, what="Enter to move to the endpoint")
+        assert not app.cancellations
         await pilot.press("escape")
-        assert not form.has_class("-open")
-        assert _focused(app) is buttons[0]
-        assert app.cancellations
-        assert "No AWS profiles or S3-compatible connections found." in _screen_text(app)
+        await wait_until(lambda: not form.has_class("-open"), what="Escape to close the form")
+        await wait_until(lambda: _focused(app) is buttons[0], what="focus to return to the actions")
+        await wait_until(lambda: bool(app.cancellations), what="the cancel to reach the host")
+        await wait_until(
+            lambda: "No AWS profiles or S3-compatible connections found." in _screen_text(app),
+            what="the discovery status to render again",
+        )
         assert not app.submissions
 
 

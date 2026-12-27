@@ -207,6 +207,11 @@ class RootVM(ComponentVM):
         self._set_connection_state(connection, auth_state)
         self._hub.send(ConnectionChangedMessage(connection=connection, auth_state=auth_state))
 
+    def clear_connection_state(self) -> None:
+        """Drop the active source (it was deleted) without rebuilding hosted content."""
+        self._set_connection_state(None, TokenState.MISSING)
+        self._hub.send(ConnectionChangedMessage(connection=None, auth_state=TokenState.MISSING))
+
     async def switch_connection_and_service(
         self,
         connection: Connection,
@@ -286,15 +291,6 @@ class RootVM(ComponentVM):
         # construct/destruct/dispose surface.
         vm = service.build_vm(self._connection)
         await self._adopt_service_vm(service_id, vm)
-
-    def build_service_vm(self, service_id: str, connection: Connection) -> object:
-        """Build, but do not construct or adopt, a supported service VM."""
-        service = self._registry.get(service_id)
-        if not service.supports(connection):
-            raise RuntimeError(
-                f"service {service_id!r} does not support connection {connection.name!r}"
-            )
-        return service.build_vm(connection)
 
     def build_recovery_service_vm(
         self,

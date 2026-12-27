@@ -2,10 +2,11 @@
 
 ## 1. Supported versions
 
-aws-tui is pre-release. Only the latest tagged release receives security fixes.
+aws-tui is pre-release. Until v0.9.0 is tagged, the default branch and the latest tagged release receive security fixes. After that, only the latest tagged release does.
 
 | Version | Supported |
 | ------- | --------- |
+| default branch (`main`) | yes, until v0.9.0 is tagged |
 | 0.9.x   | not yet: current package metadata, not yet tagged |
 | 0.8.x   | no: never tagged; its changes are part of 0.9.0 |
 | 0.7.x   | yes: latest tagged release |
@@ -23,17 +24,19 @@ We aim to acknowledge reports within 72 hours and to issue a patch within 14 day
 
 ## 3. Scope
 
-aws-tui reads shared AWS configuration and SSO token caches through
-`aioboto3`/`botocore`; it does not launch the AWS CLI or initiate sign-in.
-Users run `aws sso login --profile <name>` themselves when authentication is
-required. Reports involving the AWS CLI, `botocore`, or upstream Python
+aws-tui parses `~/.aws/config`, `~/.aws/credentials` and the SSO cache with its
+own code, and it calls AWS through `aioboto3`/`botocore`. It does not launch the
+AWS CLI or initiate sign-in. Users run `aws sso login --profile <name>`
+themselves when authentication is required. Reports about aws-tui's own readers
+of those files, including the key reader for `~/.aws/credentials`, are in scope
+for this project. Reports involving the AWS CLI, `botocore`, or upstream Python
 libraries should be filed with those projects.
 
 ### 3.1. S3-compatible credentials use OS-backed secret storage
 
 The in-TUI Settings form stores secrets in the OS keychain through the Python
-`keyring` library and persists only a `keychain:` reference in
-`<config-dir>/config.toml` (see `docs/platforms.md` for the exact OS path). Credential updates write to the inactive one of two bounded revision services before the configuration reference changes. Thus, the previous committed credentials remain available if persistence fails.
+`keyring` library. It persists only a `keychain:` reference in
+`<config-dir>/config.toml` (see [Supported Platforms](docs/platforms.md#1-quick-reference) for the exact OS path). Credential updates write to the inactive one of two bounded revision services before the configuration reference changes. Thus, the previous committed credentials remain available if persistence fails.
 
 Hand-authored
 `credentials = "static"` entries

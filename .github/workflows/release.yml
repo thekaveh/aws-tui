@@ -6,8 +6,9 @@ name: release
 # publish lane. ``testpypi`` publishes to test.pypi.org and
 #   skips the GitHub Release + Homebrew bump (rehearses changes
 #   to the release machinery itself without burning a real
-#   version number). ``pypi`` must be run from the matching tag and
-#   is only for retrying before PyPI accepts the version. After PyPI
+#   version number). ``pypi`` is the routine publish path: dispatch it
+#   from the matching tag (``docs/RELEASING.md`` section 1). Re-run it
+#   only until PyPI accepts the version. After PyPI
 #   publish succeeds, recover GitHub Release/Homebrew failures with
 #   the manual steps in ``docs/RELEASING.md`` because PyPI versions
 #   are immutable.
@@ -35,13 +36,16 @@ env:
   UV_VERSION: "0.13.4"
 
 jobs:
-  # ── Gate: tag matches __version__ + green tests + clean build ──────────
+  # ── Gate: tag matches __version__ ─────────────────────────────────────
+  # Runs first and stays short. Every test job and the build depend on it, so a
+  # bad tag fails before any long tier starts.
   verify:
-    name: verify (tag ↔ version, tests, build)
-    timeout-minutes: 45
+    name: verify (tag ↔ version)
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      base_version: ${{ steps.version.outputs.base_version }}
       target: ${{ steps.target.outputs.target }}
       tag_sha: ${{ steps.version.outputs.tag_sha }}
     steps:
@@ -52,8 +56,8 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-      - name: install supported Python versions
-        run: uv python install 3.11 3.12 3.13
+      - name: install Python 3.12
+        run: uv python install 3.12
       - name: install libcairo2
         run: sudo apt-get update && sudo apt-get install -y libcairo2
       - name: sync
@@ -72,8 +76,8 @@ jobs:
       # reachable from origin/main. The TestPyPI rehearsal path can
       # run from a branch ref and intentionally skips the tag check.
       # This step only *computes* the publish version; the TestPyPI
-      # ``.devN`` rewrite happens in ``stage TestPyPI version`` below,
-      # after the test tiers.
+      # ``.devN`` rewrite happens in ``stage TestPyPI version`` in the
+      # ``build`` job, after the test jobs.
       - name: tag-version match
         id: version
         env:
@@ -113,6 +117,24 @@ jobs:
             echo "release tag $TAG_REF points to main history ($TAG_SHA)"
           fi
 
+  # ── Test gates: parallel under the 60-minute cap, all before build ──────
+  edge-versions:
+    name: verify (pytest Python 3.11 and 3.13)
+    timeout-minutes: 60
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install supported Python versions
+        run: uv python install 3.11 3.12 3.13
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: pytest supported Python edge versions
         run: |
           for py in 3.11 3.13; do
@@ -121,18 +143,103 @@ jobs:
           done
           uv sync --locked --python 3.12 --group docs
 
+  coverage:
+    name: verify (coverage floor, py3.12)
+    timeout-minutes: 60
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install Python 3.12
+        run: uv python install 3.12
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: pytest coverage (unit + in-process integration)
         run: uv run --python 3.12 pytest tests/unit tests/integration --cov=aws_tui --cov-report=term-missing --cov-report=xml
 
+  s3mock:
+    name: verify (S3Mock integration tier)
+    timeout-minutes: 60
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install Python 3.12
+        run: uv python install 3.12
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: pytest (S3Mock integration tier)
         run: uv run --python 3.12 pytest -m integration -v
 
+  snapshot:
+    name: verify (snapshot tier)
+    timeout-minutes: 60
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install Python 3.12
+        run: uv python install 3.12
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: pytest (snapshot tier)
         run: uv run --python 3.12 pytest tests/snapshot -v
 
+  e2e:
+    name: verify (e2e tier)
+    timeout-minutes: 60
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install Python 3.12
+        run: uv python install 3.12
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: pytest (e2e tier)
         run: uv run --python 3.12 pytest tests/e2e -v
 
+  audit:
+    name: verify (locked audit and pre-commit)
+    timeout-minutes: 30
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install supported Python versions
+        run: uv python install 3.11 3.12 3.13
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: export locked requirements
         run: |
           for py in 3.11 3.12 3.13; do
@@ -148,25 +255,58 @@ jobs:
       - name: pre-commit (all hooks)
         run: uv run --python 3.12 pre-commit run --all-files --show-diff-on-failure
 
+  docs:
+    name: verify (documentation drift and contracts)
+    timeout-minutes: 30
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install Python 3.12
+        run: uv python install 3.12
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: documentation drift and strict build
         run: make docs-check
-
       - name: pytest (documentation contracts)
         run: uv run --python 3.12 pytest tests/docs -v
 
-      # Staged here, not in ``tag-version match``, and deliberately after every
-      # test tier. ``__version__`` is rendered into the brand banner
-      # (``ui/widgets/brand_banner.py``), so 15 snapshot goldens under
-      # ``tests/snapshot/__snapshots__/test_demo_mode/`` embed it verbatim, and
-      # ``tests/docs/test_scaffolding.py`` asserts the exact assignment line.
-      # Rewriting the version before those tiers made the whole TestPyPI
-      # rehearsal lane unable to pass its own ``verify`` job. The build below is
-      # the first consumer that actually needs the staged value.
+  # ── Build: after every test job, so a failing tier never ships a wheel ──
+  # ``stage TestPyPI version`` rewrites ``__version__`` only here. It runs
+  # after every tier because ``__version__`` is rendered into the brand banner
+  # (``ui/widgets/brand_banner.py``), so the whole-app demo, Athena and
+  # first-run snapshot goldens embed it verbatim, and
+  # ``tests/docs/test_scaffolding.py`` asserts the exact assignment line.
+  # Rewriting the version before those tiers made the whole TestPyPI
+  # rehearsal lane unable to pass its own test jobs.
+  build:
+    name: verify (stage version, build and check artifacts)
+    timeout-minutes: 15
+    needs: [verify, edge-versions, coverage, s3mock, snapshot, e2e, audit, docs]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: install Python 3.12
+        run: uv python install 3.12
+      - name: install libcairo2
+        run: sudo apt-get update && sudo apt-get install -y libcairo2
+      - name: sync
+        run: uv sync --locked --python 3.12 --group docs
       - name: stage TestPyPI version
-        if: steps.target.outputs.target == 'testpypi'
+        if: needs.verify.outputs.target == 'testpypi'
         env:
-          BASE_VERSION: ${{ steps.version.outputs.base_version }}
-          PUBLISH_VERSION: ${{ steps.version.outputs.version }}
+          BASE_VERSION: ${{ needs.verify.outputs.base_version }}
+          PUBLISH_VERSION: ${{ needs.verify.outputs.version }}
         run: |
           uv run --python 3.12 python -m scripts.release_version stage-testpypi "$BASE_VERSION" "$PUBLISH_VERSION"
 
@@ -194,7 +334,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest]
+        os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,6 +354,9 @@ jobs:
     name: lowest supported dependencies (py3.11)
     timeout-minutes: 20
     needs: verify
+    # Opts in to the DuckDB floor test, which is skipped everywhere else.
+    env:
+      AWS_TUI_DUCKDB_FLOOR: "1"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -263,11 +406,11 @@ jobs:
   smoke-install:
     name: smoke install (${{ matrix.os }} / py${{ matrix.python }})
     timeout-minutes: 20
-    needs: verify
+    needs: [verify, build]
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, ubuntu-24.04, windows-latest]
+        os: [macos-15, ubuntu-24.04, windows-latest]
         python: ["3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -313,7 +456,19 @@ jobs:
   publish-pypi:
     name: publish (${{ needs.verify.outputs.target }})
     timeout-minutes: 15
-    needs: [verify, platform-tests, lowest-supported-dependencies, smoke-install]
+    needs:
+      - verify
+      - edge-versions
+      - coverage
+      - s3mock
+      - snapshot
+      - e2e
+      - audit
+      - docs
+      - build
+      - platform-tests
+      - lowest-supported-dependencies
+      - smoke-install
     runs-on: ubuntu-24.04
     # Environment gates the publish step on the maintainer's
     # approval click. ``pypi`` is configured with a required
@@ -508,6 +663,19 @@ jobs:
           persist-credentials: false
           path: tap
 
+      # The locked runtime requirements come from the released source, so the
+      # check compares the formula with the same lock the package was built from.
+      - name: checkout the release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.tag_sha }}
+          persist-credentials: false
+          path: source
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
       - name: check formula exists
         id: formula
         working-directory: tap
@@ -577,6 +745,27 @@ jobs:
               raise SystemExit("top-level url/sha256 not found in Homebrew formula")
           formula.write_text("".join(lines), encoding="utf-8")
           PY
+
+      # Runtime requirements as macOS on Python 3.12 would install them. The
+      # base set only: the bootstrap installs ``aws-tui`` without extras.
+      - name: export locked runtime requirements
+        if: steps.formula.outputs.exists == 'true'
+        working-directory: source
+        run: |
+          uv python install 3.12
+          uv export --locked --no-dev --no-emit-project --no-hashes --no-annotate \
+            --format requirements-txt --python 3.12 \
+            --output-file "$RUNNER_TEMP/runtime-requirements.txt"
+
+      # Fails the job before any PR opens when a runtime pin changed but the
+      # formula's resource blocks still name the previous release. The bump
+      # job never edits resources, so the owner regenerates them by hand.
+      - name: check formula resources against the locked runtime
+        if: steps.formula.outputs.exists == 'true'
+        run: |
+          python3 source/scripts/check_homebrew_resources.py \
+            --formula tap/Formula/aws-tui.rb \
+            --requirements "$RUNNER_TEMP/runtime-requirements.txt"
 
       - name: open bump PR
         if: steps.formula.outputs.exists == 'true'

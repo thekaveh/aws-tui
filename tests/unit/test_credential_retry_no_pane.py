@@ -160,7 +160,7 @@ async def test_an_s3_retry_the_pane_changed_under_says_so(monkeypatch) -> None:
     )
 
     assert result is None
-    assert toasts == ["The view changed during the retry; retry the credentials again."]
+    assert toasts == ["The view changed during the retry; retry again."]
 
 
 def test_announce_retry_not_applied_speaks_for_the_same_source_only(monkeypatch) -> None:
@@ -178,7 +178,7 @@ def test_announce_retry_not_applied_speaks_for_the_same_source_only(monkeypatch)
     app._announce_retry_not_applied(1)
     app._announce_retry_not_applied(0)
 
-    assert toasts == ["The view changed during the retry; retry the credentials again."]
+    assert toasts == ["The view changed during the retry; retry again."]
 
 
 @pytest.mark.asyncio
@@ -235,4 +235,4 @@ async def test_a_staged_service_retry_whose_live_state_moved_on_is_announced(mon
 
     await app._recover_active_source()
 
-    assert toasts == ["The view changed during the retry; retry the credentials again."]
+    assert toasts == ["The view changed during the retry; retry again."]

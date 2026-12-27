@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
-from typing import ClassVar
+from typing import ClassVar, Protocol
 
 from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
@@ -20,11 +20,24 @@ from aws_tui.domain.table_comparison import ColumnValue, Side, format_value
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.context_picker import ContextOption, ContextPicker
 from aws_tui.ui.widgets.modal_button import ModalButton
+from aws_tui.vm.clipboard_vm import ClipboardChannel, status_line
 from aws_tui.vm.file_manager.pane_vm import PaneState
 from aws_tui.vm.glue.comparison_vm import GlueComparisonVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
 
 _SIDES: tuple[Side, Side] = ("left", "right")
+
+
+class _CopyValue(Protocol):
+    """The App's ``copy_value``: it reports the channel the copy reached."""
+
+    def __call__(
+        self,
+        value: str,
+        label: str,
+        *,
+        on_outcome: Callable[[ClipboardChannel], None] | None = None,
+    ) -> None: ...
 
 
 class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
@@ -51,6 +64,8 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
     GlueComparisonModal ContextPicker { border-title-color: $text; }
     GlueComparisonModal TextArea { color: $text; background: $surface; }
     GlueComparisonModal #comparison-mode { height: 1; }
+    GlueComparisonModal #comparison-copy-status { height: 1; display: none; }
+    GlueComparisonModal #comparison-copy-status.-shown { display: block; }
     GlueComparisonModal #comparison-body { height: 1fr; min-height: 3; border: solid $secondary; }
     GlueComparisonModal #comparison-help { height: 2; }
     GlueComparisonModal.-narrow #comparison-headers { height: 10; layout: vertical; }
@@ -67,6 +82,8 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
         Binding("ctrl+r", "refresh", "Refresh side", priority=True),
         Binding("ctrl+d", "differences", "Differences only", priority=True),
         Binding("ctrl+c", "copy", "Copy full summary", priority=True),
+        Binding("left", "focus_prev", show=False),
+        Binding("right", "focus_next", show=False),
     ]
 
     def __init__(
@@ -74,7 +91,7 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
         vm: GlueComparisonVM,
         *,
         pin_candidate: TableRef | None,
-        copy: Callable[[str, str], None],
+        copy: _CopyValue,
         initial_source: ServiceSourceContext | None = None,
     ) -> None:
         super().__init__()
@@ -140,6 +157,7 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
                     yield ModalButton("View full summary", button_id="summary")
                     yield ModalButton("Close · Esc", button_id="close")
             yield Static("Select a table on each side", id="comparison-mode", markup=False)
+            yield Static("", id="comparison-copy-status", markup=False)
             yield TextArea(id="comparison-body", read_only=True, soft_wrap=True)
             yield Static(
                 "Ctrl+1/2 source · Ctrl+R refresh side · Ctrl+D differences\nCtrl+C full copy · Tab controls · Esc close selector / comparison",
@@ -172,6 +190,10 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
             )
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
+        # Each focus event climbs one queue per ancestor, so it can arrive after a
+        # newer focus. An event for a widget that no longer has focus is stale.
+        if event.widget is not self.focused:
+            return
         for owner in event.widget.ancestors_with_self:
             if owner.id in {"left-controls", "left-header"}:
                 self._focused_side = "left"
@@ -255,8 +277,7 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
                 f"Catalog: AwsDataCatalog · Database: {database_name}",
                 f"Table: {ref.table_name if ref else '<not selected>'}",
             ]
-            if state.error_text:
-                header.append(state.error_text)
+            header.extend(state.errors)
             if state.database_limit_reached or state.table_limit_reached:
                 header.append("Listing limit reached; refine your selection")
             self._set_text(f"{side}-header", "\n".join(header))
@@ -311,8 +332,7 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
                     lines.append(
                         f"{side.title()} location: {format_value(detail.storage.location)}"
                     )
-                if state.error_text:
-                    lines.append(f"{side.title()}: {state.error_text}")
+                lines.extend(f"{side.title()}: {error}" for error in state.errors)
             body = "\n".join(lines)
             mode = "Full-summary copy needs two successful fetches"
         if self._sources_error:
@@ -388,7 +408,14 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
         if not self._dismiss_requested:
             text = self.vm.summary_text()
             if text is not None:
-                self._copy(text, "Glue comparison")
+                self._copy(text, "Glue comparison", on_outcome=self._show_copy_outcome)
+
+    def _show_copy_outcome(self, channel: ClipboardChannel) -> None:
+        # The outcome toast is under this dialog. _redraw never writes this line.
+        if self.is_mounted and not self._dismiss_requested:
+            line = self.query_one("#comparison-copy-status", Static)
+            line.update(status_line(channel, "Summary"))
+            line.add_class("-shown")
 
     def on_click(self, event: Click) -> None:
         if not isinstance(event.widget, ModalButton) or self._dismiss_requested:
@@ -438,6 +465,13 @@ class GlueComparisonModal(DeferredWorkerMixin, ModalScreen[None]):
             self.focused.open()
         elif isinstance(self.focused, OptionList):
             self.focused.action_select()
+        elif isinstance(self.focused, Input):
+            # Enter in a region field does what that side's Apply region does.
+            for side in _SIDES:
+                if self.focused.id == f"{side}-region":
+                    for button in self.query(ModalButton):
+                        if button.button_id == f"{side}-apply":
+                            button.press()
 
     def action_focus_next(self) -> None:
         if isinstance(self.focused, (Input, TextArea)):

@@ -25,6 +25,7 @@ from aws_tui.domain.filesystem import (
     ValidationError,
 )
 from aws_tui.domain.mutation_guard import PROTECTED_MESSAGE, ConnectionProtectedError
+from aws_tui.ui.control_chars import escape_controls, value_to_save
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin, run_owned_awaitable
 from aws_tui.ui.widgets.modal_button import ModalButton as _ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneInput, JobRunCloneVM
@@ -71,6 +72,8 @@ async def _hold_until_settled(submission: asyncio.Future[str]) -> None:
 class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     """Edit first, then review a fixed intent before starting a new run."""
 
+    # Without it the first focusable widget, the edit scroll, takes focus and typing is lost.
+    AUTO_FOCUS = "#clone-name"
     DEFAULT_CSS: ClassVar[str] = """
     JobRunCloneModal > Container {
         width: 100;
@@ -105,6 +108,8 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     ) -> None:
         super().__init__()
         self._vm = vm
+        # The name as it was when the form opened: the name field shows its escaped display.
+        self._raw_name = vm.name or ""
         self._error: Static | None = None
         self._submitting = False
         self._reviewed_token: str | None = None
@@ -163,7 +168,9 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
             with VerticalScroll(id="clone-edit"):
                 yield Static("Name (optional)", classes="modal-field-label")
                 yield Input(
-                    value=self._vm.name or "", placeholder="optional run name", id="clone-name"
+                    value=escape_controls(self._vm.name or ""),
+                    placeholder="optional run name",
+                    id="clone-name",
                 )
                 yield Static("Execution role ARN", classes="modal-field-label")
                 yield Input(value=self._vm.execution_role_arn, id="clone-role")
@@ -248,7 +255,7 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
             raise ValidationError("Advanced settings must be a JSON object")
         self._vm.set_model(
             JobRunCloneInput(
-                name=self.query_one("#clone-name", Input).value,
+                name=value_to_save(self._raw_name, self.query_one("#clone-name", Input).value),
                 execution_role_arn=self.query_one("#clone-role", Input).value,
                 entry_point=self.query_one("#clone-entry", Input).value,
                 entry_point_arguments=None if args is None else tuple(args),
@@ -260,7 +267,10 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
     def _set_stage(self, review: bool) -> None:
         self.query_one("#clone-edit").display = not review
         self.query_one("#clone-review-scroll").display = review
-        self.query_one("#clone-review", Static).update(self._vm.review_text if review else "")
+        # JSON writes ESC as ``\u001b`` but keeps DEL and the C1 controls.
+        self.query_one("#clone-review", Static).update(
+            escape_controls(self._vm.review_text, keep_newlines=True) if review else ""
+        )
         self.query_one("#clone-title", Static).update(
             self._vm.review_title if review else self._vm.form_title
         )
@@ -363,6 +373,19 @@ class JobRunCloneModal(DeferredWorkerMixin, ModalScreen[str | None]):
                 progress.update("")
         if self.is_attached and self.is_active and not self._vm.cancelled:
             self.dismiss(new_id)
+
+    def action_commit_focused(self) -> None:
+        """Enter from the app's priority binding, which runs before the focused field.
+
+        Enter in a single-line field opens the review, as it does in a host without
+        that binding. While the review is open, Enter that is not on a button does
+        nothing, so only the Submit button submits: the review opens with focus on
+        its text, and a second Enter from a field must not start a job.
+        """
+        if isinstance(self.app.focused, Input) and not self.reviewing:
+            self.action_review()
+        elif not self.reviewing:
+            self.action_submit()
 
     @on(Input.Submitted)
     def on_input_submitted(self, event: Input.Submitted) -> None:

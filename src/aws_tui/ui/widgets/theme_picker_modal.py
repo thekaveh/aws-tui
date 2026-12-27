@@ -6,17 +6,23 @@ and apply with Enter (mouse still works too). Binds to the existing
 
 Binding strategy: every navigation key is declared **both** as a
 ``priority=True`` binding AND handled in :meth:`on_key` as
-defense-in-depth. The priority binding wins the dispatch race against
-the App's own ``priority=True`` arrow bindings (Textual iterates the
-binding chain *reversed* for priority lookups, so the modal — being on
-top of the screen stack — fires first). The :meth:`on_key` fallback
-covers the edge case where a key isn't declared in the binding map.
+defense-in-depth. Textual checks priority bindings from the App down
+(``App._check_bindings`` walks the binding chain *reversed*), so the
+App's own priority bindings win: Up, Down and Enter reach this modal
+through ``AwsTuiApp._consumed_by_modal`` (``action_move_up`` /
+``action_move_down``) and ``AwsTuiApp.action_descend``
+(``action_apply``). The default keymap binds printable keys and
+Escape on the App without priority, so ``j`` / ``k`` / ``q`` / ``t``
+and Escape reach the modal's own priority bindings first. The
+:meth:`on_key` fallback covers the edge case where a key isn't
+declared in the binding map.
 """
 
 from __future__ import annotations
 
 from typing import ClassVar
 
+from reactivex.abc import DisposableBase
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Vertical, VerticalScroll
@@ -27,6 +33,8 @@ from vmx import Message, MessageHub
 
 from aws_tui.ui.widgets._subscriber import HubSubscriberMixin
 from aws_tui.vm.chrome.theme_picker_vm import ThemeOptionVM, ThemePickerVM
+
+_HELP_TEXT = "↑/↓ move · Enter apply · Esc close"
 
 
 class _ThemeRow(HubSubscriberMixin, Static):
@@ -87,12 +95,19 @@ class ThemePickerModal(ModalScreen[None]):
     ThemePickerModal {
         align: center middle;
     }
+    /* A failed preview replaces the help line. One line, so the layout stays. */
+    ThemePickerModal #picker-help.-failed {
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        # priority=True so these win against the App's own priority arrow
-        # bindings (Textual iterates the binding chain in reverse for
-        # priority lookups → modal at the top of the stack fires first).
+        # The App's priority bindings are checked first (Textual walks the
+        # binding chain in reverse for priority lookups), so Up / Down / Enter
+        # arrive through the App's forwarding to this modal's actions. These
+        # priority bindings handle j / k / q / t and Escape, which the default
+        # keymap binds on the App without priority.
         Binding("up,k", "move_up", "↑", show=False, priority=True),
         Binding("down,j", "move_down", "↓", show=False, priority=True),
         Binding("enter", "apply", "Apply", show=True, priority=True),
@@ -110,6 +125,7 @@ class ThemePickerModal(ModalScreen[None]):
             self._cursor = 0
         self._original_theme: str = picker.active_theme
         self._rows: list[_ThemeRow] = []
+        self._picker_sub: DisposableBase | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="picker-frame"):
@@ -117,11 +133,21 @@ class ThemePickerModal(ModalScreen[None]):
             with VerticalScroll():
                 for opt in self._picker.options:
                     yield _ThemeRow(opt, hub=self._hub)
-            yield Static("↑/↓ move · Enter apply · Esc close", id="picker-help")
+            # A failed preview shows here, and user theme names may contain markup brackets.
+            yield Static(_HELP_TEXT, id="picker-help", markup=False)
 
     def on_mount(self) -> None:
         self._rows = list(self.query(_ThemeRow))
         self._sync_cursor_class()
+        self._picker_sub = self._picker.on_property_changed.subscribe(
+            on_next=self._on_picker_property_changed
+        )
+        self._sync_help_line()
+
+    def on_unmount(self) -> None:
+        if self._picker_sub is not None:
+            self._picker_sub.dispose()
+            self._picker_sub = None
 
     async def on_key(self, event: Key) -> None:
         """Defense-in-depth: if a priority-binding mismatch lets a key
@@ -181,6 +207,19 @@ class ThemePickerModal(ModalScreen[None]):
         # Live-preview the cursored theme so the user sees what they'd
         # commit. Esc (action_close) restores _original_theme.
         self._picker.preview_command.execute(self._rows[self._cursor].theme_name)
+
+    def _on_picker_property_changed(self, property_name: str) -> None:
+        if property_name == "preview_failure":
+            self._sync_help_line()
+
+    def _sync_help_line(self) -> None:
+        # The picker dims the failure toast behind it, so show the failure here too.
+        # Called from on_mount and from the VM subscription, which lives from
+        # on_mount to on_unmount, so the help line always exists here.
+        failure = self._picker.preview_failure
+        help_line = self.query_one("#picker-help", Static)
+        help_line.update(failure or _HELP_TEXT)
+        help_line.set_class(bool(failure), "-failed")
 
     def _sync_cursor_class(self) -> None:
         for i, row in enumerate(self._rows):

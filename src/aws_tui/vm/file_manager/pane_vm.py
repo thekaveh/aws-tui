@@ -123,7 +123,12 @@ async def _list_for_display(
     return await provider.list(path), None
 
 
-def _visible_error_text(exc: BaseException) -> str | None:
+def visible_error_text(exc: BaseException) -> str | None:
+    """Redacted, user-presentable text for ``exc``, or ``None`` when empty.
+
+    Defined here because ``aws_tui.vm._errors`` imports this module; it
+    re-exports this function for the service VMs.
+    """
     text = str(exc)
     return redact_text(text) if text else None
 
@@ -247,6 +252,18 @@ _PLACEHOLDER_FOR_STATE: dict[PaneState, tuple[str, str]] = {
     ),
     PaneState.ERROR: ("error", "error"),
 }
+
+# A local pane has no AWS credentials or IAM policy behind it: the operating
+# system refused the listing.
+_LOCAL_FORBIDDEN_PLACEHOLDER: tuple[str, str] = (
+    "access denied\n\n"
+    "The operating system refused to list this folder.\n"
+    "  - Check the folder's owner and permissions.\n"
+    "  - On macOS, protected folders also need the terminal app\n"
+    "    to be allowed in System Settings > Privacy & Security.\n\n"
+    "Press r to retry. Press ? for the full keymap.",
+    "error",
+)
 
 
 _COLUMN_HEADER_TEXT: str = f"   {'NAME':<40} {'SIZE':>12}  {'MODIFIED':<18}"
@@ -384,6 +401,9 @@ class PaneVM(IsolatedComponentVM):
         self._error_text: str | None = None
         self._listing_notice: str | None = None
         self._reload_generation: int = 0
+        # Refreshes after operations run one at a time. A second refresh that
+        # replaced a loading one would save the marks that reload had cleared.
+        self._mutation_refresh_lock = asyncio.Lock()
         self._listing_request: _ListingRequest | None = None
         # A newer load or reload cancels the older listing call. The resource
         # sends nothing to the shared hub.
@@ -800,7 +820,10 @@ class PaneVM(IsolatedComponentVM):
     def _placeholder_for_current_state(self) -> tuple[str | None, str]:
         if self._state == PaneState.IDLE:
             return None, ""
-        text, severity = _PLACEHOLDER_FOR_STATE.get(self._state, ("error", "error"))
+        if self._state is PaneState.FORBIDDEN and self._connection_key is None:
+            text, severity = _LOCAL_FORBIDDEN_PLACEHOLDER
+        else:
+            text, severity = _PLACEHOLDER_FOR_STATE.get(self._state, ("error", "error"))
         if self._error_text:
             text = f"{text}: {self._error_text}"
         return text, severity
@@ -1208,29 +1231,34 @@ class PaneVM(IsolatedComponentVM):
             return not self._disposed and self._provider is provider and self._path == base
 
         async def refresh() -> None:
+            async with self._mutation_refresh_lock:
+                await reload_and_restore()
+
+        async def reload_and_restore() -> None:
             if not current():
                 return
             cursor = self.selected_entry
             cursor_name = cursor.entry.name if cursor is not None else None
             renamed_cursor = renamed is not None and cursor is renamed[0]
+            renamed_from = renamed[0].entry.name if renamed is not None else None
             marks = {entry.entry.name for entry in self._entries if entry.is_marked}
-            if renamed is not None and renamed[0].is_marked:
-                # A marked entry that was renamed keeps its mark under its new name.
-                marks.discard(renamed[0].entry.name)
-                marks.add(renamed[1])
             generation = self._reload_generation + 1
             await self._reload()
             if not current() or self._reload_generation != generation:
                 return
+            if renamed is not None and not any(
+                entry.entry.name == renamed_from for entry in self._entries
+            ):
+                # The rename happened, at least in part: the mark and cursor
+                # follow the entry to its new name.
+                if renamed_from in marks:
+                    marks.discard(renamed_from)
+                    marks.add(renamed[1])
+                if renamed_cursor:
+                    cursor_name = renamed[1]
             self.set_marked_entries(
                 (entry for entry in self._entries if entry.entry.name in marks), marked=True
             )
-            if (
-                renamed_cursor
-                and renamed is not None
-                and not any(entry.entry.name == cursor_name for entry in self._entries)
-            ):
-                cursor_name = renamed[1]
             index = next(
                 (
                     i
@@ -1242,6 +1270,10 @@ class PaneVM(IsolatedComponentVM):
             if index is not None:
                 self.move_cursor_to(index)
 
+        # The refresh runs in its own task so that a cancellation of the caller
+        # is passed on to it and then waited out: ``_reload`` settles a cancelled
+        # listing, and a shutdown or content swap need not wait for the whole
+        # provider listing.
         task = asyncio.create_task(refresh())
         cancelled = False
         while not task.done():
@@ -1249,6 +1281,7 @@ class PaneVM(IsolatedComponentVM):
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 cancelled = True
+                task.cancel()
         task.result()
         if cancelled:
             raise asyncio.CancelledError
@@ -1405,7 +1438,7 @@ class PaneVM(IsolatedComponentVM):
             self._replace_entries([])
             self._set_state(PaneState.ERROR)
             return
-        self._error_text = _visible_error_text(error)
+        self._error_text = visible_error_text(error)
         self._replace_entries([])
         self._set_state(state)
 
@@ -1582,8 +1615,17 @@ class PaneVM(IsolatedComponentVM):
             return
         self._filter_text = new
         self._recompute_filtered()
-        self._cursor_index = 0
+        # The cursor keeps its entry while the filter still shows it, as sort does. Only an entry
+        # the filter hides moves the cursor, to the first row.
+        if not self._cursor_entry_is_visible():
+            self._cursor_index = 0
         self._notify("filter_text", "filtered_entries")
+
+    def _cursor_entry_is_visible(self) -> bool:
+        current = self._inner.current
+        return current is not None and any(
+            self._entries[entry_idx].inner is current for entry_idx in self._filtered
+        )
 
     def _filter_predicate(self, inner: ComponentVMOf[EntryState]) -> bool:
         """Predicate used by the inner :class:`FilteredCompositeVM`.
@@ -1651,4 +1693,4 @@ class PaneVM(IsolatedComponentVM):
         return tuple(e.inner for e in self._entries)
 
 
-__all__ = ["PaneState", "PaneVM", "PaneViewModel"]
+__all__ = ["PaneState", "PaneVM", "PaneViewModel", "visible_error_text"]

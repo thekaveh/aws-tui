@@ -97,6 +97,7 @@ RULES: tuple[Rule, ...] = (
             "aws_tui.infra.aws_session",
             "aws_tui.infra.connection_resolver",
             "aws_tui.composition",
+            "aws_tui.services",
         ),
     ),
     # services/ is the service-composition boundary: it may import concrete VM

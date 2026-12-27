@@ -400,6 +400,71 @@ async def test_real_app_routes_tabs_execute_cancel_and_lazy_views(tmp_path: Path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("picker_id", ["athena-workgroup", "athena-catalog", "athena-database"])
+async def test_escape_on_a_focused_closed_selector_stops_the_running_query(
+    tmp_path: Path, picker_id: str
+) -> None:
+    """A closed selector's own close binding took Esc, so the running query went on."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, client, pilot):
+        vm.query._execution_ref = QueryExecutionRef(  # type: ignore[attr-defined]
+            "owned-running",
+            "demo-dev",
+            "us-east-1",
+            "primary",
+        )
+        vm.query._state = QueryState.RUNNING  # type: ignore[attr-defined]
+        vm.query._busy = True  # type: ignore[attr-defined]
+        vm.query._owns_active_query = True  # type: ignore[attr-defined]
+        picker = app.query_one(f"#{picker_id}", ContextPicker)
+        await focus_and_settle(picker)
+        assert not picker.is_open
+        await pilot.press("escape")
+        await drain_workers(app)
+        await wait_until(
+            lambda: client.stop_calls == ["owned-running"],
+            what="Esc on the closed selector stops the running query",
+        )
+        assert vm.query.owns_active_query is False
+        assert not picker.is_open
+
+
+@pytest.mark.asyncio
+async def test_a_second_run_press_while_a_query_runs_does_not_restart_it(tmp_path: Path) -> None:
+    """A second Run press replaced the execute worker, which cancelled the running query.
+
+    The first query was stopped and a second, billed one started.
+    """
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, vm, client, pilot):
+        polled, release = asyncio.Event(), asyncio.Event()
+        original_detail = client.get_query_execution
+
+        async def still_running(execution_id: str):  # type: ignore[no-untyped-def]
+            if execution_id.startswith("q-app-"):
+                polled.set()
+                await release.wait()
+            return await original_detail(execution_id)
+
+        client.get_query_execution = still_running  # type: ignore[method-assign]
+        editor = app.query_one("#athena-editor", TextArea)
+        await seed_athena_sql(pilot, vm.query, editor, "SELECT 1")
+        await focus_and_settle(editor)
+        try:
+            await pilot.press("ctrl+enter")
+            await wait_until(polled.is_set, what="the first query is running")
+            await pilot.press("ctrl+enter")
+            await pilot.pause()
+            await pilot.pause()
+            assert len(client.start_calls) == 1
+            assert client.stop_calls == []
+        finally:
+            release.set()
+            await drain_workers(app)
+        assert len(client.start_calls) == 1
+        assert client.stop_calls == []
+        assert vm.query.state is QueryState.SUCCEEDED
+
+
+@pytest.mark.asyncio
 async def test_athena_command_hints_follow_live_command_and_pager_state(
     tmp_path: Path,
 ) -> None:
@@ -746,3 +811,40 @@ async def test_real_app_shutdown_awaits_athena_before_dispose(tmp_path: Path) ->
         await ctx.root_vm.content_host.set_content(None, service_id=None)
 
         assert events == ["shutdown-start", "shutdown-end", "dispose"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["keyboard", "click"])
+async def test_saved_open_in_editor_moves_focus_to_the_sql_editor(tmp_path: Path, how: str) -> None:
+    """Open in editor kept the Saved view's focus slot after the switch to Query.
+
+    The Query view has no such slot, so the page moved focus to the nearest
+    slot in its order, the navigation rail, instead of the SQL editor.
+    """
+    from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
+
+    async with _mounted_athena_app(tmp_path) as (app, ctx, vm, _client, pilot):
+        page = app.query_one("#content-athena-page", AthenaPage)
+        await vm.select_workgroup("analysts")
+        await page.action_select_view("saved")
+        await vm.select_named_query("named-1")
+        saved = page.query_one("#athena-saved-view")
+        button = page.query_one("#athena-open-editor", Button)
+        await wait_until(
+            lambda: saved.display and not button.disabled, what="Open in editor enabled"
+        )
+        if how == "keyboard":
+            await focus_and_settle(button)
+            await pilot.press("enter")
+        else:
+            await pilot.click("#athena-open-editor")
+        editor = page.query_one("#athena-editor", TextArea)
+        await wait_until(
+            lambda: vm.active_view == "query" and editor.text == "SELECT count(*) FROM events",
+            what="the saved SQL in the editor",
+        )
+        await wait_until(lambda: app.focused is editor, what="focus on the SQL editor")
+        await drain_workers(app)
+        await page.wait_for_refresh()
+        assert app.focused is editor
+        assert ctx.focus_coordinator.focused_slot is FocusSlot.ATHENA_PRIMARY

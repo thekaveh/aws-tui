@@ -11,6 +11,7 @@ from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import Static, TextArea
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.modal_button import ModalButton
 
 
@@ -30,12 +31,12 @@ class AthenaResultCellModal(ModalScreen[None]):
         super().__init__()
         status = "null" if value is None else "empty string" if value == "" else "string"
         self._metadata = Static(
-            f"Loaded row {row + 1} · column {column + 1} · {status}\n{name}",
+            f"Loaded row {row + 1} · column {column + 1} · {status}\n{escape_controls(name)}",
             id="athena-cell-metadata",
             markup=False,
         )
         self._body = TextArea(
-            "" if value is None else value,
+            "" if value is None else escape_controls(value, keep_newlines=True),
             id="athena-cell-value",
             read_only=True,
             soft_wrap=True,

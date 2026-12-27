@@ -62,9 +62,20 @@ Drop `<config-dir>/theme.tcss` to change a few rules of the active theme
 without forking it. aws-tui appends this file after the active theme, built-in
 or custom.
 
-The overlay overrides rules, not tokens. If you redefine a token such as
-`$accent` in the overlay, the theme's rules keep the old value. Write the rule
-that you want to change instead.
+aws-tui adds the theme and the overlay as one stylesheet source, with the
+overlay last. A token that you redefine in the overlay does not change the
+theme's rules: they keep the old value. To change a theme rule, write that rule
+in the overlay.
+
+The effect of a redefined token depends on its name:
+
+- A theme-only token, such as `$bg`, changes only the overlay rules that come
+  after it.
+- A Textual palette name, such as `$accent`, `$border`, `$surface` or
+  `$foreground`, also changes the packaged CSS of the widgets and dialogs that
+  mount later. If its value is not valid, aws-tui does not apply the overlay:
+  at startup it uses the default `carbon` theme without your theme files, and
+  a theme switch keeps the current theme.
 
 An overlay rule replaces a theme rule only when its selector is at least as
 specific. Copy the selector from the theme file at
@@ -120,6 +131,11 @@ every dialog on an opaque background that hides the app behind it. Per-theme dyn
 such as `theme switch ▸ voidline` remain deferred and are not a way to select
 a custom theme.
 
+The picker also lists a custom theme that has an error. When the cursor moves
+onto it, the current theme stays, and the help line at the bottom of the picker
+shows `Could not apply <name>`. A toast and the log record the error. Move the
+cursor to a theme that works to show the help line again.
+
 ### 3.3. Hover styles
 Do not put `:hover` on `Pane`, `DualPane`, `#pane-body`, `Screen` or any other
 container of the file rows. On each pointer move, Textual restyles the hovered
@@ -138,7 +154,7 @@ The Carbon palette uses these tokens:
 |---|---|---|
 | `bg` | `#0d0e10` | Frame background |
 | `bg-alt` | `#17191e` | Zebra stripe on odd listing rows |
-| `bg-elev` | `#14161a` | Elevated chrome (breadcrumb, footer, modals) and scrollbar tracks |
+| `bg-elev` | `#14161a` | Elevated chrome (footer, modals) and scrollbar tracks |
 | `bg-sel` | `#1c303b` | Selected row tint |
 | `rule-dim` | `#2a2d33` | Thin dividers |
 | `rule-accent` | `#6fb8ff` | Active-input border (command palette) |
@@ -153,6 +169,8 @@ The Carbon palette uses these tokens:
 | `danger` | `#ff6b7a` | Destructive op modal accents |
 
 Every shipped theme defines the same token set. Read any of them directly at `src/aws_tui/ui/themes/<name>.tcss`. That file is the palette, so it cannot drift from what the app renders.
+
+Of these tokens, `text`, `text-muted`, `accent`, `success` and `warning` are also Textual palette names. Redefining one of them in `theme.tcss` also changes the packaged CSS of the widgets and dialogs that open later ([§3.1](#31-overlay-rules)). The other tokens are theme-only. Textual names its own danger colour `$error`, so `danger` is theme-only. `$border`, `$surface` and `$foreground` are Textual palette names that are not in this table.
 
 ## 5. Theme loading and tests
 

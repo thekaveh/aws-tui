@@ -12,7 +12,12 @@ from typing import Any, Literal, TypeVar
 
 from vmx import Dispatcher, Message, MessageHub
 
-from aws_tui.domain.athena import ResultArtifactAccessError
+from aws_tui.domain.athena import (
+    ResultArtifactAccessError,
+    ResultArtifactChangedError,
+    ResultArtifactLimitError,
+    ResultArtifactUnsupportedError,
+)
 from aws_tui.domain.athena_export import (
     ExportDataError,
     ExportLimitError,
@@ -48,6 +53,9 @@ ExportFormat = Literal["csv", "json", "original"]
 T = TypeVar("T")
 _DEFAULT_LIMITS = ExportLimits()
 _ACCESS_DENIED_MESSAGE = "Export access denied; check source credentials and result permissions"
+_ORIGINAL_UNAVAILABLE_MESSAGE = (
+    "Original AWS CSV is unavailable for this execution; choose normalized CSV/JSON"
+)
 _ARTIFACT_ACCESS_MESSAGES = {
     "Athena": "Athena result access denied; check Athena result read permissions",
     "S3": "S3 result access denied; check S3 object read permissions",
@@ -159,6 +167,18 @@ class AthenaExportVM(IsolatedComponentVM):
     def _set_status_message(self, message: str) -> None:
         self._status_message = message
         self._changed("status_message")
+
+    def clear_status(self) -> None:
+        """Forget the status of an earlier export when a new export starts.
+
+        This VM lives with the page, so without this call the next dialog opens
+        with the last outcome, such as "Export saved" or "Export cancelled before
+        publication", as if it were about the new export. A running export keeps
+        its status.
+        """
+        if self.busy or not self._status_message:
+            return
+        self._set_status_message("")
 
     def _changed(self, *names: str) -> None:
         # A UI observer cannot unwind resource ownership or hide an actual save.
@@ -505,15 +525,17 @@ class AthenaExportVM(IsolatedComponentVM):
         if isinstance(error, ExportStorageError):
             # Construct the fixed message again; never trust a provider's exception text.
             message = str(ExportStorageError(error.code))
-        elif isinstance(error, (ExportLimitError, TimeoutError)):
+        elif isinstance(error, (ExportLimitError, ResultArtifactLimitError, TimeoutError)):
             message = "Export limit reached; choose a smaller result or loaded view"
         elif isinstance(error, _UnsupportedOriginalError):
             message = (
                 "Original AWS CSV requires Complete execution; select Complete execution or normalized CSV/JSON"
                 if error.requires_complete
-                else "Original AWS CSV is unavailable for this execution; choose normalized CSV/JSON"
+                else _ORIGINAL_UNAVAILABLE_MESSAGE
             )
-        elif isinstance(error, ExportDataError):
+        elif isinstance(error, ResultArtifactUnsupportedError):
+            message = _ORIGINAL_UNAVAILABLE_MESSAGE
+        elif isinstance(error, (ExportDataError, ResultArtifactChangedError)):
             message = "Export data or execution changed; reload results and review again"
         elif isinstance(error, ResultArtifactAccessError):
             service = getattr(error, "service", None)

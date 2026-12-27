@@ -432,7 +432,7 @@ class AppContext:
                     )
                 return ResolvedTransferEndpoint(provider, bound)
 
-            return await runtime.disk.call(build)
+            return await runtime.disk.call_unreported(build)
 
         self.transfer_history_vm = transfer_history_vm or TransferHistoryVM(
             transfer_journal,

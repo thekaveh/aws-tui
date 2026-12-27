@@ -50,7 +50,16 @@ def test_nav_menu_renders_labels_and_selection_ribbon(theme: str) -> None:
     BEFORE the gear glyph in document order pins the docked-bottom
     layout (Settings would otherwise float up if the layout broke).
     """
-    p = Path(__file__).parent / "__snapshots__" / "test_nav_menu" / f"test_nav_menu[{theme}].raw"
+    _assert_nav_menu_content(f"test_nav_menu[{theme}]", theme)
+
+
+def test_nav_menu_narrow_renders_labels_and_selection_ribbon() -> None:
+    """The same content guard for the narrow render."""
+    _assert_nav_menu_content("test_nav_menu_narrow", "carbon")
+
+
+def _assert_nav_menu_content(snapshot: str, theme: str) -> None:
+    p = Path(__file__).parent / "__snapshots__" / "test_nav_menu" / f"{snapshot}.raw"
     assert p.is_file(), f"expected snapshot {p.name} on disk; run --snapshot-update first"
     svg = p.read_text()
     # The Settings row renders ⚙ (U+2699 GEAR, possibly with the

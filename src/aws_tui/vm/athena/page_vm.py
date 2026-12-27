@@ -276,7 +276,6 @@ class AthenaPageVM(IsolatedComponentVM):
         self._table_query_prime_guard_revision = 0
         self.authoring = AthenaAuthoringVM(
             query=self.query,
-            client=client,
             hub=hub,
             dispatcher=dispatcher,
             files=sql_files,
@@ -426,6 +425,7 @@ class AthenaPageVM(IsolatedComponentVM):
             return False
         self._draft_restore_running = True
         prior_guard = self.query.draft_recovery_guard
+        prior_error = self._draft_recovery_error
         self.query.set_draft_recovery_guard(True)
         before_guard = self.query.draft_recovery_guard_revision
         self._draft_recovery_error = None
@@ -522,6 +522,7 @@ class AthenaPageVM(IsolatedComponentVM):
             cancelled = True
             if self.query.draft_recovery_guard_revision == before_guard:
                 self.query.set_draft_recovery_guard(prior_guard)
+                self._draft_recovery_error = prior_error
             raise
         except Exception:
             # A lifecycle guard may reject after its lock was awaited. Discard
@@ -532,6 +533,7 @@ class AthenaPageVM(IsolatedComponentVM):
             if declined:
                 if self.query.draft_recovery_guard_revision == before_guard:
                     self.query.set_draft_recovery_guard(prior_guard)
+                    self._draft_recovery_error = prior_error
             elif not accepted and self._is_alive() and not cancelled:
                 self._draft_recovery_error = "Draft context is unavailable or changed. Select the exact original context and retry."
                 self.query.set_draft_recovery_guard(True)
@@ -711,6 +713,14 @@ class AthenaPageVM(IsolatedComponentVM):
                 self._selection_scope,
                 "workgroup",
             )
+            if stored_workgroup is not None:
+                discovered = await self._discover_listed(
+                    "workgroups",
+                    lambda: any(row.name == stored_workgroup for row in self.workgroups),
+                    self.load_more_workgroups,
+                )
+                if not self._is_alive() or discovered is None:
+                    return
             workgroup_names = tuple(row.name for row in self.workgroups)
             workgroup = (
                 stored_workgroup if stored_workgroup in workgroup_names else workgroup_names[0]
@@ -1301,6 +1311,8 @@ class AthenaPageVM(IsolatedComponentVM):
                 preferred_catalog=self._selection_store.get(self._selection_scope, "catalog"),
                 preferred_database=self._selection_store.get(self._selection_scope, "database"),
                 setup_active=True,
+                # A switch picks from what is loaded; only a remount restores by paging.
+                discover_preferred=False,
             ),
             confirm=confirm,
         )
@@ -1313,6 +1325,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 catalog,
                 preferred_database=self._selection_store.get(self._selection_scope, "database"),
                 setup_active=True,
+                discover_preferred=False,
             ),
             confirm=confirm,
         )
@@ -1413,9 +1426,13 @@ class AthenaPageVM(IsolatedComponentVM):
             # An incomplete/failed listing cannot prove a retained table absent.
             if not listing_current():
                 return
-            if discovered is None or (not discovered and self.tables.limit_reached):
+            if discovered is None:
                 if self.tables.error_text is None:
                     self.tables.report_incomplete_discovery()
+                return
+            if not discovered and self.tables.limit_reached:
+                # The cap leaves the retained table unproven, so choose none. The
+                # loaded tables stay choosable, and the list shows its cap notice.
                 return
             ref = next(
                 (
@@ -1657,11 +1674,14 @@ class AthenaPageVM(IsolatedComponentVM):
                 raise ValueError("table requires an available enabled workgroup")
             enabled_workgroup = eligible()[0]
             attempted.add(enabled_workgroup)
+            # The table's own catalog and database are discovered below, so the
+            # workgroup's first rows stand in meanwhile.
             await self._select_workgroup(
                 enabled_workgroup,
                 preferred_catalog=table_ref.catalog_name,
                 preferred_database=table_ref.database_name,
                 setup_active=True,
+                discover_preferred=False,
             )
             if not choice_is_current():
                 return
@@ -1678,6 +1698,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 table_ref.catalog_name,
                 preferred_database=self._selection_store.get(self._selection_scope, "database"),
                 setup_active=True,
+                discover_preferred=False,
             )
             if not choice_is_current():
                 return
@@ -1963,6 +1984,7 @@ class AthenaPageVM(IsolatedComponentVM):
                     preferred_catalog=context.catalog,
                     preferred_database=context.database,
                     setup_active=True,
+                    discover_preferred=False,
                 )
             else:
                 await self._clear_query_context()
@@ -1989,14 +2011,16 @@ class AthenaPageVM(IsolatedComponentVM):
                     catalogs.rows[0].name,
                     preferred_database=context.database,
                     setup_active=True,
+                    discover_preferred=False,
                 )
             else:
-                self._begin_context_change(
+                changed = self._begin_context_change(
                     context.workgroup, "", "", clear_catalogs=False, clear_databases=True
                 )
                 self._selection_store.discard(self._selection_scope, "catalog")
                 self._selection_store.discard(self._selection_scope, "database")
                 await self.query.set_context(self._context)
+                await self._setup_active_view(True, changed)
             return owns_request()
 
         databases = await self._refresh_choices(
@@ -2020,7 +2044,7 @@ class AthenaPageVM(IsolatedComponentVM):
             if databases.rows:
                 await self._select_database(databases.rows[0].ref.database_name)
             else:
-                self._begin_context_change(
+                changed = self._begin_context_change(
                     context.workgroup,
                     context.catalog,
                     "",
@@ -2029,6 +2053,7 @@ class AthenaPageVM(IsolatedComponentVM):
                 )
                 self._selection_store.discard(self._selection_scope, "database")
                 await self.query.set_context(self._context)
+                await self._setup_active_view(True, changed)
             return owns_request()
         return current()
 
@@ -2261,21 +2286,6 @@ class AthenaPageVM(IsolatedComponentVM):
             setup_active=True,
         )
 
-    async def refresh_for_credential_recovery(self) -> PaneState:
-        """Await one read-only refresh for the currently visible surface."""
-        if self._active_view == "history":
-            await self.history.refresh()
-        elif self._active_view == "saved":
-            await self.saved.refresh_named_queries()
-            if self.saved.named_state in _RECOVERY_FAILURE_STATES:
-                return self.saved.named_state
-            await self.saved.refresh_prepared_statements()
-        elif self._active_view == "results" and self.results.execution_id is not None:
-            await self.results.load(self.results.execution_id)
-        else:
-            await self.refresh_query_context()
-        return self.credential_recovery_state()
-
     def credential_recovery_state(self) -> PaneState:
         """Return the terminal state of the currently loaded read-only surface."""
         if self._active_view == "history":
@@ -2383,6 +2393,7 @@ class AthenaPageVM(IsolatedComponentVM):
         preferred_catalog: str | None,
         preferred_database: str | None,
         setup_active: bool,
+        discover_preferred: bool = True,
     ) -> None:
         generation = self._begin_context_change(
             workgroup,
@@ -2396,12 +2407,23 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_current_context(generation):
             return
         if not await self._load_workgroup_detail(workgroup, generation):
+            await self._setup_active_view(setup_active, generation)
             return
         await self._refresh_catalogs(generation)
         if not self._is_current_context(generation):
             return
         if self._catalog_list.state not in {PaneState.IDLE, PaneState.EMPTY}:
+            await self._setup_active_view(setup_active, generation)
             return
+        if discover_preferred and preferred_catalog is not None:
+            discovered = await self._discover_listed(
+                "catalogs",
+                lambda: any(row.name == preferred_catalog for row in self.catalogs),
+                self.load_more_catalogs,
+            )
+            if not self._is_current_context(generation) or discovered is None:
+                await self._setup_active_view(setup_active, generation)
+                return
         catalog_names = tuple(row.name for row in self.catalogs)
         catalog = (
             preferred_catalog
@@ -2411,11 +2433,13 @@ class AthenaPageVM(IsolatedComponentVM):
         if catalog is None:
             self._selection_store.discard(self._selection_scope, "catalog")
             self._selection_store.discard(self._selection_scope, "database")
+            await self._setup_active_view(setup_active, generation)
             return
         await self._select_catalog(
             catalog,
             preferred_database=preferred_database,
             setup_active=setup_active,
+            discover_preferred=discover_preferred,
         )
 
     async def _select_catalog(
@@ -2424,6 +2448,7 @@ class AthenaPageVM(IsolatedComponentVM):
         *,
         preferred_database: str | None,
         setup_active: bool,
+        discover_preferred: bool = True,
     ) -> None:
         generation = self._begin_context_change(
             self._context.workgroup,
@@ -2440,7 +2465,17 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_current_context(generation):
             return
         if self._database_list.state not in {PaneState.IDLE, PaneState.EMPTY}:
+            await self._setup_active_view(setup_active, generation)
             return
+        if discover_preferred and preferred_database is not None:
+            discovered = await self._discover_listed(
+                "databases",
+                lambda: any(row.ref.database_name == preferred_database for row in self.databases),
+                self.load_more_databases,
+            )
+            if not self._is_current_context(generation) or discovered is None:
+                await self._setup_active_view(setup_active, generation)
+                return
         database_names = tuple(row.ref.database_name for row in self.databases)
         database = (
             preferred_database
@@ -2449,6 +2484,7 @@ class AthenaPageVM(IsolatedComponentVM):
         )
         if database is None:
             self._selection_store.discard(self._selection_scope, "database")
+            await self._setup_active_view(setup_active, generation)
             return
         final_generation = self._begin_context_change(
             self._context.workgroup,
@@ -2499,6 +2535,40 @@ class AthenaPageVM(IsolatedComponentVM):
         if discovery is None:
             raise ProviderError("Athena database discovery did not complete")
         return discovery
+
+    async def _discover_listed(
+        self,
+        kind: _ContextKind,
+        available: Callable[[], bool],
+        load_more: Callable[[], Awaitable[None]],
+    ) -> bool | None:
+        """Page one context list until ``available``.
+
+        A remembered choice may be on a later page. None means a page failed (its
+        error shows) or the list was superseded, so the caller keeps the stored
+        choice. A list that ends, cycles or reaches its page or item bound without
+        the choice is False: the caller falls back to the first row, so the page
+        keeps a usable context.
+        """
+        listing = self._list(kind)
+        worker = listing.worker
+
+        def current() -> bool:
+            return self._is_alive() and listing.worker is worker
+
+        discovered = await self._load_until_discovered(
+            available,
+            has_more=lambda: current() and worker.pager.current_token is not None,
+            current_token=lambda: worker.pager.current_token,
+            item_count=lambda: len(worker.pager.items),
+            load_more=load_more,
+            failed=lambda: not current() or listing.error_text is not None,
+        )
+        if discovered:
+            return True
+        if not current() or listing.error_text is not None:
+            return None
+        return False
 
     async def _load_until_discovered(
         self,
@@ -2678,6 +2748,15 @@ class AthenaPageVM(IsolatedComponentVM):
         if not self._is_current_context(context_generation):
             return
 
+    async def _setup_active_view(self, setup_active: bool, generation: int) -> None:
+        """Reload the open tab when a context change stops before it chooses a database.
+
+        Every context change empties History and Saved, so an early exit must
+        reload the one on screen. ``_setup_view`` skips a superseded generation.
+        """
+        if setup_active:
+            await self._setup_view(self._active_view, generation)
+
     async def _setup_view(self, view: AthenaView, generation: int) -> None:
         if (
             not self._is_current_context(generation)
@@ -2805,11 +2884,7 @@ class AthenaPageVM(IsolatedComponentVM):
         self._set_list_state(kind, PaneState.IDLE if items else PaneState.EMPTY)
         self._notify_context_lists(kind)
 
-    def _make_workgroup_worker(
-        self,
-        *,
-        restored_page: tuple[tuple[AthenaWorkgroupSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaWorkgroupSummary]:
+    def _make_workgroup_worker(self) -> _PageWorker[AthenaWorkgroupSummary]:
         generation = self._workgroup_list.generation
         worker: _PageWorker[AthenaWorkgroupSummary] = _PageWorker(generation)
 
@@ -2820,15 +2895,9 @@ class AthenaPageVM(IsolatedComponentVM):
             if task is not None:
                 self._page_tasks.add(task)
                 task.add_done_callback(self._page_tasks.discard)
-            nonlocal restored_page
-            if token is None and restored_page is not None:
-                staged_rows, next_token = restored_page
-                restored_page = None
-                rows = list(staged_rows)
-            else:
-                rows, next_token = await self._client.list_workgroups_page(
-                    start_token=token,
-                )
+            rows, next_token = await self._client.list_workgroups_page(
+                start_token=token,
+            )
             if not self._is_current_workgroup(worker):
                 return [], None
             return rows, next_token
@@ -2836,12 +2905,7 @@ class AthenaPageVM(IsolatedComponentVM):
         worker.pager = SnapshotTokenPager(fetch, max_items=_MAX_CONTEXT_ITEMS)
         return worker
 
-    def _make_catalog_worker(
-        self,
-        workgroup: str,
-        *,
-        restored_page: tuple[tuple[AthenaCatalogSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaCatalogSummary]:
+    def _make_catalog_worker(self, workgroup: str) -> _PageWorker[AthenaCatalogSummary]:
         generation = self._catalog_list.generation
         worker: _PageWorker[AthenaCatalogSummary] = _PageWorker(generation)
 
@@ -2852,18 +2916,12 @@ class AthenaPageVM(IsolatedComponentVM):
             if task is not None:
                 self._page_tasks.add(task)
                 task.add_done_callback(self._page_tasks.discard)
-            nonlocal restored_page
             if not workgroup:
                 return [], None
-            if token is None and restored_page is not None:
-                staged_rows, next_token = restored_page
-                restored_page = None
-                rows = list(staged_rows)
-            else:
-                rows, next_token = await self._client.list_catalogs_page(
-                    workgroup=workgroup,
-                    start_token=token,
-                )
+            rows, next_token = await self._client.list_catalogs_page(
+                workgroup=workgroup,
+                start_token=token,
+            )
             if not self._is_current_catalog(worker):
                 return [], None
             return rows, next_token
@@ -2875,8 +2933,6 @@ class AthenaPageVM(IsolatedComponentVM):
         self,
         workgroup: str,
         catalog: str,
-        *,
-        restored_page: tuple[tuple[DatabaseSummary, ...], str | None] | None = None,
     ) -> _PageWorker[DatabaseSummary]:
         generation = self._database_list.generation
         worker: _PageWorker[DatabaseSummary] = _PageWorker(generation)
@@ -2888,19 +2944,13 @@ class AthenaPageVM(IsolatedComponentVM):
             if task is not None:
                 self._page_tasks.add(task)
                 task.add_done_callback(self._page_tasks.discard)
-            nonlocal restored_page
             if not workgroup or not catalog:
                 return [], None
-            if token is None and restored_page is not None:
-                staged_rows, next_token = restored_page
-                restored_page = None
-                rows = list(staged_rows)
-            else:
-                rows, next_token = await self._client.list_databases_page(
-                    catalog,
-                    workgroup=workgroup,
-                    start_token=token,
-                )
+            rows, next_token = await self._client.list_databases_page(
+                catalog,
+                workgroup=workgroup,
+                start_token=token,
+            )
             if not self._is_current_database(worker):
                 return [], None
             for row in rows:
@@ -2915,27 +2965,18 @@ class AthenaPageVM(IsolatedComponentVM):
         worker.pager = SnapshotTokenPager(fetch, max_items=_MAX_CONTEXT_ITEMS)
         return worker
 
-    def _replace_workgroup_worker(
-        self,
-        *,
-        restored_page: tuple[tuple[AthenaWorkgroupSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaWorkgroupSummary]:
+    def _replace_workgroup_worker(self) -> _PageWorker[AthenaWorkgroupSummary]:
         old_worker = self._workgroup_list.worker
         self._finish_loading_more("workgroups", old_worker)
-        worker = self._make_workgroup_worker(restored_page=restored_page)
+        worker = self._make_workgroup_worker()
         self._workgroup_list.worker = worker
         old_worker.pager.dispose()
         return worker
 
-    def _replace_catalog_worker(
-        self,
-        workgroup: str,
-        *,
-        restored_page: tuple[tuple[AthenaCatalogSummary, ...], str | None] | None = None,
-    ) -> _PageWorker[AthenaCatalogSummary]:
+    def _replace_catalog_worker(self, workgroup: str) -> _PageWorker[AthenaCatalogSummary]:
         old_worker = self._catalog_list.worker
         self._finish_loading_more("catalogs", old_worker)
-        worker = self._make_catalog_worker(workgroup, restored_page=restored_page)
+        worker = self._make_catalog_worker(workgroup)
         self._catalog_list.worker = worker
         old_worker.pager.dispose()
         return worker
@@ -2944,16 +2985,10 @@ class AthenaPageVM(IsolatedComponentVM):
         self,
         workgroup: str,
         catalog: str,
-        *,
-        restored_page: tuple[tuple[DatabaseSummary, ...], str | None] | None = None,
     ) -> _PageWorker[DatabaseSummary]:
         old_worker = self._database_list.worker
         self._finish_loading_more("databases", old_worker)
-        worker = self._make_database_worker(
-            workgroup,
-            catalog,
-            restored_page=restored_page,
-        )
+        worker = self._make_database_worker(workgroup, catalog)
         self._database_list.worker = worker
         old_worker.pager.dispose()
         return worker

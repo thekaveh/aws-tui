@@ -38,15 +38,18 @@ git checkout develop && git pull --ff-only
 git checkout -b release/vX.Y.Z
 
 # 1. Cut the changelog: rename [Unreleased] → [X.Y.Z] - <today>
-#    and prepend a fresh empty [Unreleased] block.
+#    and prepend a fresh [Unreleased] block (its intro paragraph stays there).
 scripts/cut-changelog.sh X.Y.Z
 
-# 2. Bump the version constant.
+# 2. Bump the version constant. tests/docs/test_scaffolding.py takes its expected
+#    version from the newest dated CHANGELOG.md heading (step 1), so it needs no
+#    edit here and is not part of the git add list.
 sed -i.bak 's/__version__ = "[^"]*"/__version__ = "X.Y.Z"/' \
     src/aws_tui/version.py && rm src/aws_tui/version.py.bak
 
 # 3. Review installation and release availability in README.md section 3,
-#    docs/install.md section 5, and docs/package-readme.md.
+#    docs/install.md section 5, and docs/package-readme.md. Update the
+#    supported-versions table in SECURITY.md section 1 for the new tag.
 #    Keep Git-only guidance until the first package publication is confirmed.
 #    Regenerate PYPI.md with make docs-package after changing its source.
 
@@ -60,7 +63,7 @@ uv run pytest tests/snapshot --snapshot-update
 #    with "stale generated hero" until this runs and the PNG is committed.
 make docs-hero
 
-git add CHANGELOG.md src/aws_tui/version.py README.md \
+git add CHANGELOG.md src/aws_tui/version.py README.md SECURITY.md \
         docs/install.md docs/package-readme.md PYPI.md \
         tests/snapshot/__snapshots__ assets/screenshots/aws-tui-running.png
 git commit -m "chore(release): cut vX.Y.Z"
@@ -84,7 +87,9 @@ promotion source locally and record its commit and results in the PR. If
 
 - **PyPI project status.** Confirm the public project page is reachable and note the latest published version. Before creating a tag, verify that the intended new version is still available on both PyPI and TestPyPI.
 
-- **Clean install smoke.** Build the release artifacts and validate them with `uv run python -m scripts.check_dist dist/` and `uv run twine check dist/*`. Confirm that both the wheel and sdist contain the complete source module, `py.typed`, and packaged theme payload. Confirm that the sdist retains its build metadata and PyPI readme. Install each artifact into its own fresh temporary
+- **Clean install smoke.** Remove any old `dist/` first: `uv build` adds to it, and both checks read every artifact there. Build with `uv build --no-build-isolation`, then validate with `uv run python -m scripts.check_dist dist/` and `uv run twine check dist/*`.
+
+    Confirm that both the wheel and sdist contain the complete source module, `py.typed`, and packaged theme payload. Confirm that the sdist retains its build metadata and PyPI readme. Install each artifact into its own fresh temporary
     environment and run `aws-tui --version`, `aws-tui --help`, and
     `python -m aws_tui --version` in both.
 
@@ -128,20 +133,19 @@ promotion source locally and record its commit and results in the PR. If
     On macOS and Linux also confirm a path whose name is not
     valid UTF-8 pastes byte-for-byte.
 
-- **Athena release smoke.** On `demo-dev`, execute a valid bounded query and
+- **Athena release smoke.** On `demo-dev`, execute `SELECT 1` and
     observe QUEUED/RUNNING/SUCCEEDED lifecycle state. Enter `DELETE FROM events`
     and verify that aws-tui will reject an unsafe statement before dispatch.
-    During submission, confirm `Esc` interrupts query submission before an
-    execution is available.
 
-    Start the demo running query. Confirm that `Esc` stops only the active app-owned execution started by this page. Confirm that a History-only execution is not cancellable. Open Results, page results when a
+    Open Results, page results when a
     continuation is available,
     and verify null/empty rendering.
 
-    Inspect bytes scanned and reuse in the actual Query and History surfaces. Query shows bytes scanned, while History shows both bytes scanned and reused-result state. From the successful execution, hand off the exact S3 artifact. Verify S3 opens under the same connection and region at `s3://athena-results/dev/q-dev-succeeded.csv`.
+    Inspect bytes scanned and reuse in the actual Query and History surfaces. Query execution detail and History detail both show bytes scanned and reused-result state. From the successful execution, hand off the exact S3 artifact. Verify S3 opens under the same connection and region at `s3://athena-results/dev/q-dev-succeeded.csv`.
 
-    Confirm named and prepared query detail load, `demo-prod` is disjoint, and
-    `demo-shared` remains a scoped access-denied state.
+    Confirm named and prepared query detail load and that `demo-prod` is disjoint.
+    On `demo-shared`, queries run on the `shared-insights` workgroup, and Run fails
+    closed on the DISABLED `shared-retired` workgroup.
 
 - **Glue/Athena/Iceberg release smoke.** On `demo-dev`, open
     `dev_analytics.dev_events_iceberg` in Glue. Inspect the **Snaps**, **Hist**,
@@ -150,14 +154,17 @@ promotion source locally and record its commit and results in the PR. If
     Execute explicitly with `Ctrl+Enter`, compare displayed rows
     with the downloaded CSV, and hand the artifact to S3. Verify **Open query table in
     Glue** returns only for one unambiguous table. Repeat enough of the flow on
-    `demo-prod` to prove disjoint content, then confirm `demo-shared` stays a
-    scoped access state.
+    `demo-prod` to prove disjoint content, then confirm that the `demo-shared`
+    Glue crawler list shows the scoped access-denied error
+    `glue:GetCrawlers denied in demo-shared`.
 
     Review bytes scanned. Remember that every metadata tab is an Athena query with metadata-query costs. No create/edit/delete operation is in scope.
 
 - **Automated-only Iceberg states.** Stock `demo-dev` does not seed metadata
     continuation, retry, or isolated-tab-failure states, so they are not manual
-    smoke requirements. Keep them in automated release verification. `tests/integration/test_demo_mode.py` covers metadata continuation and retry. `tests/unit/vm/glue/test_iceberg_vm.py` covers pagination plus isolated pane failure/recovery. `tests/unit/ui/glue/test_iceberg_view.py` covers the reachable Retry and Load more controls.
+    smoke requirements. Keep them in automated release verification. `tests/integration/test_demo_mode.py` covers metadata continuation and retry. `tests/unit/vm/glue/test_iceberg_vm.py` covers pagination plus isolated pane failure/recovery. `tests/unit/ui/glue/test_iceberg_view.py` covers the reachable retry button (`↻`) and load-more button (`↓`).
+
+- **Automated-only Athena `Esc` states.** The demo completes a submitted query in about a second, so a hand-timed `Esc` press cannot be repeated reliably. Keep these checks in automated release verification. `tests/unit/vm/athena/test_query_vm.py` covers `Esc` interrupting submission before an execution is available (`test_cancel_command_tracks_every_interruptible_query_phase`) and stopping only the active app-owned execution (`test_explicit_cancel_stops_owned_query_and_marks_cancelled`). `tests/unit/vm/athena/test_history_vm.py` covers the History-only execution that is not cancellable (`test_history_selection_reads_detail_without_granting_stop_authority`). `tests/integration/test_athena_page.py` covers the `Esc` key itself (`test_escape_on_a_focused_closed_selector_stops_the_running_query`).
 
 If any smoke step breaks, fix forward; do **not** tag the release.
 
@@ -184,12 +191,21 @@ git push origin vX.Y.Z
 ```
 
 The tag push does not start `release.yml`. Only after manual publication is
-authorized, dispatch it from the matching tag and watch it:
+authorized, dispatch it from the matching tag and watch it. GitHub Actions stays
+disabled between authorized runs, so enable it first and disable it again after
+the run.
+
+Enable Actions in Settings → Actions → General by allowing Actions for
+`thekaveh/aws-tui`. `gh api repos/thekaveh/aws-tui/actions/permissions --jq .enabled`
+prints `true`.
 
 ```bash
 gh workflow run release.yml --ref vX.Y.Z -f target=pypi
 gh run watch
 ```
+
+Disable Actions again after the run, whatever its result, in Settings → Actions →
+General. The same `gh api` command then prints `false`.
 
 When the `publish-pypi` job hits the **environment approval gate**,
 click **Approve** in the Actions UI. This is the final manual stop after all
@@ -197,7 +213,7 @@ mandatory release gates have passed.
 
 After approval the pipeline:
 
-1. Publishes only after `verify` builds and checks the artifacts and the mandatory `platform-tests` gate passes behavioral tests on macOS and Windows. The `smoke-install` gate must also clean-install the built wheel on macOS, Linux, and Windows across Python 3.11, 3.12, and 3.13. The same gate clean-installs the sdist on
+1. Publishes only after the `build` job builds and checks the artifacts, which waits for every verify test job (`edge-versions`, `coverage`, `s3mock`, `snapshot`, `e2e`, `audit` and `docs`, each capped at 60 minutes or less), and after the mandatory `platform-tests` gate passes behavioral tests on macOS and Windows. The `smoke-install` gate must also clean-install the built wheel on macOS, Linux, and Windows across Python 3.11, 3.12, and 3.13. The same gate clean-installs the sdist on
    Linux with Python 3.12, covering the artifact consumed by Homebrew.
 2. Requires `lowest-supported-dependencies` to install every declared direct
    dependency at its minimum compatible version with `--resolution
@@ -207,15 +223,18 @@ After approval the pipeline:
 4. Creates the GitHub Release with the changelog section as body
    and wheel + sdist attached.
 5. Opens a PR in `thekaveh/homebrew-aws-tui` only when the formula has already
-   been bootstrapped and `HOMEBREW_TAP_ENABLED=true`. Until then the entire
-   Homebrew job is skipped; bootstrap the formula manually after the first
-   PyPI release.
+   been bootstrapped, `HOMEBREW_TAP_ENABLED=true`, and its resource blocks match
+   the locked runtime requirements (`scripts/check_homebrew_resources.py`). Until
+   then the entire Homebrew job is skipped; bootstrap the formula manually after
+   the first PyPI release. A mismatch fails the job before any PR opens.
 
 Skim the Homebrew PR and merge it when one is created.
 
 ## 2. Rehearsing the TestPyPI Pipeline
 
 Use this whenever the release machinery itself changes. This includes a new job, a tweaked artifact layout, or anything that risks burning a real version number.
+
+Enable Actions first, and disable it again after the run, with the routine in section 1:
 
 ```bash
 gh workflow run release.yml --ref <branch-or-tag-with-workflow-changes> -f target=testpypi
@@ -268,7 +287,8 @@ is always "fix forward, never overwrite":
   and hand-edit the formula against the PyPI sdist sha256 once PyPI is
   serving the final artifact.
 - **Smoke install fails on one OS.** No PyPI artifact has shipped yet;
-  the gate caught the problem before the approval step. Fix forward on `develop` and promote to `main` with a merge commit. Before any PyPI approval, move or recreate the tag on the promotion merge commit. Then re-run the workflow. Do not yank or retag a published version because
+  the gate caught the problem before the approval step. Fix forward on `develop` and promote to `main` with a merge commit. Before any PyPI approval, move or recreate the tag on the promotion merge commit. Then start a new run from the moved tag:
+  `gh workflow run release.yml --ref vX.Y.Z -f target=pypi`. Do not use **Re-run** or **Re-run failed jobs**. A re-run keeps the commit and ref of the first run. Checkout then refuses the moved tag, and **Re-run failed jobs** tests the old wheel again. Do not yank or retag a published version because
   nothing has been published yet.
 - **Tag/version mismatch.** The `verify` job fails fast and
   publishes nothing. Fix `version.py`, retag.
@@ -287,10 +307,10 @@ actually published.
    `aws-tui` → **Settings** → **Publishing** → **Add a new pending
    publisher**.
 2. Fill in:
-   - Owner: `thekaveh`
-   - Repository name: `aws-tui`
-   - Workflow name: `release.yml`
-   - Environment name: `pypi`
+    - Owner: `thekaveh`
+    - Repository name: `aws-tui`
+    - Workflow name: `release.yml`
+    - Environment name: `pypi`
 3. Save.
 
 Repeat for [test.pypi.org](https://test.pypi.org) with environment
@@ -310,7 +330,12 @@ environment:
 2. After the first PyPI release lands, bootstrap the
    formula manually — see [`docs/homebrew-bootstrap.md`](homebrew-bootstrap.md).
    From the next release onward the `bump-homebrew` workflow opens PRs
-   automatically.
+   automatically, provided the formula's resource blocks match the locked
+   runtime requirements. When a release changes a runtime pin, the job fails at
+   `check formula resources against the locked runtime` before it opens a PR.
+   Then regenerate the changed resource blocks by hand (section 6 of
+   [`docs/homebrew-bootstrap.md`](homebrew-bootstrap.md)) and open the tap PR
+   yourself.
 
 ### 4.4. Homebrew tap token
 
@@ -324,16 +349,17 @@ fine-grained PAT scoped to the tap repo only:
 2. Resource owner: `thekaveh`. Repository access: **Only select
    repositories** → `homebrew-aws-tui`.
 3. Repository permissions:
-   - **Contents**: Read and write
-   - **Pull requests**: Read and write
+    - **Contents**: Read and write
+    - **Pull requests**: Read and write
 4. In `thekaveh/aws-tui` → Settings → **Secrets and variables**
    → **Actions** → **New repository secret** → name
    `HOMEBREW_TAP_TOKEN`, paste the token.
-5. In the same **Actions** settings page, open **Variables** →
-   **New repository variable** and set `HOMEBREW_TAP_ENABLED` to
-   `true`. Until this variable is enabled, real releases deliberately
-   skip the `bump-homebrew` job instead of failing against an absent or
-   partially configured tap.
+
+Do not set the `HOMEBREW_TAP_ENABLED` repository variable during this setup.
+Until it is `true`, real releases skip the `bump-homebrew` job instead of
+failing against an absent or partially configured tap. Enable it only after the
+tap repo, formula and token bootstrap is complete
+([Homebrew Bootstrap §6](homebrew-bootstrap.md#6-after-bootstrap)).
 
 Token lifespan is the only routine recurring chore — set the
 calendar reminder for the expiry date.
@@ -346,16 +372,24 @@ secret is absent, so the key has to exist before the first documentation
 deploy.
 
 1. Generate a dedicated key pair:
-   `ssh-keygen -t ed25519 -C "aws-tui wiki deploy" -f ./wiki_deploy -N ""`.
+   `ssh-keygen -t ed25519 -C "aws-tui wiki deploy" -f "$HOME/.ssh/aws-tui-wiki-deploy" -N ""`.
+   The path is outside the checkout, so Git cannot commit the private key.
 2. In `thekaveh/aws-tui` → Settings → **Deploy keys** → **Add deploy key**,
-   paste `wiki_deploy.pub` and tick **Allow write access**. The wiki lives in
-   the same repository, so one deploy key covers it.
+   paste `~/.ssh/aws-tui-wiki-deploy.pub` and tick **Allow write access**.
+   The wiki lives in the same repository, so one deploy key covers it.
 3. In Settings → **Secrets and variables** → **Actions**, add
-   `WIKI_DEPLOY_KEY` with the contents of the private `wiki_deploy` file.
-4. Optionally override `WIKI_REMOTE` (defaults to the repository's own
-   `.wiki.git`) and `WIKI_KNOWN_HOSTS` (defaults to the pinned GitHub host
-   key in `scripts/docs/push_wiki.py`).
-5. Delete the local key pair once both halves are stored.
+   `WIKI_DEPLOY_KEY` with the contents of the private
+   `~/.ssh/aws-tui-wiki-deploy` file.
+4. The hosted wiki job writes the `WIKI_DEPLOY_KEY` secret to a file and
+   passes that file to the push. A local
+   `python -m scripts.docs.push_wiki --push` run needs `WIKI_DEPLOY_KEY` set to
+   the path of the private key file, for example
+   `$HOME/.ssh/aws-tui-wiki-deploy`, not its contents. You can also set
+   `WIKI_REMOTE`, which defaults to the repository's own `.wiki.git`. `WIKI_KNOWN_HOSTS` is the path of a
+   known_hosts file; it defaults to the pinned GitHub host key in
+   `scripts/docs/push_wiki.py`.
+5. Delete the local key pair once both halves are stored. If you push the
+   wiki locally, keep the private key file until that push is done.
 
 Verify without publishing anything: `make docs-wiki` renders the surface and
 runs `push_wiki --check`, which performs no network access.
@@ -374,11 +408,14 @@ Semantic Versioning. Pre-1.0 we're explicit:
 
 - **Patch (`X.Y.(Z+1)`, e.g. `0.8.1`)**: bug fixes only, no API changes, no
   feature additions.
-- **Minor (`X.Y+1.0`)**: new features, bug fixes; backward-
-  compatible for users of the canonical `aws-tui` CLI.
-- **Major (`X+1.0.0`)**: breaking changes to the public CLI
+- **Minor (`X.Y+1.0`)**: new features, bug fixes; from 1.0.0 on,
+  backward-compatible for users of the canonical `aws-tui` CLI.
+- **Major (`X+1.0.0`)**: from 1.0.0 on, breaking changes to the public CLI
   surface (renamed bindings, removed services, renamed config
   keys, etc.).
+
+Before 1.0.0, a breaking change bumps the minor version instead and is listed in
+`CHANGELOG.md` with upgrade steps.
 
 The `Development Status` classifier in `pyproject.toml` tracks
 the project maturity, not the version number:

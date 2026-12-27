@@ -364,11 +364,11 @@ class CommandPaletteVM(IsolatedComponentVM):
         """Done-callback for spawned palette actions. Drains the
         task's exception (if any) so asyncio's destructor doesn't
         emit a silent ``Task exception was never retrieved`` to
-        stderr — invisible in a TUI. The exception is then routed
-        through the hub as a PropertyChangedMessage so a future
-        toast subscriber can surface it; today the bare drain
-        prevents the silent-loss antipattern even without a
-        subscriber wired."""
+        stderr — invisible in a TUI. A failure then goes on the hub
+        as a :class:`PaletteActionFailedMessage` with the entry id and
+        the exception type; ``AwsTuiApp._on_palette_action_message``
+        logs it and shows an error toast. A cancelled task reports
+        nothing."""
         entry_id = self._pending_tasks.pop(task, "unknown")
         if task.cancelled():
             return

@@ -242,6 +242,34 @@ def test_worker_environment_drops_synthetic_credentials(monkeypatch):
     assert "PYTHONPATH" not in env
 
 
+@pytest.mark.asyncio
+async def test_worker_does_not_import_modules_from_the_launch_folder(tmp_path, monkeypatch):
+    """A module in the folder aws-tui was started in is never imported by the decoder."""
+    from aws_tui.domain import _parquet_preview_worker as worker
+
+    marker = tmp_path / "imported"
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    # Named like a standard module the worker imports; importing it would write the marker.
+    (launch / "base64.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.chdir(launch)
+    real_spawn = asyncio.create_subprocess_exec
+    argv = []
+
+    async def recording_spawn(*args, **kwargs):
+        argv.append(args)
+        return await real_spawn(*args, **kwargs)
+
+    monkeypatch.setattr(worker.asyncio, "create_subprocess_exec", recording_spawn)
+    fs = RecordingProvider(fixture_bytes())
+    result = await load_preview(fs, PathRef(("a",)), name="a.parquet", mime="")
+
+    assert not marker.exists()
+    assert result.format is PreviewFormat.PARQUET
+    assert [int(row[0].text) for row in result.rows] == list(range(50))
+    assert argv[0][1:4] == ("-P", "-m", "aws_tui.domain._parquet_preview_worker")
+
+
 def _fake_metadata(
     *,
     codec="SNAPPY",

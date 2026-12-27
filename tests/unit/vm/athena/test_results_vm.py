@@ -157,6 +157,64 @@ async def test_results_stop_paging_at_cumulative_row_budget(
 
 
 @pytest.mark.asyncio
+async def test_a_page_that_would_cross_the_row_budget_keeps_rows_and_warns_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Crossing the row ceiling is a scope warning, not a failed load.
+
+    Real Athena reaches this: 1,000-row pages with the header dropped from page
+    one leave 9,999 rows, and the next Load more would cross 10,000. The pager
+    drops that page; the results pane turned it into ERROR "Athena result row
+    safety limit reached" although the loaded rows were still good.
+    """
+    from aws_tui.vm.athena import results_vm
+
+    monkeypatch.setattr(results_vm, "_MAX_RESULT_ROWS", 3, raising=False)
+    client = ResultClient(
+        {
+            ("q-1", None): ResultPage((_ID,), (("a",), ("b",)), "next"),
+            ("q-1", "next"): ResultPage((_ID,), (("c",), ("d",)), "more"),
+        }
+    )
+    vm = make_results_vm(client)
+    await vm.load("q-1")
+    changed: list[str] = []
+    vm.on_property_changed.subscribe(changed.append)
+
+    await vm.load_more()
+
+    assert vm.state is PaneState.IDLE
+    assert vm.error_text is None
+    assert vm.rows == (("a",), ("b",))
+    assert vm.limit_reached
+    assert not vm.has_more
+    assert {"rows", "has_more", "limit_reached"} <= set(changed)
+    destination = make_results_vm(ResultClient({}))
+    await destination.restore_snapshot(vm.export_snapshot())
+    assert destination.rows == vm.rows
+    assert destination.limit_reached
+
+
+@pytest.mark.asyncio
+async def test_a_first_page_over_the_row_budget_is_not_a_failed_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first-page branch treats the ceiling as the load-more branch does."""
+    from aws_tui.vm.athena import results_vm
+
+    monkeypatch.setattr(results_vm, "_MAX_RESULT_ROWS", 1, raising=False)
+    client = ResultClient({("q-1", None): ResultPage((_ID,), (("a",), ("b",)), None)})
+    vm = make_results_vm(client)
+
+    await vm.load("q-1")
+
+    assert vm.state is PaneState.EMPTY
+    assert vm.error_text is None
+    assert vm.rows == ()
+    assert vm.export_snapshot().state is PaneState.EMPTY
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
     [ProviderError("access denied"), RuntimeError("unexpected client failure")],

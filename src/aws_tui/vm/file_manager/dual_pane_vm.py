@@ -249,7 +249,7 @@ class DualPaneVM(IsolatedComponentVM):
         *panes: PaneVM,
         locations: tuple[tuple[FileSystemProvider, PathRef], ...] | None = None,
     ) -> None:
-        """Refresh owned locations; move must preserve newer navigation and selection."""
+        """Refresh owned locations; an operation must preserve newer navigation and selection."""
         tasks = []
         for index, pane in enumerate(panes):
             if locations is None:
@@ -382,23 +382,29 @@ class DualPaneVM(IsolatedComponentVM):
             interrupted = True
             raise
         finally:
-            await self.transfer_runtime.settle_batch(
-                [(tid, entry.entry.size) for entry, tid in transfer_ids],
-                consumed,
-                interrupted=interrupted,
-            )
-            # Refresh the destination pane INSIDE the finally so
-            # the user sees the partial result even when the loop
-            # raised mid-batch. Files 1..K-1 are physically present
-            # on disk; without this the pane would still show the
-            # pre-batch listing and a retry with
-            # ``on_conflict=OVERWRITE`` would silently clobber, or
-            # ERROR would hit EEXIST on the partial set.
-            #
-            # The owned task survives outer-worker cancellation, while
-            # normal callers do not return before the pane reflects the
-            # completed copy.
-            await self._refresh_after_operation(dst_pane)
+            try:
+                await self.transfer_runtime.settle_batch(
+                    [(tid, entry.entry.size) for entry, tid in transfer_ids],
+                    consumed,
+                    interrupted=interrupted,
+                )
+            finally:
+                # Refresh the destination pane INSIDE the finally so
+                # the user sees the partial result even when the loop
+                # raised mid-batch, or the history settlement failed.
+                # Files 1..K-1 are physically present on disk; without
+                # this the pane would still show the pre-batch listing
+                # and a retry with ``on_conflict=OVERWRITE`` would
+                # silently clobber, or ERROR would hit EEXIST on the
+                # partial set.
+                #
+                # The owned task survives outer-worker cancellation, while
+                # normal callers do not return before the pane reflects the
+                # completed copy. It refreshes only the folder the copy wrote
+                # to, as move does, so a pane that moved on keeps its rows.
+                await self._refresh_after_operation(
+                    dst_pane, locations=((destination_provider, dst_base),)
+                )
 
     async def move_across(
         self,
@@ -530,7 +536,9 @@ class DualPaneVM(IsolatedComponentVM):
                     interrupted=interrupted,
                 )
             finally:
-                refresh_task = asyncio.create_task(self._refresh_after_operation(pane))
+                refresh_task = asyncio.create_task(
+                    self._refresh_after_operation(pane, locations=((provider, base),))
+                )
                 cancellation: asyncio.CancelledError | None = None
                 while not refresh_task.done():
                     try:

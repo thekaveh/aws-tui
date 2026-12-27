@@ -141,6 +141,8 @@ async def _open_file(app, pilot):
             app._dual_pane() is not None
             and app._dual_pane().focused_pane.selected_entry is not None
             and not app._dual_pane().focused_pane.selected_entry.is_parent_link
+            # The action does nothing until its own pane guard admits the focused pane.
+            and app._ready_file_action_pane() is not None
         ),
         what="file cursor ready",
     )

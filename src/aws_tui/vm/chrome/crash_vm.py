@@ -48,8 +48,8 @@ class CrashChoice(StrEnum):
 #: version named a parallel vocabulary (``pane.cursor_up``, ``quick_look.open``,
 #: ``theme.switch``, …) that the app never records, so only two entries ever
 #: matched and ``can_continue`` was False after essentially every read-only
-#: action. ``test_safe_continue_actions_are_recorded_ids`` pins the two lists
-#: together.
+#: action. ``test_safe_continue_actions_are_ids_the_app_actually_records`` pins
+#: the two lists together.
 #:
 #: Deliberately EXCLUDED because they mutate state or end the session:
 #: ``pane.copy``, ``pane.delete``, ``athena.execute``, ``athena.cancel``,

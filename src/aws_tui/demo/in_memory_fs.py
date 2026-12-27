@@ -2,8 +2,7 @@
 
 Lives in ``src/aws_tui/demo/`` so it's reachable from both demo mode
 (``AwsTuiApp`` consumes it when ``AWS_TUI_DEMO=1``) AND the
-test suite (via a re-export shim at
-``tests/unit/domain/_in_memory_fs.py``).
+test suite, which imports it from ``aws_tui.demo.in_memory_fs``.
 
 Conforms to :class:`aws_tui.domain.filesystem.FileSystemProvider`.
 Async methods sleep ~50 ms at entry to surface the UI's loading
@@ -156,7 +155,8 @@ class InMemoryFS:
         self._tree[path] = None
         self._touch(path)
 
-    async def claim_directory(self, path: PathRef) -> str:
+    async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
+        # The demo tree has no permissions, so ``private`` changes nothing.
         await asyncio.sleep(_DEMO_LATENCY_SEC)
         if path.is_root or path in self._tree:
             raise ConflictError(path.as_posix())

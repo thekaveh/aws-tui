@@ -32,6 +32,21 @@ class WorkspaceOpenRequest:
     bookmark: Bookmark | None = None
 
 
+class _WorkspaceNameInput(Input):
+    """Name field whose Up and Down move the workspace highlight.
+
+    The App's priority Up/Down reach a focused field in a dialog as
+    ``action_cursor_up`` / ``action_cursor_down``. A plain ``Input`` has
+    neither, so the keys did nothing while the dialog opened on this field.
+    """
+
+    def action_cursor_up(self) -> None:
+        self.screen.query_one("#workspace-list", OptionList).action_cursor_up()
+
+    def action_cursor_down(self) -> None:
+        self.screen.query_one("#workspace-list", OptionList).action_cursor_down()
+
+
 class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenRequest | None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "close", show=False),
@@ -79,7 +94,7 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
             yield Static("Workspaces and bookmarks", id="workspace-title", markup=False)
             yield Static("Loading workspace library…", id="workspace-status", markup=False)
             yield OptionList(id="workspace-list")
-            name = Input(
+            name = _WorkspaceNameInput(
                 placeholder="Name for Save, Rename or Add bookmark",
                 id="workspace-name",
                 max_length=80,
@@ -156,6 +171,10 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
             )
             if self.vm.read_only and identity in {"save", "rename", "delete", "bookmark"}:
                 disabled = True
+            if disabled and identity != "close" and self.focused is button:
+                # Otherwise Textual moves focus to Close, and the next Enter
+                # closes the dialog and cancels the pending write.
+                self.query_one(Input).focus()
             button.disabled = disabled if identity != "close" else False
             button.can_focus = not button.disabled
         status = self._feedback or self.vm.error_text
@@ -261,6 +280,14 @@ class WorkspaceLibraryModal(DeferredWorkerMixin, ModalScreen[WorkspaceOpenReques
             if changed:
                 # Name what happened; a Delete or Rename used to report "Saved.".
                 self._feedback = {"delete": "Deleted.", "rename": "Renamed."}.get(action, "Saved.")
+                if self.vm.error_text:
+                    # The write was published, but its check or the re-read
+                    # failed, so the list below may be stale. The toast that
+                    # also says so sits behind this dialog.
+                    self._feedback += (
+                        " Library state could not be confirmed. Refresh to check.\n"
+                        + self.vm.error_text
+                    )
             elif action != "refresh" and self.vm.error_text:
                 # A refused write (busy or read-only) explains itself here.
                 self._feedback = self.vm.error_text

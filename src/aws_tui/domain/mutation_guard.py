@@ -61,6 +61,7 @@ class GuardedRemote:
         "list",
         "list_for_browse",
         "stat",
+        "posix_file_mode",
         "read_stream",
         "verify_directory",
         "storage_identity",

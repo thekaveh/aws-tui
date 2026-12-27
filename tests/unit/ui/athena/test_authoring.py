@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
-import importlib.util
+import inspect
 import threading
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,7 @@ from textual.widgets import Button, Input, OptionList, Static, TextArea
 
 from aws_tui.domain.sql_authoring import format_sql
 from aws_tui.infra.sql_snippet_store import SqlSnippetStore
+from aws_tui.ui.widgets.athena import query_view
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.ui.widgets.athena.query_view import AthenaQueryView
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
@@ -25,9 +27,6 @@ from tests.unit.vm.athena.test_page_vm import _accept_sql_replacement, make_page
 
 @asynccontextmanager
 async def mounted(tmp_path):
-    assert importlib.util.find_spec("aws_tui.ui.widgets.athena.authoring_dialogs") is not None, (
-        "SQL authoring controls are missing"
-    )
     fake = client()
     vm = make_page_vm(fake, sql_snippets=SqlSnippetStore(path=tmp_path / "snippets.json"))
     await vm.setup()
@@ -498,3 +497,54 @@ async def test_stale_format_feedback_does_not_hide_a_later_rejection(tmp_path):
             lambda: "INVALID QUERY" in str(status.render()), what="status shows the rejection"
         )
         no_starts(fake)
+
+
+def test_the_query_view_imports_textual_editor_types_from_the_public_api():
+    """It imported them from private Textual modules, which a Textual upgrade can move."""
+    tree = ast.parse(inspect.getsource(query_view))
+    private = [
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and node.module.split(".")[0] == "textual"
+        and any(part.startswith("_") for part in node.module.split("."))
+    ]
+
+    assert private == []
+
+
+async def test_sql_choice_labels_show_control_sequences_as_escapes():
+    """A column or snippet name reached the terminal as written in the SQL choice list.
+
+    ESC and an 8-bit CSI could write a hyperlink or colour the screen, and a line
+    feed split one choice over two lines. Choosing still returns the identity.
+    """
+    from textual.app import App
+
+    from aws_tui.ui.widgets.athena.authoring_dialogs import SqlChoiceModal
+    from tests.helpers import (
+        DATA_CONTROL_SEQUENCES,
+        DATA_CONTROL_SEQUENCES_SHOWN,
+        assert_no_data_control_sequences,
+        terminal_frame,
+    )
+
+    app: App[None] = App()
+    async with app.run_test(size=(100, 30)) as pilot:
+        chosen: list[str | None] = []
+        modal = SqlChoiceModal(
+            "Insert column", (("column-1", f"{DATA_CONTROL_SEQUENCES}\nforged choice"),)
+        )
+        app.push_screen(modal, callback=chosen.append)
+        await wait_until(lambda: modal.is_mounted, what="choice dialog mounted")
+        options = modal.query_one(OptionList)
+        await wait_until(lambda: app.focused is options, what="choice list focused")
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert (
+            str(options.get_option_at_index(0).prompt)
+            == f"{DATA_CONTROL_SEQUENCES_SHOWN}\\nforged choice"
+        )
+        await pilot.press("enter")
+        await wait_until(lambda: chosen == ["column-1"], what="choice returned by identity")

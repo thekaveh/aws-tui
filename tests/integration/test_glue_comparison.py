@@ -6,6 +6,8 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from botocore.exceptions import ClientError
+from textual import events
 from textual.widgets import Input, Static, TextArea
 
 from aws_tui.app import AwsTuiApp
@@ -14,7 +16,13 @@ from aws_tui.infra.clipboard import InMemoryClipboard
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.glue.page import GluePage
 from aws_tui.ui.widgets.modal_button import ModalButton
-from tests.helpers import drain_workers, wait_until
+from tests.helpers import (
+    EVENT_TIMEOUT_SECONDS,
+    drain_workers,
+    focus_and_settle,
+    wait_for_queued_callbacks,
+    wait_until,
+)
 from tests.integration.test_glue_page import open_service
 
 NOW = datetime(2026, 10, 6, 12, 30, tzinfo=UTC)
@@ -31,6 +39,7 @@ class RecordingSession:
         self.database_name = "analytics"
         self.forbidden = []
         self.fail = False
+        self.page_fail = False
         self.gate = None
         self.started = asyncio.Event()
         self.cancelled = asyncio.Event()
@@ -60,8 +69,13 @@ class RecordingSDK:
             (self.session.epoch, self.source.name, self.source.region, operation, kwargs)
         )
 
+    def fail_next_page(self, code, operation, kwargs):
+        if self.session.page_fail and "NextToken" in kwargs:
+            raise ClientError({"Error": {"Code": code, "Message": "page"}}, operation)
+
     async def get_databases(self, **kwargs):
         self.record("get_databases", kwargs)
+        self.fail_next_page("RequestTimeout", "GetDatabases", kwargs)
         return {
             "DatabaseList": [{"Name": self.session.database_name}],
             "NextToken": "d2" if "NextToken" not in kwargs else None,
@@ -69,6 +83,7 @@ class RecordingSDK:
 
     async def get_tables(self, **kwargs):
         self.record("get_tables", kwargs)
+        self.fail_next_page("AccessDeniedException", "GetTables", kwargs)
         return {
             "TableList": [{"Name": self.session.table_name}],
             "NextToken": "t2" if "NextToken" not in kwargs else None,
@@ -169,6 +184,23 @@ async def open_comparison(app, ctx, session, pilot, *, pin_ready=False):
 
 def button(screen, name):
     return next(b for b in screen.query(ModalButton) if b.button_id == name)
+
+
+def control(screen, name):
+    """A dialog control by name: a ModalButton's button_id, else a widget id."""
+    for widget in screen.query(ModalButton):
+        if widget.button_id == name:
+            return widget
+    return screen.query_one(f"#{name}")
+
+
+async def settle_focus_events(screen, *widgets):
+    """Return after each widget's focus event has climbed its ancestors to the dialog."""
+    for widget in widgets:
+        for node in widget.ancestors_with_self:
+            await wait_for_queued_callbacks(node)
+            if node is screen:
+                break
 
 
 async def press_button(screen, pilot, name):
@@ -391,6 +423,28 @@ async def test_more_buttons_partial_error_and_independent_refresh(tmp_path, monk
 
 
 @pytest.mark.asyncio
+async def test_the_header_shows_the_fetch_error_and_each_failed_listing_page(tmp_path, monkeypatch):
+    """A failed More page replaced the failed fetch's error in the header."""
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, _ = await open_comparison(app, ctx, session, pilot)
+        await pick(screen, pilot, "left", "database")
+        session.fail = True
+        await pick(screen, pilot, "left", "table")
+        fetch_error = screen.vm.side("left").error_text
+        assert fetch_error is not None
+        session.page_fail = True
+        await press_button(screen, pilot, "left-databases")
+        await press_button(screen, pilot, "left-tables")
+
+        header = screen.query_one("#left-header", TextArea).text.splitlines()
+        assert header[3:] == [fetch_error, "Glue service unavailable", "Glue access denied"]
+        body = screen.query_one("#comparison-body", TextArea).text
+        assert "Left: Glue service unavailable\nLeft: Glue access denied" in body
+        assert f"Left: {fetch_error}" in body
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("side", ["left", "right"])
 async def test_partial_metadata_positions_match_completed_comparison(side, tmp_path, monkeypatch):
     get_table = RecordingSDK.get_table
@@ -583,6 +637,37 @@ async def test_long_literal_references_scroll_without_hiding_timestamps(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_enter_in_the_region_field_applies_that_sides_region(tmp_path, monkeypatch):
+    """Enter in a region field does what Apply region does. The dialog had no
+    Enter route for its text field, so the key did nothing."""
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, page, _ = await open_comparison(app, ctx, session, pilot)
+        source = page.vm.source
+        await pick(screen, pilot, "left", "database")
+        assert screen.vm.side("left").selected_database.database_name == "analytics"
+        right_region = screen.vm.side("right").region
+        field = screen.query_one("#left-region", Input)
+        await focus_and_settle(field)
+        await pilot.press("home", "shift+end", "backspace")
+        await pilot.press(*"us-west-2")
+        await wait_until(lambda: field.value == "us-west-2", what="the typed region")
+        assert screen.vm.side("left").region != "us-west-2"
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: screen.vm.side("left").region == "us-west-2",
+            what="Enter in the region field to apply the left region",
+        )
+        await drain_workers(app)
+
+        assert screen.vm.side("left").selected_database is None
+        assert screen.vm.side("right").region == right_region
+        assert page.vm.source is source
+        assert app.screen is screen
+
+
+@pytest.mark.asyncio
 async def test_space_commits_and_arrow_keys_edit_region_without_page_navigation(
     tmp_path, monkeypatch
 ):
@@ -611,3 +696,84 @@ async def test_space_commits_and_arrow_keys_edit_region_without_page_navigation(
         assert screen.vm.side("left").region == "us-west-2"
         assert screen.vm.side("left").selected_database is None
         assert page.vm.source is source
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mechanism", "expected"),
+    [
+        ("fixture-helper", "Summary not copied to the system clipboard: the helper failed."),
+        ("none", "Summary sent via OSC 52 only; your terminal may ignore it."),
+    ],
+    ids=["helper-failed", "terminal-only"],
+)
+async def test_copy_outcome_shows_in_the_dialog_and_survives_a_redraw(
+    mechanism, expected, tmp_path, monkeypatch
+):
+    """The outcome toast is on the base screen, under this dialog, so the dialog says it itself."""
+    clipboard = InMemoryClipboard(ok=False, mechanism=mechanism, error_type="OSError")
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch, clipboard=clipboard)
+
+    def dialog_lines(screen):
+        return [str(widget.render()) for widget in screen.query(Static)]
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, _ = await open_comparison(app, ctx, session, pilot, pin_ready=True)
+        await press_button(screen, pilot, "left-pin")
+        await press_button(screen, pilot, "right-pin")
+        await wait_until(lambda: not button(screen, "copy").disabled, what="summary ready")
+        await pilot.press("ctrl+c")
+        await wait_until(lambda: expected in dialog_lines(screen), what="dialog copy outcome")
+        assert clipboard.last == screen.vm.summary_text()
+        assert app.screen is screen
+        await pilot.press("ctrl+d")
+        await wait_until(lambda: screen.vm.differences_only, what="differences only on")
+        assert expected in dialog_lines(screen)
+        assert NAME not in expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "keys", "passed", "end", "side"),
+    [
+        ("left-refresh", ("tab", "tab"), "left-pin", "right-source", "right"),
+        ("left-refresh", ("tab", "ctrl+2"), "left-pin", "right-source", "right"),
+        ("differences", ("shift+tab", "ctrl+1"), "right-pin", "left-source", "left"),
+    ],
+    ids=["tab-tab", "tab-ctrl+2", "shift+tab-ctrl+1"],
+)
+async def test_keys_queued_back_to_back_refresh_the_side_that_has_focus(
+    start, keys, passed, end, side, tmp_path, monkeypatch
+):
+    """Each control's focus event reaches the dialog late, through one queue per
+    ancestor. With two keys queued together, the event for the control that focus
+    passed through, one level deeper, arrived after focus was on the other side,
+    so Ctrl+R refreshed the wrong side."""
+    app, ctx, session, _, _, _ = make_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, _ = await open_comparison(app, ctx, session, pilot, pin_ready=True)
+        refreshed = []
+        refresh = screen.vm.refresh
+
+        def spy(refreshed_side):
+            refreshed.append(refreshed_side)
+            return refresh(refreshed_side)
+
+        monkeypatch.setattr(screen.vm, "refresh", spy)
+        first, through, last = (control(screen, name) for name in (start, passed, end))
+        await focus_and_settle(first, require_focusable=True)
+        await settle_focus_events(screen, first)
+        # Queue every key before the app handles any of them, as fast typing does.
+        for key in keys:
+            app.post_message(events.Key(key, None))
+        await wait_until(lambda: app.focused is last, what=f"focus on {end}")
+        # The side is right for a moment before a stale focus event arrives, so
+        # wait until the keys, then each control's focus events, reach the dialog.
+        await asyncio.wait_for(app.wait_for_refresh(), timeout=EVENT_TIMEOUT_SECONDS)
+        await settle_focus_events(screen, through, last)
+
+        assert app.focused is last
+        await pilot.press("ctrl+r")
+        await wait_until(lambda: refreshed, what="Ctrl+R to refresh a side")
+        await drain_workers(app)
+        assert refreshed == [side]

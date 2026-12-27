@@ -15,6 +15,7 @@ from mkdocs.config import load_config
 from scripts.docs.build_docs import build
 from scripts.docs.links import find_links, is_forbidden
 from scripts.docs.manifest import Manifest, load_manifest
+from scripts.docs.opener import opening_drift
 
 # Docs deliberately kept in-repo only (never published/flagged).
 INTERNAL_DOCS: frozenset[str] = frozenset({"docs/recording-todo.md"})
@@ -606,6 +607,7 @@ def check(repo_root: str | Path, generated_root: str | Path) -> int:
     findings += check_assets(generated_root)
     findings += check_numbering(manifest, repo_root)
     findings += check_titles(manifest, repo_root)
+    findings += [Finding("error", message) for message in opening_drift(repo_root)]
     findings += check_section_references(manifest, repo_root)
     findings += check_local_anchors(repo_root)
     for f in findings:

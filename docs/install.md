@@ -7,6 +7,9 @@ from its Git repository.
 ## 1. Run from a checkout with uv
 
 Install `uv` 0.13.4 or newer, a supported Python version and Git first.
+The [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+lists the installers. To update an older `uv`, run `uv self update` for the
+standalone installer, or use the package manager that installed it.
 Git must be available on `PATH`. From a new checkout:
 
 ```bash
@@ -36,7 +39,7 @@ DuckDB extra adds the larger engine needed for one feature:
 
 | Extra | Installs | Enables |
 | --- | --- | --- |
-| `duckdb` | `duckdb>=1.3,<2` (~14 MB per platform) | The Glue Iceberg **Peek** tab, which previews table rows by reading S3 directly |
+| `duckdb` | `duckdb>=1.3,<2` (a 13–22 MB download, depending on the platform; about 46 MB installed) | The Glue Iceberg **Peek** tab, which previews table rows by reading S3 directly |
 
 From the checkout root:
 
@@ -73,7 +76,8 @@ Populate the cache on a connected machine, or install the extensions for the sam
 ## 3. Standalone application install
 
 Use this option for a separate `aws-tui` command without running from a checkout.
-Install `uv` 0.13.4 or newer, or `pipx`, a supported Python version and Git first.
+Install `uv` 0.13.4 or newer ([section 1](#1-run-from-a-checkout-with-uv) says how), or `pipx`, a
+supported Python version and Git first.
 Git must be available on `PATH` for these repository URLs. Choose one installer:
 
 ```bash
@@ -112,8 +116,8 @@ aws-tui --demo
 
 A **DEMO MODE** indicator identifies the session.
 
-Demo S3 objects list and download at their declared sizes, so copying a seeded object to your
-disk writes its full size, up to 14 MB for the largest. Use a local folder with room for it.
+Demo S3 objects list and download at their declared sizes. Copying a seeded object to your disk
+therefore writes its full size, up to 14 MB for the largest. Use a local folder with room for it.
 
 ## 5. Release channels
 

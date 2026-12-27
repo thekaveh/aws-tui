@@ -20,6 +20,8 @@ from aws_tui.domain.athena import (
     AthenaCatalogSummary,
     AthenaWorkgroupDetail,
     AthenaWorkgroupSummary,
+    ResultArtifactChangedError,
+    ResultArtifactLimitError,
     ResultConfigurationRequiredError,
 )
 from aws_tui.domain.data_catalog import (
@@ -602,14 +604,6 @@ class InMemoryAthena:
             [await self.get_query_execution(execution_id) for execution_id in execution_ids]
         )
 
-    async def get_query_runtime_statistics(
-        self,
-        execution_id: str,
-    ) -> QueryStatistics:
-        self._record("get_query_runtime_statistics", execution_id)
-        detail = await self._query_execution_without_record(execution_id)
-        return detail.statistics
-
     async def start_query(
         self,
         sql: str,
@@ -779,22 +773,26 @@ class InMemoryAthena:
             raise ValidationError("Original demo CSV is unavailable or export settings changed")
         path = PathRef((location.bucket, *location.path.removeprefix("/").split("/")))
         entry = await self._result_store.stat(path)
-        if entry.size is None or entry.size > max_bytes:
-            raise ValidationError("Original demo result exceeds export limits")
+        if entry.size is None:
+            raise ValidationError("Original demo result metadata is invalid")
+        if entry.size > max_bytes:
+            raise ResultArtifactLimitError()
         source = await self._result_store.read_stream(path, chunk_size=chunk_bytes)
         received = 0
         try:
             async for chunk in source:
                 received += len(chunk)
-                if received > max_bytes or received > entry.size:
-                    raise ValidationError("Original demo result exceeds export limits")
+                if received > max_bytes:
+                    raise ResultArtifactLimitError()
+                if received > entry.size:
+                    raise ResultArtifactChangedError()
                 yield chunk
         finally:
             close = getattr(source, "aclose", None)
             if close is not None:
                 await close()
         if received != entry.size:
-            raise ValidationError("Original demo result is incomplete")
+            raise ResultArtifactChangedError()
 
     async def list_named_queries_page(
         self,
@@ -875,16 +873,6 @@ class InMemoryAthena:
             return self.prepared_statements[(workgroup, name)]
         except KeyError:
             raise NotFoundError("Athena prepared statement not found") from None
-
-    async def _query_execution_without_record(
-        self,
-        execution_id: str,
-    ) -> QueryExecutionDetail:
-        self._raise_if_denied()
-        try:
-            return self.query_executions[execution_id]
-        except KeyError:
-            raise NotFoundError("Athena query execution not found") from None
 
     async def _publish_result_object(self, detail: QueryExecutionDetail) -> None:
         execution_id = detail.summary.ref.execution_id

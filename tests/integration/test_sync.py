@@ -5,7 +5,7 @@ from html import unescape
 
 import pytest
 from textual.events import Paste
-from textual.widgets import DataTable, Input, Select, TextArea
+from textual.widgets import DataTable, Input, Select, Static, TextArea
 
 from aws_tui.app import AwsTuiApp
 from aws_tui.domain.filesystem import PathRef, ProviderError
@@ -13,7 +13,16 @@ from aws_tui.domain.sync_plan import SyncComparison
 from aws_tui.ui.widgets.confirm_modal import ConfirmModal
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.sync import SyncModal
-from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 from tests.integration.test_recursive_upload import button, select_folder
 from tests.s3_versions_support import ReadGate
 from tests.unit.vm.file_manager.test_sync_vm import SyncFS
@@ -234,6 +243,72 @@ async def test_review_uses_exact_configured_provider_mapping(app_context_factory
                 modal.query_one(DataTable).get_row(row.source.as_posix())[1].plain
                 == row.location[1]
             )
+
+
+async def test_reviewed_keys_with_control_sequences_show_them_as_escapes(app_context_factory):
+    """ESC and 8-bit CSI in a destination key reached the terminal in the review table.
+
+    Space rewrites the cells of the row it toggles, so the escape has to hold there too.
+    """
+    app, fs, _ = await setup(app_context_factory)
+    fs.upload_location = lambda path: (
+        "fixed",
+        f"{DATA_CONTROL_SEQUENCES}/" + "/".join(path.segments),
+    )
+
+    def painted(table: DataTable) -> str:
+        return "".join(
+            segment.text for y in range(table.size.height) for segment in table.render_line(y)
+        )
+
+    def assert_keys_escaped(table: DataTable) -> None:
+        assert_no_data_control_sequences(painted(table))
+        # The key column is narrower than the escaped key.
+        assert DATA_CONTROL_SEQUENCES_SHOWN[:20] in painted(table)
+        for key in table.rows:
+            assert table.get_row(key)[1].plain.startswith(DATA_CONTROL_SEQUENCES_SHOWN)
+
+    async with app.run_test(size=(160, 40)) as pilot:
+        await select_folder(app, pilot)
+        modal = await open_review(app, pilot)
+        table = modal.query_one(DataTable)
+        await wait_until(lambda: "1.txt" in painted(table), what="review rows painted")
+        assert_keys_escaped(table)
+
+        await focus_and_settle(table)
+        await pilot.press("space")
+        await wait_until(lambda: "[ ] " in painted(table), what="omitted row repainted")
+        assert_keys_escaped(table)
+
+
+async def test_planning_error_with_control_sequences_shows_them_as_escapes(app_context_factory):
+    """ESC and 8-bit CSI in a comparison error reached the terminal in the review status.
+
+    A comparison error can name a local entry or a destination key, and a local
+    name can hold a line feed, so the error shows its line feed as an escape
+    and cannot draw a forged status line.
+    """
+    app, fs, _ = await setup(app_context_factory)
+
+    async def refuse(_path):
+        # A provider error only marks its row; any other error ends the comparison.
+        raise RuntimeError(f"Destination check failed at {DATA_CONTROL_SEQUENCES}\nsecond line")
+
+    fs.inspect_upload_destination = refuse
+    async with app.run_test(size=(160, 40)) as pilot:
+        await select_folder(app, pilot)
+        await pilot.press("ctrl+k", *"Sync folder to S3", "enter")
+        await wait_until(lambda: isinstance(app.screen, SyncModal), what="sync review")
+        status = app.screen.query_one(".upload-status", Static)
+        await wait_until(
+            lambda: "second line" in str(status.render()), what="comparison error shown"
+        )
+        frame = terminal_frame(app)
+
+        assert_no_data_control_sequences(frame)
+        shown = str(status.render())
+        assert shown.endswith(f"{DATA_CONTROL_SEQUENCES_SHOWN}\\nsecond line")
+        assert "\n" not in shown, "the error drew a second status line"
 
 
 async def test_cost_notice_is_painted_before_default_payload_comparison(app_context_factory):

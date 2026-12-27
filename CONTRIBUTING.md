@@ -1,6 +1,6 @@
 # Contributing to aws-tui
 
-Thanks for your interest. aws-tui is pre-release; the API and config schema may change before v1.0.
+Thanks for your interest. aws-tui is pre-release; the API and config schema may change before v1.0. Before 1.0.0, a breaking change bumps the minor version and is listed in `CHANGELOG.md` with upgrade steps, as [docs/RELEASING.md](docs/RELEASING.md) section 5 states.
 
 ## 1. Quickstart
 
@@ -16,15 +16,20 @@ cd aws-tui
 uv run pytest                    # default non-Docker suite
 uv run pytest tests/unit         # unit-only fast path
 uv run pytest tests/unit tests/integration --cov=aws_tui --cov-report=term-missing
-./scripts/dev.sh                 # launch with Textual dev tools (live-reload .tcss)
+./scripts/dev.sh                 # launch with Textual dev tools (devtools console; restart to pick up .tcss edits)
 ```
 
 ## 2. Layout
 
-This repo follows a strict layer architecture; see [docs/architecture.md](docs/architecture.md):
+This repo follows a strict layer architecture. Each arrow points from a layer to the
+layers that it may import; see [docs/architecture.md](docs/architecture.md):
 
 ```
-View (Textual)  →  ViewModel (VMx)  →  Service plugins  →  Domain ops  →  Infrastructure
+View (Textual)   →  ViewModel (VMx), Domain ops, Infrastructure
+                    (not aws_session, connection_resolver or composition)
+ViewModel (VMx)  →  Domain ops, Infrastructure
+Domain ops       →  Infrastructure
+Service plugins  →  ViewModel (VMx), Domain ops, Infrastructure
 ```
 
 `scripts/check-layers.sh` parses imports with `ast`, resolves relative imports, and rejects any forbidden edge.
@@ -44,16 +49,34 @@ The docs tooling lives in its own dependency group:
 ```
 uv sync --group docs      # MkDocs Material, cairosvg + fontTools (diagrams), PyYAML
 make docs-check           # documentation drift and strict build
-uv run --group docs pytest tests/docs
+make docs-test            # documentation tests, including the cairo raster tests
 ```
 
+The diagram and hero renders also need the native Cairo library, which `uv sync`
+does not install. Install it with `brew install cairo` on macOS or
+`sudo apt-get install libcairo2` on Debian/Ubuntu. The Pages workflow installs
+it the same way. Without it, `make docs-check` stops with an `OSError` from
+cairosvg, and `make docs-test` skips the cairo raster tests instead of running them.
+
 `make docs-check` verifies self-containment (no surface links to another
-surface or to GitHub source views), hierarchical heading numbering, manifest
-completeness, and that the committed generated artifacts match a fresh render.
+surface or to GitHub source views) and hierarchical heading numbering. It also
+verifies manifest completeness and that the committed generated artifacts match
+a fresh render.
 Run it locally before submitting documentation changes.
 
-`./scripts/bootstrap.sh` syncs `--all-groups`, so a bootstrapped checkout can
-run everything. If you sync the `dev` group alone, `uv run pytest` still
+The project opening (the block at the top of the README and of `docs/index.md`,
+which also feeds the site landing page and the wiki Home) comes from
+`docs/opener.yaml`. Edit that file, run `make docs-opening` to stamp the pages,
+and keep the summary at 100–150 words in two paragraphs of 75 words or fewer.
+`make docs-check` fails while a page differs from the file.
+
+Run the documentation tests with `make docs-test`. On macOS, `uv run` drops
+`DYLD_FALLBACK_LIBRARY_PATH`, so `uv run pytest tests/docs` skips the cairo
+raster tests. `make docs-test` sets the library path the same way as
+`make docs-check`.
+
+`./scripts/bootstrap.sh` syncs `--all-groups`, so a bootstrapped checkout has
+every development dependency group; the optional DuckDB extra for Iceberg Peek needs `uv sync --locked --all-groups --extra duckdb` (bootstrap removes it again), and the docs checks also need Cairo (above). If you sync the `dev` group alone, `uv run pytest` still
 collects `tests/docs` — which imports `markdown` and `Pillow` — and those
 surface as collection errors rather than skips.
 
@@ -64,7 +87,7 @@ site and wiki from the same reviewed source commit:
 
 ```bash
 make docs-check
-uv run --group docs pytest tests/docs
+make docs-test
 ```
 
 After publication is authorized, publish the generated wiki through its Git remote.
@@ -78,9 +101,14 @@ Current generated paths are overwritten. Keep handwritten content at separate pa
 Record the reviewed source and wiki commit IDs with the publication result.
 
 GitHub Pages requires a GitHub-managed deployment workflow, even when the site
-was built locally. An Actions-based publishing source cannot accept a local
+was built locally. This repository's workflow is `.github/workflows/pages.yml`.
+It runs on a manual dispatch from `main`, deploys the site and pushes the wiki.
+Its wiki job needs the deploy key in [docs/RELEASING.md](docs/RELEASING.md) section 4.5.
+An Actions-based publishing source cannot accept a local
 upload without that deployment. See the
 [GitHub Pages publishing-source documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+Dispatching `pages.yml` needs Actions enabled first and disabled again afterwards.
+Follow the routine in [docs/RELEASING.md](docs/RELEASING.md) section 1.
 
 For local-only builds, an explicitly authorized alternative is branch
 publication. Commit the verified `site/` contents and a `.nojekyll` file to a
@@ -88,11 +116,13 @@ dedicated `gh-pages` branch. Configure Pages to publish that branch's root.
 This still runs GitHub's managed deployment; it does not run project tests.
 Obtain authorization for that exception and the publishing-source change first.
 Push the reviewed publication branch before selecting it in Pages settings.
+Warning: selecting that branch replaces `pages.yml` as the Pages source, so
+`pages.yml` no longer deploys the site.
 
 After publication, check the public entry, task links and assets against the
 reviewed sources. Record the canonical revision, website address and wiki
 revision. A local build does not establish that the public documentation is
-current. Keep the issue open if publication remains blocked.
+current.
 
 ## 4. Commits
 
@@ -110,6 +140,11 @@ Scopes follow the layer names (`infra`, `domain`, `vm`, `services`, `ui`, `app`,
 - Branch feature, fix, and maintenance work from `develop`. Reserve `main`
   for release-promotion PRs from `develop`. Open the PR early; mark draft
   until ready.
+- Dependabot security-update PRs always target `main`, because the
+  `target-branch` key in `.github/dependabot.yml` applies only to version
+  updates. Close one without merging it, then carry the same dependency change
+  to `develop` in a PR from a branch made from `develop`, as for any other
+  change. Link the closed PR from the new one.
 - Verification runs locally. Run applicable tests, `uv run pre-commit run --all-files`,
   and `make docs-check` before merging. Validate package changes with
   `uv build --no-build-isolation`, `uv run python -m scripts.check_dist dist/`,

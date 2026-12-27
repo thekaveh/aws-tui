@@ -73,6 +73,17 @@ class QueryOptionsModal(_SqlPrompt):
                 return
             node = node.parent
 
+    # The app's priority Enter binding reaches a modal only through this hook,
+    # so without it Enter in the age field or on the switch did nothing.
+    def action_commit_focused(self) -> None:
+        focused = self.focused
+        if isinstance(focused, ModalButton):
+            focused.press()
+        elif isinstance(focused, Switch):
+            focused.toggle()
+        else:
+            self._apply()
+
     def _apply(self) -> None:
         error = self.query_one("#athena-reuse-error", Static)
         if not self._current() or self._invalidated:

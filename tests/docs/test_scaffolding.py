@@ -3,11 +3,15 @@
 import ast
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
+import botocore.session
 import pytest
 import yaml
+from botocore import xform_name
+from botocore.validate import validate_parameters
 
 from aws_tui.domain.sql_policy import QueryRejectedError, ReadOnlySqlPolicy
 from aws_tui.ui.widgets.glue.iceberg_view import _VIEW_LABELS as _ICEBERG_TAB_LABELS
@@ -24,7 +28,6 @@ ATHENA_BOTO_OPERATIONS = (
     "list_query_executions",
     "get_query_execution",
     "batch_get_query_execution",
-    "get_query_runtime_statistics",
     "start_query_execution",
     "stop_query_execution",
     "get_query_results",
@@ -141,8 +144,96 @@ jq() { echo UNEXPECTED_MERGE; return 0; }
     assert not (tmp_path / "merged-lifecycle.json").exists()
 
 
-def test_scripts_docs_package_imports():
-    import scripts.docs  # noqa: F401
+@pytest.mark.skipif(shutil.which("jq") is None, reason="The lifecycle recipe merges with jq")
+def test_lifecycle_recipe_puts_only_rules_and_keeps_the_minimum_object_size(
+    tmp_path: Path,
+) -> None:
+    """The get output carries ``TransitionDefaultMinimumObjectSize`` next to ``Rules``.
+
+    That value comes from a response header. The put document accepts only
+    ``Rules``, so the recipe must leave the key out of the document and send
+    it back as its own option: dropping it would reset a
+    ``varies_by_storage_class`` bucket to the default.
+    """
+    section = _read("docs/connections.md").split(
+        "## 6. Recommended 1-Day MPU Abort Lifecycle Rule", 1
+    )[1]
+    recipe = _fenced_blocks(section, "bash")[0].replace("<name>", "test-bucket")
+    expire_logs = {
+        "ID": "expire-logs",
+        "Status": "Enabled",
+        "Filter": {"Prefix": "logs/"},
+        "Expiration": {"Days": 30},
+    }
+    (tmp_path / "get-response.json").write_text(
+        json.dumps(
+            {
+                "TransitionDefaultMinimumObjectSize": "varies_by_storage_class",
+                "Rules": [
+                    expire_logs,
+                    {
+                        "ID": "abort-incomplete-mpu",
+                        "Status": "Enabled",
+                        "Filter": {},
+                        "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+                    },
+                ],
+            }
+        )
+    )
+    stubs = """
+aws() {
+    case "$*" in
+        *get-bucket-lifecycle-configuration*) cat get-response.json; return 0 ;;
+        *put-bucket-lifecycle-configuration*) printf '%s\\n' "$@" > put-args.txt; return 0 ;;
+        *) echo UNEXPECTED_AWS_CALL; return 1 ;;
+    esac
+}
+"""
+    result = subprocess.run(
+        ["bash"],
+        input=stubs + recipe,
+        text=True,
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "UNEXPECTED" not in result.stdout
+
+    put_args = (tmp_path / "put-args.txt").read_text().splitlines()
+    assert put_args[:2] == ["s3api", "put-bucket-lifecycle-configuration"]
+    operation = (
+        botocore.session.get_session()
+        .get_service_model("s3")
+        .operation_model("PutBucketLifecycleConfiguration")
+    )
+    members_by_option = {
+        f"--{xform_name(name, '-')}": name for name in operation.input_shape.members
+    }
+    options = iter(put_args[2:])
+    params: dict[str, object] = {}
+    for option in options:
+        value = next(options)
+        if value.startswith("file://"):
+            value = json.loads((tmp_path / value.removeprefix("file://")).read_text())
+        params[members_by_option[option]] = value
+    # Raises ParamValidationError for any key that the put does not accept.
+    validate_parameters(params, operation.input_shape)
+
+    assert params["Bucket"] == "test-bucket"
+    assert params["TransitionDefaultMinimumObjectSize"] == "varies_by_storage_class"
+    assert params["LifecycleConfiguration"] == {
+        "Rules": [
+            expire_logs,
+            {
+                "ID": "abort-incomplete-mpu",
+                "Status": "Enabled",
+                "Filter": {},
+                "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1},
+            },
+        ]
+    }
 
 
 def test_pyyaml_available():
@@ -201,10 +292,15 @@ def test_public_docs_cover_athena_read_only_contract() -> None:
     )
     assert "`Esc` interrupts query submission before an execution is available" in _squash(cookbook)
     assert "stops only an active app-owned execution started by this page" in _squash(cookbook)
-    assert "`Esc` interrupts query submission before an execution is available" in _squash(
+    assert "Automated-only Athena `Esc` states" in _squash(releasing)
+    assert "test_cancel_command_tracks_every_interruptible_query_phase" in releasing
+    assert "test_explicit_cancel_stops_owned_query_and_marks_cancelled" in releasing
+    assert "test_history_selection_reads_detail_without_granting_stop_authority" in releasing
+    assert "test_escape_on_a_focused_closed_selector_stops_the_running_query" in releasing
+    assert "interrupts query submission before an execution is available" not in _squash(releasing)
+    assert "stops only the active app-owned execution started by this page" not in _squash(
         releasing
     )
-    assert "stops only the active app-owned execution started by this page" in _squash(releasing)
     assert "can interrupt submission and stop only app-started active executions" in ledger
     assert "Athena" in releasing
     assert "Athena" in changelog
@@ -236,7 +332,7 @@ def test_athena_operation_ledger_and_minimum_iam_are_exact() -> None:
 
     operation_block = _fenced_block_after(
         ledger,
-        "Exact boto operation ledger (17)",
+        "Exact boto operation ledger (16)",
         "text",
     )
     assert tuple(operation_block.splitlines()) == ATHENA_BOTO_OPERATIONS
@@ -393,6 +489,7 @@ def test_athena_sql_grammar_matches_policy_tests() -> None:
     expected_rejected = (
         "VALUES (1), (2)",
         "SELECT 1; SELECT 2",
+        "SELECT * FROM TABLE(sequence(1, 3))",
         "SHOW CREATE TABLE analytics.orders",
         "SHOW COLUMNS",
         "SHOW TABLES IN analytics LIKE 'orders*'",
@@ -449,10 +546,8 @@ def test_athena_release_framing_and_smoke_match_prepared_minor_release() -> None
         normalized_releasing
     )
     for step in (
-        "execute a valid bounded query",
+        "execute `SELECT 1`",
         "reject an unsafe statement before dispatch",
-        "interrupts query submission before an execution is available",
-        "stops only the active app-owned execution started by this page",
         "page results when a continuation is available",
         "Query and History surfaces",
         "exact S3 artifact",
@@ -480,8 +575,15 @@ def test_athena_release_framing_and_smoke_match_prepared_minor_release() -> None
         assert step.casefold() in normalized_releasing.casefold()
     from aws_tui.version import __version__
 
-    assert __version__ == "0.9.0"
-    assert '__version__ = "0.9.0"' in version
+    # The newest dated heading is the release being cut, so the expected version
+    # follows each release without a test edit.
+    newest_dated = re.search(
+        r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE
+    )
+    assert newest_dated is not None
+    expected_version = newest_dated.group(1)
+    assert __version__ == expected_version
+    assert f'__version__ = "{expected_version}"' in version
 
 
 def test_release_docs_describe_the_mandatory_publish_gates() -> None:
@@ -576,10 +678,15 @@ def test_athena_canonical_surfaces_and_diagram_match_current_tree() -> None:
     assert "hosted vm shutdown is awaited before disposal" in _squash(architecture).casefold()
     assert "Domain adapters perform the runtime AWS and filesystem I/O" in _squash(architecture)
     assert (
-        "Infrastructure owns sessions, credentials, configuration, SDK client construction, and OS-backed stores"
+        "Infrastructure owns credentials, configuration, OS-backed stores and the `AwsSession` client contexts"
         in _squash(architecture)
     )
+    assert "`S3Service` and `EmrServerlessService` build their own `aioboto3` sessions" in _squash(
+        architecture
+    )
     for inaccurate_claim in (
+        "Infrastructure owns sessions, credentials, configuration, SDK client construction",
+        "AwsSessionFactory",
         "The only layer that touches the OS, AWS APIs, the file system, or the macOS keychain",
         "only layer touching external systems",
         "Infrastructure owns external I/O",

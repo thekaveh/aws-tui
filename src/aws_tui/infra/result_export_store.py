@@ -108,7 +108,7 @@ def _mapped_os_error(error: OSError) -> ExportStorageError:
     return ExportStorageError("io")
 
 
-def _target_version(path: Path, parent_fd: int | None = None) -> ExportFileVersion | None:
+def _target_info(path: Path, parent_fd: int | None = None) -> os.stat_result | None:
     try:
         info = (
             path.lstat()
@@ -119,7 +119,12 @@ def _target_version(path: Path, parent_fd: int | None = None) -> ExportFileVersi
         return None
     if not stat.S_ISREG(info.st_mode):
         raise ExportStorageError("path")
-    return _version(info)
+    return info
+
+
+def _target_version(path: Path, parent_fd: int | None = None) -> ExportFileVersion | None:
+    info = _target_info(path, parent_fd)
+    return None if info is None else _version(info)
 
 
 def _check_parent(destination: ExportDestination) -> None:
@@ -278,6 +283,12 @@ class ExportStage:
                     or staged.st_size != self._bytes
                 ):
                     raise ExportStorageError("changed")
+                if self.destination.version is not None and os.name == "posix":
+                    # A replacement keeps the approved file's permissions, as a SQL file save
+                    # does; the version check below refuses a destination changed meanwhile.
+                    current = _target_info(self.destination.path, self._parent_fd)
+                    if current is not None:
+                        os.fchmod(self._fd, stat.S_IMODE(current.st_mode))
                 fd, self._fd = self._fd, None
                 os.close(fd)
                 _check_destination(self.destination, self._parent_fd)

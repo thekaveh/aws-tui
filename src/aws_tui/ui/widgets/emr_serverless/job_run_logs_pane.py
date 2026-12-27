@@ -3,7 +3,9 @@
 Renders the state-machine of ``JobRunLogsVM``:
 
     EMPTY_TARGET   →  ``(no run selected)``
-    IDLE           →  ``(press Enter to load logs)``
+    IDLE           →  ``(press Enter to load logs)``, or, while the run
+                      detail has not named the log locations,
+                      ``(log locations not known yet — press r in the detail pane to retry)``
     LOADING        →  ``loading <log_file>: N bytes read, M lines scanned`` + spinner
     READY          →  scrollable line list
     TRUNCATED      →  same, with banner ``(log read truncated — press r to reload)``
@@ -35,6 +37,7 @@ from textual.widgets import Log, Static
 
 from aws_tui.domain.emr_logs import LogFile, LogFileKind
 from aws_tui.infra.keymap_store import KeymapStore
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.emr_serverless.job_run_logs_vm import JobRunLogsVM, LogSource, LogsState
 
@@ -46,7 +49,8 @@ class _LogFileChip(Static):
     so the pane's on_click can map a clicked chip to the file kind."""
 
     def __init__(self, content: str, *, key: str, classes: str | None = None) -> None:
-        super().__init__(content, classes=classes, markup=False)
+        # Labels come from S3 keys and CloudWatch stream names; ``key`` keeps the original.
+        super().__init__(escape_controls(content), classes=classes, markup=False)
         self.key = key
 
 
@@ -124,8 +128,9 @@ class JobRunLogsPane(Widget, can_focus=True):
         margin: 0 1 0 0;
     }
     /* Filter row — sits between the file-chip row and the body so
-       the user always sees WHICH patterns are gating the lines and
-       how to edit / reset them. Single-line, ellipsizes on overflow.
+       the user always sees WHICH patterns are gating the lines (a
+       narrow pane shows whether the filter is on) and how to edit /
+       reset them. Single-line, ellipsizes on overflow.
        User feedback (post-PR-#92): "I don't see the keyword filters
        being applied to the log via grey mentioned anywhere or the
        ability to customize them". */
@@ -272,7 +277,7 @@ class JobRunLogsPane(Widget, can_focus=True):
     @property
     def can_load(self) -> bool:
         """Whether Enter can request an on-demand load."""
-        return self._vm.state in (LogsState.IDLE, LogsState.NO_FILES)
+        return self._vm.can_load
 
     def action_load(self) -> None:
         """Post LoadRequested when in a loadable state."""
@@ -387,11 +392,14 @@ class JobRunLogsPane(Widget, can_focus=True):
 
     def _refresh_filter_row(self) -> None:
         """Render the always-visible filter affordance:
-        ``filter: <patterns…>  ·  <configured key> edit  ·  shift+f reset``. The
-        patterns list is comma-joined and ellipsized by the
+        ``filter: loaded data only · <configured key> edit · shift+f reset · <patterns…>``.
+        The patterns are joined with `` · `` and ellipsized by the
         text-overflow rule on ``.logs-filter-row``. In PASSTHROUGH
-        mode the label flips to ``filter: off`` so the user can
-        tell at a glance whether lines are being gated."""
+        mode the patterns flip to ``off`` so the user can tell at a
+        glance whether lines are being gated. Under 75 cells the reset
+        hint shortens to ``F`` and a compact ``on`` / ``off`` follows
+        the caption, ahead of the hints, so the ellipsis trims the
+        hints before the filter state."""
         try:
             row = self.query_one("#logs-filter", Static)
         except Exception:
@@ -399,16 +407,15 @@ class JobRunLogsPane(Widget, can_focus=True):
         f = self._vm.filter
         from aws_tui.domain.emr_logs import FilterMode
 
-        if f.mode is FilterMode.PASSTHROUGH or not f.patterns:
-            patterns_text = "off"
-        else:
-            patterns_text = " · ".join(f.patterns)
+        filtering = f.mode is not FilterMode.PASSTHROUGH and bool(f.patterns)
+        patterns_text = " · ".join(f.patterns) if filtering else "off"
         keys = self._keymap.resolve("emr.logs.filter")
         edit_hint = f" · {keys[0]} edit" if keys else ""
-        reset_hint = "shift+f" if self.size.width >= 75 else "F"
-        hint = f"{edit_hint} · {reset_hint} reset"
-        suffix = f" · {patterns_text}" if self.size.width >= 75 else ""
-        row.update(f"filter: loaded data only{hint}{suffix}")
+        if self.size.width >= 75:
+            row.update(f"filter: loaded data only{edit_hint} · shift+f reset · {patterns_text}")
+        else:
+            state = "on" if filtering else "off"
+            row.update(f"filter: loaded data only · {state}{edit_hint} · F reset")
 
     def on_resize(self) -> None:
         self._refresh_filter_row()
@@ -484,6 +491,8 @@ class JobRunLogsPane(Widget, can_focus=True):
                 classes += " -active"
             chip = _LogFileChip(label, key=f.key, classes=classes)
             chip_row.mount(chip)
+            if f == current:
+                self.call_after_refresh(lambda chip=chip: chip.scroll_visible(animate=False))
 
     def _refresh_body(self) -> None:
         """Render body based on state."""
@@ -507,7 +516,13 @@ class JobRunLogsPane(Widget, can_focus=True):
             self._update_body(body, "(no run selected)", classes="logs-placeholder")
             return
         if state is LogsState.IDLE:
-            self._update_body(body, "(press Enter to load logs)", classes="logs-placeholder")
+            self._update_body(
+                body,
+                "(press Enter to load logs)"
+                if self._vm.can_load
+                else "(log locations not known yet — press r in the detail pane to retry)",
+                classes="logs-placeholder",
+            )
             return
         if state is LogsState.NO_LOG_CONFIG:
             self._update_body(
@@ -584,10 +599,11 @@ class JobRunLogsPane(Widget, can_focus=True):
             content.cancel_scroll_restore()
             content.clear()
             content.pending_scroll_x = scroll_x
+            # Clip, then escape: Log passes ESC and the C1 controls to the terminal.
             display = tuple(
-                line[:_MAX_DISPLAY_LINE_CHARACTERS] + " … [display clipped]"
+                escape_controls(line[:_MAX_DISPLAY_LINE_CHARACTERS]) + " … [display clipped]"
                 if len(line) > _MAX_DISPLAY_LINE_CHARACTERS
-                else line
+                else escape_controls(line)
                 for line in lines
             )
             if any(len(line) > _MAX_DISPLAY_LINE_CHARACTERS for line in lines):
@@ -602,7 +618,13 @@ class JobRunLogsPane(Widget, can_focus=True):
             content.cancel_scroll_restore()
             content.clear()
             placeholder.set_classes(classes)
-            placeholder.update(text if isinstance(text, str) else "\n".join(text))
+            # Error text and file labels are data, so every control is shown as an
+            # escape. Only the line breaks between given lines stay line breaks.
+            placeholder.update(
+                escape_controls(text)
+                if isinstance(text, str)
+                else "\n".join(escape_controls(line) for line in text)
+            )
 
     def _refresh_status(self) -> None:
         """Update status footer."""
@@ -640,16 +662,14 @@ class JobRunLogsPane(Widget, can_focus=True):
         status.styles.height = 1
         status.tooltip = None
         if state is LogsState.READY:
-            text = f"READY · {self._vm.bytes_read / 1024 / 1024:.1f} MB · {_match_label(self._vm)}"
+            text = f"READY · {self._vm.bytes_read / 1024 / 1024:.1f} MiB · {_match_label(self._vm)}"
             status.update(text)
         elif state is LogsState.TRUNCATED:
-            text = (
-                f"TRUNCATED · {self._vm.bytes_read / 1024 / 1024:.1f} MB · {_match_label(self._vm)}"
-            )
+            text = f"TRUNCATED · {self._vm.bytes_read / 1024 / 1024:.1f} MiB · {_match_label(self._vm)}"
             status.update(text)
         elif state is LogsState.LOADING:
             text = (
-                f"LOADING · {self._vm.bytes_read / 1024 / 1024:.1f} MB · {_match_label(self._vm)}"
+                f"LOADING · {self._vm.bytes_read / 1024 / 1024:.1f} MiB · {_match_label(self._vm)}"
             )
             status.update(text)
         else:

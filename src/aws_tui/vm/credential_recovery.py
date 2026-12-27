@@ -75,15 +75,24 @@ def classify_recovery_failure(
     *,
     token_state: TokenState | None = None,
     error: BaseException | None = None,
+    retry: str = "press a to retry",
 ) -> RecoveryGuidance:
-    """Classify typed recovery signals without interpolating error details."""
+    """Classify typed recovery signals without interpolating error details.
+
+    ``retry`` is the instruction that ends each message. The caller supplies it,
+    because the key depends on the keymap and on the page: on EMR Serverless, ``a``
+    opens the application picker.
+
+    Toasts redact each message, and that rule reads the word after "credentials" as a
+    secret. Each such word therefore ends the message or has "," or ";" after it.
+    """
     if isinstance(error, PermissionDeniedError):
         return RecoveryGuidance(
             kind=RecoveryFailureKind.ACCESS_DENIED,
             message=(
-                "Credentials are valid, but this identity does not have permission "
+                "This identity is signed in, but it does not have permission "
                 "to read the active source. Update IAM or resource permissions, "
-                "then press a to retry."
+                f"then {retry}."
             ),
             retryable=True,
         )
@@ -92,7 +101,7 @@ def classify_recovery_failure(
             kind=RecoveryFailureKind.NETWORK,
             message=(
                 "The active source could not be reached. Check network, VPN, DNS, "
-                "TLS, and the configured endpoint, then press a to retry."
+                f"TLS, and the configured endpoint, then {retry}."
             ),
             retryable=True,
         )
@@ -102,7 +111,7 @@ def classify_recovery_failure(
             kind=RecoveryFailureKind.SSO_EXPIRED,
             message=(
                 "AWS SSO session expired. Run `aws sso login --profile "
-                f"{profile}` externally, then press a to retry."
+                f"{profile}` externally, then {retry}."
             ),
             retryable=True,
         )
@@ -111,9 +120,9 @@ def classify_recovery_failure(
             return RecoveryGuidance(
                 kind=RecoveryFailureKind.CREDENTIALS_MISSING,
                 message=(
-                    "S3-compatible credentials are unavailable. Repair the configured "
-                    "keychain, environment, AWS profile, or static credential source "
-                    "externally, then press a to retry."
+                    "aws-tui could not read the S3-compatible credentials; repair the "
+                    "configured keychain, environment, AWS profile, or static source "
+                    f"externally, then {retry}."
                 ),
                 retryable=True,
             )
@@ -125,18 +134,17 @@ def classify_recovery_failure(
         return RecoveryGuidance(
             kind=RecoveryFailureKind.CREDENTIALS_MISSING,
             message=(
-                "AWS credentials are unavailable. Configure shared credentials, "
+                "aws-tui could not find AWS credentials; configure shared credentials, "
                 "credential_process, environment or role credentials; verify with "
-                f"`{command}`; then press a "
-                "to retry."
+                f"`{command}`; then {retry}."
             ),
             retryable=True,
         )
     return RecoveryGuidance(
         kind=RecoveryFailureKind.OTHER,
         message=(
-            "Credential recovery could not verify the active source. Check the "
-            "source configuration and logs, then press a to retry."
+            "Recovery could not verify the active source. Check the "
+            f"source configuration and logs, then {retry}."
         ),
         retryable=True,
     )

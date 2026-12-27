@@ -768,3 +768,37 @@ async def test_open_s3_location_accepts_an_execution_from_another_database_in_th
         assert any(isinstance(message, OpenS3LocationRequest) for message in published)
     finally:
         subscription.dispose()
+
+
+@pytest.mark.asyncio
+async def test_load_more_during_a_refresh_is_refused_and_keeps_the_pane_loading() -> None:
+    """While a refresh fetched the first page, load-more was offered and set the pane EMPTY."""
+    client = _seeded_client()
+    client.block_request = ("analysts", None)
+    vm = make_history_vm(client)
+
+    refreshing = asyncio.create_task(vm.refresh())
+    await client.fetch_started.wait()
+    assert vm.state is PaneState.LOADING
+    assert not vm.has_more
+
+    await vm.load_more()
+
+    assert vm.state is PaneState.LOADING
+    assert client.list_calls == [("analysts", None)]
+    client.release_fetch.set()
+    await refreshing
+    assert vm.state is PaneState.IDLE
+    assert vm.has_more
+
+
+@pytest.mark.asyncio
+async def test_a_never_loaded_history_offers_no_load_more() -> None:
+    client = _seeded_client()
+    vm = make_history_vm(client)
+
+    assert not vm.has_more
+    await vm.load_more()
+
+    assert client.list_calls == []
+    assert vm.state is PaneState.EMPTY

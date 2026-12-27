@@ -26,7 +26,6 @@ def test_initial_state() -> None:
     vm = _build()
     assert not vm.is_open
     assert vm.content is None
-    assert vm.find_query == ""
     vm.dispose()
 
 
@@ -51,19 +50,6 @@ def test_close_clears_content() -> None:
     vm.close_command.execute()
     assert not vm.is_open
     assert vm.content is None
-    assert vm.find_query == ""
-    vm.dispose()
-
-
-def test_find_query_updates() -> None:
-    vm = _build()
-    vm.open_command.execute(
-        QuickLookContent(title="x", mime="text/plain", chunks=None, line_count_estimate=10)
-    )
-    vm.find_command.execute("error")
-    assert vm.find_query == "error"
-    vm.find_command.execute("")
-    assert vm.find_query == ""
     vm.dispose()
 
 
@@ -91,10 +77,8 @@ def test_open_replaces_existing_content() -> None:
     first = QuickLookContent(title="a", mime="text/plain", chunks=None, line_count_estimate=1)
     second = QuickLookContent(title="b", mime="text/plain", chunks=None, line_count_estimate=2)
     vm.open_command.execute(first)
-    vm.find_command.execute("query")
     vm.open_command.execute(second)
     assert vm.content is second
-    assert vm.find_query == ""
     vm.dispose()
 
 

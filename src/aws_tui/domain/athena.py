@@ -120,6 +120,35 @@ class ResultArtifactAccessError(PermissionDeniedError):
         super().__init__(message)
 
 
+class ResultArtifactUnsupportedError(ValidationError):
+    """The original result object is client-side encrypted, so its bytes are not CSV."""
+
+    def __init__(self) -> None:
+        super().__init__("Original result artifact is client-side encrypted")
+
+
+class ResultArtifactLimitError(ValidationError):
+    """The original result object is larger than the export byte limit."""
+
+    def __init__(self) -> None:
+        super().__init__("Original result export limit exceeded")
+
+
+class ResultArtifactChangedError(ValidationError):
+    """The execution or its original result object changed after the review."""
+
+    def __init__(self) -> None:
+        super().__init__("Original result artifact changed; review the export again")
+
+
+_ARTIFACT_VALIDATION_ERRORS = (
+    ResultArtifactUnsupportedError,
+    ResultArtifactLimitError,
+    ResultArtifactChangedError,
+)
+# S3 encryption clients keep the wrapped data key in these user-metadata entries.
+_CLIENT_SIDE_ENCRYPTION_METADATA = frozenset({"x-amz-key-v2", "x-amz-key", "x-amz-cek-alg"})
+
 _ACCESS_DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
 _NOT_FOUND_CODES = frozenset({"ResourceNotFoundException"})
 _THROTTLED_CODES = frozenset(
@@ -157,7 +186,7 @@ def _map_athena_error(
 ) -> ProviderError | None:
     if isinstance(exc, AWS_CREDENTIAL_EXCEPTIONS):
         if isinstance(exc, botocore.exceptions.CredentialRetrievalError):
-            return AuthRequiredError("credential process failed")
+            return AuthRequiredError("could not get credentials; check credential_process")
         return AuthRequiredError(
             _sanitize_message(str(exc) or "no AWS credentials", sensitive_values)
         )
@@ -175,6 +204,9 @@ def _map_athena_error(
         return _provider_error_for_code(code, message)
     if isinstance(exc, botocore.exceptions.ParamValidationError):
         return ValidationError(_sanitize_message(str(exc), sensitive_values))
+    if isinstance(exc, botocore.exceptions.InvalidRegionError):
+        # A ValueError raised while the client is built, before any response.
+        return ValidationError("the configured AWS region is not valid")
     if isinstance(exc, KeyError | TypeError | ValueError):
         return ValidationError("malformed Athena response")
     return None
@@ -627,50 +659,6 @@ class AthenaClient:
                 sensitive_values=tuple(execution_ids),
             )
 
-    async def get_query_runtime_statistics(
-        self,
-        execution_id: str,
-    ) -> QueryStatistics:
-        try:
-            async with await self._aws_session.client(
-                self._connection,
-                "athena",
-            ) as client:
-                response = await client.get_query_runtime_statistics(
-                    QueryExecutionId=execution_id,
-                )
-            runtime = _required_mapping(
-                _response_mapping(response),
-                "QueryRuntimeStatistics",
-            )
-            timeline = _optional_mapping(runtime, "Timeline")
-            rows = _optional_mapping(runtime, "Rows")
-            return QueryStatistics(
-                engine_ms=_optional_int(
-                    timeline,
-                    "EngineExecutionTimeInMillis",
-                ),
-                queue_ms=_optional_int(
-                    timeline,
-                    "QueryQueueTimeInMillis",
-                ),
-                planning_ms=_optional_int(
-                    timeline,
-                    "QueryPlanningTimeInMillis",
-                ),
-                service_ms=_optional_int(
-                    timeline,
-                    "ServiceProcessingTimeInMillis",
-                ),
-                bytes_scanned=_optional_int(rows, "InputBytes"),
-                reused_previous_result=False,
-            )
-        except Exception as exc:
-            _raise_mapped_athena_error(
-                exc,
-                sensitive_values=(execution_id,),
-            )
-
     async def start_query(
         self,
         sql: str,
@@ -858,9 +846,13 @@ class AthenaClient:
                 "athena",
             ) as client:
                 response = await client.get_query_results(**kwargs)
+                header_row = start_token is None and await _first_page_has_header(
+                    client, execution_id
+                )
             return _map_result_page(
                 _response_mapping(response),
                 first_page=start_token is None,
+                header_row=header_row,
             )
         except Exception as exc:
             _raise_mapped_athena_error(
@@ -901,18 +893,24 @@ class AthenaClient:
                 or actual.context != expected.context
                 or actual.output_location != expected.output_location
                 or actual.managed_query_results_enabled != expected.managed_query_results_enabled
-                or actual.managed_query_results_enabled
+            ):
+                raise ResultArtifactChangedError()
+            if (
+                actual.managed_query_results_enabled
                 or actual.summary.state != QueryState.SUCCEEDED
                 or expected.summary.state != QueryState.SUCCEEDED
                 or actual.summary.statement_type != "DML"
                 or location is None
                 or not location.path.endswith(".csv")
             ):
-                raise ValidationError("Original CSV is unavailable or execution settings changed")
+                raise ValidationError("Original CSV is unavailable for this execution")
             service = "S3"
             async with await self._aws_session.client(self._connection, "s3") as client:
                 key = location.path.removeprefix("/")
                 head = await client.head_object(Bucket=location.bucket, Key=key)
+                if _client_side_encrypted(head):
+                    # The object holds ciphertext; never save it as the original CSV.
+                    raise ResultArtifactUnsupportedError()
                 size, etag, version = _artifact_metadata(head, max_bytes=max_bytes)
                 kwargs: dict[str, Any] = {
                     "Bucket": location.bucket,
@@ -927,7 +925,7 @@ class AthenaClient:
                 # continue reading through StreamingBody for sized reads.
                 async with body:
                     if _artifact_metadata(response, max_bytes=max_bytes) != (size, etag, version):
-                        raise ValidationError("Original result artifact changed")
+                        raise ResultArtifactChangedError()
                     received = 0
                     while True:
                         chunk = await body.read(chunk_bytes)
@@ -936,11 +934,13 @@ class AthenaClient:
                         if not chunk:
                             break
                         received += len(chunk)
-                        if received > size or received > max_bytes:
-                            raise ValidationError("Original result export limit exceeded")
+                        if received > max_bytes:
+                            raise ResultArtifactLimitError()
+                        if received > size:
+                            raise ResultArtifactChangedError()
                         yield chunk
                     if received != size:
-                        raise ValidationError("Original result artifact is incomplete")
+                        raise ResultArtifactChangedError()
         except Exception as exc:
             _raise_artifact_error(exc, service=service)
 
@@ -1130,7 +1130,6 @@ def _artifact_metadata(response: Any, *, max_bytes: int) -> tuple[int, str, str 
     if (
         type(size) is not int
         or size < 0
-        or size > max_bytes
         or type(etag) is not str
         or not etag
         or len(etag) > 1024
@@ -1138,8 +1137,24 @@ def _artifact_metadata(response: Any, *, max_bytes: int) -> tuple[int, str, str 
             version is not None and (type(version) is not str or not version or len(version) > 1024)
         )
     ):
-        raise ValidationError("Original result artifact metadata is invalid or exceeds limits")
+        raise ValidationError("Original result artifact metadata is invalid")
+    if size > max_bytes:
+        raise ResultArtifactLimitError()
     return size, etag, version
+
+
+def _client_side_encrypted(response: Any) -> bool:
+    """Whether the HEAD response carries an S3 encryption client's key envelope."""
+    metadata = response.get("Metadata")
+    if metadata is None:
+        return False
+    if not isinstance(metadata, Mapping):
+        raise ValidationError("Original result artifact metadata is invalid")
+    return any(
+        type(name) is str
+        and name.casefold().removeprefix("x-amz-meta-") in _CLIENT_SIDE_ENCRYPTION_METADATA
+        for name in metadata
+    )
 
 
 def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -> NoReturn:
@@ -1153,16 +1168,14 @@ def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -
         if code in _ACCESS_DENIED_CODES or code == "403":
             raise ResultArtifactAccessError(service) from None
         if code in {"PreconditionFailed", "412"}:
-            raise ValidationError(
-                "Original result artifact changed; review the export again"
-            ) from None
+            raise ResultArtifactChangedError() from None
         mapped = _map_athena_error(exc, sensitive_values=())
     else:
         mapped = (
             exc if isinstance(exc, ProviderError) else _map_athena_error(exc, sensitive_values=())
         )
     if isinstance(mapped, AuthRequiredError):
-        raise AuthRequiredError("Refresh AWS credentials before exporting results") from None
+        raise AuthRequiredError("Sign in again before exporting results") from None
     if isinstance(mapped, PermissionDeniedError):
         raise ResultArtifactAccessError(service) from None
     if isinstance(mapped, NotFoundError):
@@ -1171,6 +1184,9 @@ def _raise_artifact_error(exc: Exception, *, service: Literal["Athena", "S3"]) -
         raise ProviderUnreachableError(f"{service} result endpoint is unavailable") from None
     if isinstance(mapped, ThrottledError):
         raise ThrottledError(f"{service} result reads are throttled; retry later") from None
+    if isinstance(mapped, _ARTIFACT_VALIDATION_ERRORS):
+        # A fresh instance keeps the fixed, value-free message.
+        raise type(mapped)() from None
     if isinstance(mapped, ValidationError):
         raise ValidationError(
             "Original CSV is unavailable, changed, invalid or exceeds export limits"
@@ -1248,10 +1264,29 @@ def _map_query_error(
     )
 
 
+async def _first_page_has_header(client: Any, execution_id: str) -> bool:
+    """Tell whether the first result page starts with the column-name row.
+
+    Athena adds that row only to DML results such as SELECT. SHOW and DESCRIBE
+    results (statement type DDL or UTILITY) start with data, and a first data
+    row that equals the column names is data. When the statement type cannot be
+    read, the caller keeps comparing row 0 with the column names.
+    """
+    try:
+        execution = _response_mapping(
+            await client.get_query_execution(QueryExecutionId=execution_id)
+        )
+        statement_type = _optional_mapping(execution, "QueryExecution").get("StatementType")
+    except Exception:
+        return True
+    return statement_type not in {"DDL", "UTILITY"}
+
+
 def _map_result_page(
     response: Mapping[str, Any],
     *,
     first_page: bool,
+    header_row: bool = True,
 ) -> ResultPage:
     result_set = _required_mapping(response, "ResultSet")
     metadata = _optional_mapping(result_set, "ResultSetMetadata")
@@ -1274,7 +1309,7 @@ def _map_result_page(
         )
         for row in _mapping_items(_optional_sequence(result_set, "Rows"))
     )
-    if first_page and rows and tuple(column.name for column in columns) == rows[0]:
+    if first_page and header_row and rows and tuple(column.name for column in columns) == rows[0]:
         rows = rows[1:]
     return ResultPage(columns, rows, _response_token(response))
 

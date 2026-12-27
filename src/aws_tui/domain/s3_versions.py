@@ -307,10 +307,12 @@ def validate_version_observation(version: S3ObjectVersion, response: dict[str, A
         modified = (
             modified.replace(tzinfo=UTC) if modified.tzinfo is None else modified.astimezone(UTC)
         )
+    # The HEAD header has whole seconds; MinIO and Ceph list milliseconds.
     if (
         type(response.get("ContentLength")) is not int
         or response["ContentLength"] != version.size
-        or modified != version.modified
+        or not isinstance(modified, datetime)
+        or modified.replace(microsecond=0) != version.modified.replace(microsecond=0)
         or (version.etag is not None and response.get("ETag") != version.etag)
     ):
         raise ConflictError("selected S3 version observation changed; list versions again")

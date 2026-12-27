@@ -207,20 +207,6 @@ def test_transfers_cancel_all_command() -> None:
     tvms.dispose()
 
 
-def test_transfers_total_bytes_aggregation() -> None:
-    hub = new_hub()
-    tvms = TransfersVM(hub=hub, dispatcher=NULL_DISPATCHER)
-    tvms.construct()
-    tvms.register(_model(id="a", state=TransferState.RUNNING, bytes_done=100, bytes_total=200))
-    tvms.register(_model(id="b", state=TransferState.RUNNING, bytes_done=300, bytes_total=500))
-    assert tvms.total_bytes_done == 400
-    assert tvms.total_bytes_total == 700
-    # If any transfer has unknown total, aggregate becomes None.
-    tvms.register(_model(id="c", state=TransferState.RUNNING, bytes_done=0, bytes_total=None))
-    assert tvms.total_bytes_total is None
-    tvms.dispose()
-
-
 def test_auto_register_infers_direction_from_uri_schemes() -> None:
     """When a TransferProgressMessage arrives for an unknown transfer
     id, ``TransfersVM`` auto-registers a placeholder ``TransferModel``
@@ -356,6 +342,84 @@ def test_finished_history_at_exactly_the_cap_is_not_trimmed() -> None:
         assert len(vm.finished) == 100
         assert vm.finished[0].id == "t0", "a transfer was trimmed at the cap"
         assert vm.finished[-1].id == "t99"
+    finally:
+        vm.dispose()
+
+
+def test_trim_drops_the_earliest_finished_not_the_earliest_registered_transfer() -> None:
+    """A long transfer that finishes after 100 others stays; the earliest-finished goes.
+
+    The rows keep their registration order: the long transfer stays first.
+    """
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        vm.register(_model(id="long", state=TransferState.RUNNING))
+        for index in range(100):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+        first_finished = vm.finished[0]
+
+        vm.update("long", bytes_done=1000, bytes_total=1000, state=TransferState.COMPLETED)
+
+        ids = [transfer.id for transfer in vm.transfers]
+        assert len(vm.finished) == 100
+        assert ids[0] == "long", "the transfer that finished last was trimmed"
+        assert "t0" not in ids
+        assert ids[1:] == [f"t{index}" for index in range(1, 100)]
+        assert first_finished.status is ConstructionStatus.DISPOSED
+    finally:
+        vm.dispose()
+
+
+@pytest.mark.parametrize("cancel", ["row", "transfers"])
+def test_a_transfer_cancelled_first_is_trimmed_before_one_that_finished_later(
+    cancel: str,
+) -> None:
+    """A cancelled transfer kept no finish place until the next trim.
+
+    No cancel path ran the trim, so a transfer that finished after the cancel
+    could be trimmed first: the next trim saw both finished and kept their
+    registration order.
+    """
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        finished_later = vm.register(_model(id="a", state=TransferState.RUNNING))
+        cancelled = vm.register(_model(id="b", state=TransferState.PENDING))
+        for index in range(98):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+        if cancel == "row":
+            cancelled.cancel_command.execute()
+        else:
+            vm.cancel("b")
+        vm.update("a", bytes_done=1000, bytes_total=1000, state=TransferState.COMPLETED)
+
+        # 99 more finished transfers evict the 98 earlier ones and then one more.
+        for index in range(98, 197):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+
+        assert cancelled.status is ConstructionStatus.DISPOSED
+        assert finished_later.status is not ConstructionStatus.DISPOSED
+        assert len(vm.finished) == 100
+    finally:
+        vm.dispose()
+
+
+def test_a_row_cancel_that_trims_a_transfer_publishes_the_transfers() -> None:
+    """The overlay hears of the transfer that a cancel from a row trims."""
+    vm = TransfersVM(hub=new_hub(), dispatcher=NULL_DISPATCHER)
+    vm.construct()
+    try:
+        running = vm.register(_model(id="running", state=TransferState.RUNNING))
+        for index in range(100):
+            vm.register(_model(id=f"t{index}", state=TransferState.COMPLETED))
+
+        with record_properties(vm) as heard:
+            running.cancel_command.execute()
+
+        assert heard == ["transfers"]
+        assert len(vm.finished) == 100
+        assert "t0" not in [transfer.id for transfer in vm.transfers]
     finally:
         vm.dispose()
 

@@ -30,6 +30,7 @@ from aws_tui.domain.iceberg import (
 )
 from aws_tui.domain.iceberg_interpretation import content_label
 from aws_tui.ui.actions import ActionDispatcher
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.glue.detail_rows import display_time, display_value, state_placeholder
@@ -55,6 +56,11 @@ _TabView: TypeAlias = IcebergView | Literal["preview"]
 # serialized against it: two scans would race the port's single connection and
 # each bump the row limit.
 _PREVIEW_WORKER_GROUP = "glue-iceberg-preview"
+
+_PLAN_REFUSED_TOOLTIP = (
+    "Nothing was read: the Athena plan was not visible in full. "
+    "Make the window larger or close what covers this pane, then press Retry."
+)
 
 # ``_VIEW_ORDER[0]`` typed narrowly, for the "Peek became unavailable" fallback
 # in ``_refresh`` -- ``select_view`` only accepts ``IcebergView``, not the
@@ -514,8 +520,19 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
             text = reference_text(cast(IcebergReference, self._vm.items[index]))
             choices = (("Selected reference retention", lambda: text),)
         coverage = self._vm.coverage_for(view)
+        # A provider name can hold ESC, a C1 control or a line feed.
+        connection, region, catalog, database, table_name = (
+            escape_controls(part)
+            for part in (
+                ref.connection_name,
+                ref.region,
+                ref.catalog_name,
+                ref.database_name,
+                ref.table_name,
+            )
+        )
         identity = (
-            f"{ref.connection_name} · {ref.region}\n{ref.catalog_name}.{ref.database_name}.{ref.table_name}\n"
+            f"{connection} · {region}\n{catalog}.{database}.{table_name}\n"
             f"{view} · coverage {coverage.status if coverage else 'unknown'} · "
             f"row cap {coverage.row_limit if coverage else 'unknown'} · "
             f"observed {display_time(self._vm.observed_at_for(view))}"
@@ -612,12 +629,17 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                     self._table_snapshot = table_snapshot
                     table.clear(columns=True)
                     for index, column in enumerate(preview.columns):
-                        table.add_column(Text(column), key=f"glue-iceberg-preview-column-{index}")
+                        table.add_column(
+                            Text(escape_controls(column)),
+                            key=f"glue-iceberg-preview-column-{index}",
+                        )
                     for index, preview_row in enumerate(preview.rows):
                         table.add_row(
                             *(
                                 Text(
-                                    "NULL" if value is None else value,
+                                    "NULL"
+                                    if value is None
+                                    else escape_controls(value, keep_newlines=True),
                                     style="dim italic" if value is None else "",
                                     no_wrap=True,
                                 )
@@ -626,21 +648,38 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                             key=f"iceberg-preview-row-{index}",
                         )
             else:
-                table_snapshot = (active, self._vm.items)
+                items = self._vm.items
+                table_snapshot = (active, items)
                 if table_snapshot != self._table_snapshot:
+                    shown = self._table_snapshot
                     self._table_snapshot = table_snapshot
-                    table.clear(columns=True)
-                    columns = _columns(active)
-                    for index, column in enumerate(columns):
-                        table.add_column(Text(column), key=f"glue-iceberg-column-{index}")
-                    for index, row in enumerate(self._vm.items):
+                    start = 0
+                    if (
+                        isinstance(shown, tuple)
+                        and len(shown) == 2
+                        and shown[0] == active
+                        and len(items) > len(shown[1])
+                        and items[: len(shown[1])] == shown[1]
+                    ):
+                        # Load more only adds rows: append them, so the cursor
+                        # and the scroll position stay where the user left them.
+                        start = len(shown[1])
+                    else:
+                        table.clear(columns=True)
+                        columns = _columns(active)
+                        for index, column in enumerate(columns):
+                            table.add_column(Text(column), key=f"glue-iceberg-column-{index}")
+                    for index, row in enumerate(items[start:], start):
                         row_key = (
                             f"iceberg-snapshot-{cast(IcebergSnapshot, row).snapshot_id}"
                             if active == "snapshots"
                             else f"iceberg-row-{index}"
                         )
                         table.add_row(
-                            *(Text(cell, no_wrap=True) for cell in _cells(active, row)),
+                            *(
+                                Text(escape_controls(cell, keep_newlines=True), no_wrap=True)
+                                for cell in _cells(active, row)
+                            ),
                             key=row_key,
                         )
                 if active == "snapshots" and self._vm.snapshots:
@@ -696,13 +735,24 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
                 error_text=self._vm.error_text,
                 empty_text=f"No Iceberg {active}",
             )
+            refused = self._vm.plan_refused_text
             status.update(
-                placeholder[0]
+                refused
+                if refused is not None
+                else placeholder[0]
                 if placeholder is not None and self._vm.state is not PaneState.IDLE
                 else ""
             )
-            status.tooltip = Text(self._vm.error_text) if self._vm.error_text else None
-            status.set_class(self._vm.state is PaneState.FORBIDDEN, "-warning")
+            status.tooltip = (
+                Text(_PLAN_REFUSED_TOOLTIP)
+                if refused is not None
+                else Text(self._vm.error_text)
+                if self._vm.error_text
+                else None
+            )
+            status.set_class(
+                self._vm.state is PaneState.FORBIDDEN or refused is not None, "-warning"
+            )
             status.set_class(self._vm.state is PaneState.ERROR, "-error")
             suffix = " · more available" if self._vm.has_more else ""
             visible = len(self._vm.items) if self._vm.state is PaneState.IDLE else 0
@@ -714,7 +764,7 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
             )
             footer.update(f"{visible} visible · {self._vm.fetched_count} fetched{suffix}{evidence}")
             more.disabled = not self._vm.has_more or self._vm.state is PaneState.LOADING
-            retry.display = self._vm.state in {
+            retry.display = refused is not None or self._vm.state in {
                 PaneState.AUTH_REQUIRED,
                 PaneState.FORBIDDEN,
                 PaneState.UNREACHABLE,
@@ -725,15 +775,28 @@ class GlueIcebergView(DeferredWorkerMixin, Widget):
         if plan is not None:
             if self._vm.state_for(cast(IcebergView, plan.collection)) is PaneState.LOADING:
                 coverage = self._vm.coverage_for(cast(IcebergView, plan.collection))
+                # The footer has 3 lines of 29 cells at 80 columns, and a plan
+                # that does not fit is refused, so keep each line within that.
                 footer.update(
                     f"Athena {plan.collection} LIMIT {plan.request_limit}\n"
-                    f"Keep {plan.row_limit} rows · coverage {coverage.status if coverage is not None else 'unknown'}\n"
+                    f"Keep {plan.row_limit}, coverage {coverage.status if coverage is not None else 'unknown'}\n"
                     "Row cap ≠ scan bytes or cost"
                 )
                 ref = plan.table_ref
+                # The plan SQL is one line, so its only line feed is a name's.
+                connection, region, catalog, database, table_name, sql = (
+                    escape_controls(part)
+                    for part in (
+                        ref.connection_name,
+                        ref.region,
+                        ref.catalog_name,
+                        ref.database_name,
+                        ref.table_name,
+                        plan.sql,
+                    )
+                )
                 footer.tooltip = Text(
-                    f"{ref.connection_name} · {ref.region}\n"
-                    f"{ref.catalog_name}.{ref.database_name}.{ref.table_name}\n{plan.sql}"
+                    f"{connection} · {region}\n{catalog}.{database}.{table_name}\n{sql}"
                 )
             else:
                 self._shown_plan = None

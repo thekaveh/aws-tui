@@ -374,40 +374,6 @@ async def test_clear_table_is_a_synchronous_immediate_invalidation_entry_point()
 
 
 @pytest.mark.asyncio
-async def test_clear_table_and_drain_waits_for_cancellation_resistant_provider() -> None:
-    vm, inspector, _hub = make_vm()
-    inspector.ignore_cancellation_for = "snapshots"
-    await vm.bind_table(ICEBERG_REF, table_format=TableFormat.ICEBERG)
-    started = inspector.block("snapshots")
-    loading = asyncio.create_task(vm.select_view("snapshots"))
-    await started.wait()
-    drain_method = getattr(vm, "clear_table_and_drain", None)
-    if drain_method is None:
-        vm.dispose()
-        await inspector.cancellation_seen.wait()
-        inspector.release("snapshots")
-        await loading
-        pytest.fail("GlueIcebergVM.clear_table_and_drain is missing")
-
-    result = vm.clear_table()
-    if inspect.iscoroutine(result):
-        result.close()
-    draining = asyncio.create_task(drain_method())
-    await inspector.cancellation_seen.wait()
-    drain_returned_before_provider = draining.done()
-
-    assert vm.table_ref is None
-    assert vm.snapshots == ()
-
-    inspector.release("snapshots")
-    await draining
-
-    assert not drain_returned_before_provider
-    assert not await loading
-    assert not vm._metadata_tasks  # type: ignore[attr-defined]
-
-
-@pytest.mark.asyncio
 async def test_silent_metadata_drain_preserves_stable_binding_and_pane() -> None:
     vm, inspector, _hub = make_vm(page_size=1)
     await vm.bind_table(ICEBERG_REF, table_format=TableFormat.ICEBERG)
@@ -1412,17 +1378,6 @@ async def test_clear_table_unbinds_the_preview() -> None:
     vm.clear_table()
 
     assert vm.preview.available is False
-
-
-@pytest.mark.asyncio
-async def test_clear_table_and_drain_interrupts_the_preview() -> None:
-    port = InMemoryDuckDb()
-    vm, _inspector, _hub = make_vm(duckdb_port=port)
-    await vm.bind_table(ICEBERG_REF, table_format=TableFormat.ICEBERG, location="s3://bkt/t")
-
-    await vm.clear_table_and_drain()
-
-    assert port.interrupts >= 1
 
 
 @pytest.mark.asyncio

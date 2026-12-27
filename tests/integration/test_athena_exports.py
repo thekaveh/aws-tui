@@ -3,6 +3,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 
 import pytest
 from textual.widgets import Input, Select, Static, Switch
@@ -16,7 +17,16 @@ from aws_tui.infra.keymap_store import KeymapStore
 from aws_tui.ui.widgets.athena.export_modal import AthenaExportModal
 from aws_tui.ui.widgets.athena.page import AthenaPage
 from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
-from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
+from aws_tui.vm.chrome.toast_vm import ToastLevel
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    DATA_CONTROL_SEQUENCES_SHOWN,
+    EVENT_TIMEOUT_SECONDS,
+    assert_no_data_control_sequences,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 from tests.integration.test_athena_page import _mounted_athena_app
 from tests.integration.test_glue_page import open_service
 from tests.unit.vm.athena.test_page_vm import PageClient
@@ -97,6 +107,29 @@ async def review_export(modal, page, pilot, path):
     await pilot.pause()
 
 
+async def test_completed_export_toast_goes_through_the_app_toast_stack(tmp_path):
+    """The completion toast used Textual's notify, outside the app's toast taxonomy."""
+    async with _mounted_athena_app(tmp_path) as (app, ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        await review_export(modal, page, pilot, tmp_path / "toast.csv")
+        await focus_and_settle(modal.query_one("#athena-export-write"))
+        await pilot.press("enter")
+        await wait_until(
+            lambda: not page.exports.busy and modal._review is None, what="export settled"
+        )
+        assert page.exports.receipt is not None
+
+        toasts = [
+            toast.model
+            for toast in ctx.root_vm.chrome.toast_stack.toasts
+            if "Athena export completed" in toast.model.text
+        ]
+        assert len(toasts) == 1
+        assert toasts[0].level is ToastLevel.SUCCESS
+        assert "Transfer:" in toasts[0].text
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("format", ["csv", "json", "original"])
 async def test_complete_export_ignores_projection_and_uses_original_execution(tmp_path, format):
     async with _mounted_athena_app(tmp_path) as (app, _ctx, page, client, pilot):
@@ -148,6 +181,44 @@ async def test_complete_export_ignores_projection_and_uses_original_execution(tm
         await pilot.press("escape")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX control characters in a local folder name")
+async def test_export_review_shows_control_characters_in_source_and_destination_as_escapes(
+    tmp_path,
+):
+    """The review showed the source names and the destination path as written, so
+    ESC and an 8-bit CSI reached the terminal and a line feed drew a forged line.
+
+    Athena NameString has no pattern, and a local name can hold a line feed.
+    """
+    from dataclasses import replace
+
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        prepare = page.exports.prepare
+
+        async def provider_names(**kwargs):
+            review = await prepare(**kwargs)
+            assert review is not None
+            context = replace(
+                review.context, workgroup=f"wg{DATA_CONTROL_SEQUENCES}", database="db\nRows: 0"
+            )
+            return replace(review, context=context)
+
+        page.exports.prepare = provider_names
+        folder = tmp_path / f"out{DATA_CONTROL_SEQUENCES}\nRows: 0"
+        folder.mkdir()
+        await review_export(modal, page, pilot, folder / "result.csv")
+        summary = modal.query_one("#athena-export-summary", Static)
+        await wait_until(lambda: "Workgroup: wg" in str(summary.render()), what="review summary")
+        shown = str(summary.render())
+
+        assert_no_data_control_sequences(terminal_frame(app))
+        assert f"Workgroup: wg{DATA_CONTROL_SEQUENCES_SHOWN} · " in shown
+        assert f"/out{DATA_CONTROL_SEQUENCES_SHOWN}\\nRows: 0/result.csv" in shown
+        assert shown.count("\nRows: ") == 1, "a name drew a forged Rows line"
+        await pilot.press("escape")
+
+
 @pytest.mark.parametrize("changed", [False, True])
 async def test_existing_export_requires_explicit_versioned_replacement(tmp_path, changed):
     async with _mounted_athena_app(tmp_path) as (app, _ctx, page, client, pilot):
@@ -175,6 +246,160 @@ async def test_existing_export_requires_explicit_versioned_replacement(tmp_path,
             assert page.exports.receipt is not None
             assert path.read_bytes() != b"prior"
         assert client.start_calls == []
+        await pilot.press("escape")
+
+
+async def test_enter_in_the_path_field_reviews_and_enter_on_replace_toggles_it(tmp_path):
+    """Enter is the app's priority key; the dialog ignored it in the field and on the switch."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, client, pilot):
+        modal = await open_export(app, page, pilot)
+        path = tmp_path / "existing.csv"
+        path.write_bytes(b"prior")
+        field = modal.query_one("#athena-export-path", Input)
+        field.value = str(path)
+        await focus_and_settle(field)
+
+        await pilot.press("enter")
+        await wait_until(
+            lambda: not page.exports.busy and page.exports.review is not None,
+            what="Enter in the path field to review the export",
+        )
+        await pilot.pause()
+        assert path.read_bytes() == b"prior"
+
+        toggle = modal.query_one("#athena-export-replace", Switch)
+        write = modal.query_one("#athena-export-write")
+        assert not toggle.value
+        assert write.disabled
+        await focus_and_settle(toggle)
+        await pilot.press("enter")
+        await wait_until(
+            lambda: toggle.value and not write.disabled,
+            what="Enter on Replace to turn it on and enable Export",
+        )
+        assert app.screen is modal
+        assert path.read_bytes() == b"prior"
+        assert client.start_calls == []
+        await pilot.press("escape")
+
+
+async def test_the_dialog_opens_with_export_disabled_and_no_replacement_switch(tmp_path):
+    """The first refresh ran in on_mount, where Textual still reports not mounted."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        assert page.exports.review is None
+        assert modal.query_one("#athena-export-write").disabled
+        assert not modal.query_one("#athena-export-replace", Switch).display
+        assert not modal.query_one("#athena-export-replace-label").display
+        assert str(modal.query_one("#athena-export-review").render()) == "Review"
+        assert app.focused is modal.query_one("#athena-export-path", Input)
+        await pilot.press("escape")
+
+
+async def test_a_reopened_dialog_does_not_show_the_earlier_dialogs_status(tmp_path):
+    """The export VM lives with the page, so its last status outlives a dialog."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        await pilot.press("escape")
+        await wait_until(lambda: app.screen is not modal, what="the first dialog to close")
+        assert page.exports.status_message == "Export cancelled before publication"
+        modal = await open_export(app, page, pilot)
+        status = modal.query_one("#athena-export-status", Static)
+        assert page.exports.status_message == ""
+        assert str(status.render()) == ""
+        await pilot.press("escape")
+
+
+@pytest.mark.parametrize("route", ["enter-in-the-field", "click-review"])
+@pytest.mark.parametrize("destination", ["empty", "missing-parent"])
+async def test_a_refused_review_gives_the_focus_back_to_the_path_field(
+    tmp_path, route, destination
+):
+    """Review disables the form while it checks the path, and that takes the focus
+    away. A refused review enabled the path field again but left no control focused."""
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        field = modal.query_one("#athena-export-path", Input)
+        summary = modal.query_one("#athena-export-summary", Static)
+        field.value = "" if destination == "empty" else str(tmp_path / "missing" / "out.csv")
+        await focus_and_settle(field)
+        status_before = page.exports.status_message
+
+        if route == "enter-in-the-field":
+            await pilot.press("enter")
+        else:
+            await pilot.click(modal.query_one("#athena-export-review"))
+        if destination == "empty":
+            await wait_until(
+                lambda: "Enter a local destination path." in str(summary.render()),
+                what="the review to ask for a path",
+            )
+        else:
+            await wait_until(
+                lambda: (
+                    not page.exports.busy
+                    and page.exports.status_message
+                    not in {status_before, "Preparing export review"}
+                ),
+                what="the review to refuse the missing parent folder",
+            )
+
+        await wait_until(
+            lambda: app.focused is field,
+            what="the path field to have the focus again",
+        )
+        assert not field.disabled
+        assert modal._review is None
+        assert page.exports.review is None
+        assert app.screen is modal
+        await pilot.press("escape")
+
+
+@pytest.mark.parametrize("route", ["enter-in-the-field", "click-review"])
+@pytest.mark.parametrize("destination", ["new", "existing"])
+async def test_a_ready_review_focuses_the_next_step_and_never_close(tmp_path, route, destination):
+    """A ready review hid the form and left no control focused, so Enter did nothing.
+
+    Clicking Review left the focus on Close, so Enter closed the dialog and dropped
+    the review. The next step is Replace for an existing file and Edit otherwise;
+    Export never takes the focus, so Enter twice cannot write an unread review.
+    """
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        path = tmp_path / "out.csv"
+        if destination == "existing":
+            path.write_bytes(b"prior")
+        field = modal.query_one("#athena-export-path", Input)
+        field.value = str(path)
+        await focus_and_settle(field)
+
+        if route == "enter-in-the-field":
+            await pilot.press("enter")
+        else:
+            await pilot.click(modal.query_one("#athena-export-review"))
+        await wait_until(
+            lambda: not page.exports.busy and modal._review is not None and not modal._working,
+            what="the export review to be ready",
+        )
+        expected = modal.query_one(
+            "#athena-export-replace" if destination == "existing" else "#athena-export-review"
+        )
+        await wait_until(lambda: app.focused is not None, what="a control to have the focus")
+
+        assert app.focused is expected
+        assert app.focused is not modal.query_one("#athena-export-cancel")
+        assert app.focused is not modal.query_one("#athena-export-write")
+        await pilot.press("enter")
+        await wait_until(
+            lambda: (
+                modal.query_one("#athena-export-replace", Switch).value
+                if destination == "existing"
+                else modal._review is None
+            ),
+            what="Enter to act on the focused next step",
+        )
+        assert app.screen is modal
+        assert path.read_bytes() == b"prior" if destination == "existing" else not path.exists()
         await pilot.press("escape")
 
 
@@ -320,6 +545,22 @@ async def test_export_controls_fit_small_terminal_and_focus_ring(tmp_path, size)
             assert button.region.height == 3
             assert button.region.bottom <= size[1]
             assert button.region.right <= size[0]
+        await pilot.press("escape")
+
+
+async def test_a_refresh_during_dialog_teardown_finds_no_control_and_does_nothing(tmp_path):
+    """Leaving the page removes the dialog's children one at a time.
+
+    A refresh queued before could then find the dialog mounted with a control gone,
+    and NoMatches ended the app.
+    """
+    async with _mounted_athena_app(tmp_path) as (app, _ctx, page, _client, pilot):
+        modal = await open_export(app, page, pilot)
+        await modal.query_one("#athena-export-replace-label").remove()
+        assert modal.is_mounted
+
+        modal._refresh()
+
         await pilot.press("escape")
 
 

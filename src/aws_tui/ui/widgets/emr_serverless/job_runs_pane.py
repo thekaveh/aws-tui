@@ -12,7 +12,7 @@ are also valid commits. ``r`` posts ``RefreshRequested``.
 
 Wide rows align three columns:
 
-         NAME              DATE & TIME
+         NAME              DATE & TIME UTC
     ●    nightly-job      2026-06-25 12:01
     ●    ad-hoc           2026-06-27 12:05
     ●    retry-7b3        2026-06-26 11:58
@@ -25,6 +25,7 @@ navigation at every width. State glyphs share the filter-chip legend.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 from typing import ClassVar
 
 from reactivex.abc import DisposableBase
@@ -38,6 +39,8 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from aws_tui.domain.emr_serverless import JobRunState, JobRunSummary
+from aws_tui.ui.control_chars import escape_controls
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.emr_serverless.job_runs_vm import JobRunsVM
 from aws_tui.vm.file_manager.pane_vm import PaneState
 
@@ -112,6 +115,11 @@ _INDICATOR_COL_WIDTH: int = 3
 # and the scroll body's scrollbar (2). Smaller panes prioritize identity.
 _FULL_ROW_MIN_WIDTH: int = _DATETIME_COL_WIDTH + _INDICATOR_COL_WIDTH + 12 + 5
 
+#: What the runs list shows: a placeholder, the run rows, whether the Load more
+#: row follows, and the safety-limit row. A refresh that would show the same
+#: content leaves the mounted rows alone.
+_RowsContent = tuple[str | None, tuple[JobRunSummary, ...], bool, str | None]
+
 
 class _LoadMoreSentinel(Static):
     """Sentinel row appended at the bottom of the runs list when
@@ -148,15 +156,17 @@ class _JobRunRow(Horizontal):
     def compose(self) -> ComposeResult:
         marker = _STATE_MARKER.get(self._run.state, "?")
         name = self._run.name or self._run.job_run_id
-        ts = self._run.created_at.strftime(_DATETIME_FORMAT)
+        # The column header names the zone; the value is converted so it matches it.
+        ts = self._run.created_at.astimezone(UTC).strftime(_DATETIME_FORMAT)
         # Indicator cell USES intentional Rich markup (the colored
         # glyph in ``_STATE_MARKER`` — e.g. ``[green]✓[/green]``)
         # so it stays markup-on. NAME is AWS-controlled — job
         # submitters can give a job any name including ``[brackets]``
-        # and Rich's parser would crash on it. Datetime is safe but
-        # rendered with ``markup=False`` defensively.
+        # and Rich's parser would crash on it. The name pattern also
+        # allows control characters, so they are shown as escapes.
+        # Datetime is safe but rendered with ``markup=False`` defensively.
         yield Static(marker, classes="runs-cell-indicator")
-        yield Static(name, classes="runs-cell-name", markup=False)
+        yield Static(escape_controls(name), classes="runs-cell-name", markup=False)
         yield Static(ts, classes="runs-cell-datetime", markup=False)
 
 
@@ -273,6 +283,10 @@ class JobRunsPane(Widget, can_focus=True):
         # an event-loop hop's worth of cursor-trail.
         self._sub: DisposableBase | None = None
         self._rows_lock = asyncio.Lock()
+        # A poll notifies ``state`` (LOADING), maybe ``runs`` and ``state`` (IDLE)
+        # in one burst. They share one queued refresh.
+        self._rows_refresh_pending = False
+        self._rendered_rows: _RowsContent | None = None
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="runs-chip-row"):
@@ -293,8 +307,10 @@ class JobRunsPane(Widget, can_focus=True):
         with Horizontal(classes="runs-column-header"):
             yield Static("", classes="runs-cell-indicator")
             yield Static("NAME", classes="runs-cell-name")
-            yield Static("DATE & TIME", classes="runs-cell-datetime")
-        yield VerticalScroll(id="runs-body")
+            yield Static("DATE & TIME UTC", classes="runs-cell-datetime")
+        # The pane owns keyboard focus. A focused scroll body would take a
+        # click on a row and handle PgDn itself, as a scroll, not a load.
+        yield VerticalScroll(id="runs-body", can_focus=False)
 
     async def on_mount(self) -> None:
         self.border_title = "runs"
@@ -305,6 +321,9 @@ class JobRunsPane(Widget, can_focus=True):
         # needed against cross-VM `state` echoes from sibling EMR
         # VMs sharing the hub.
         self._sub = self._vm.on_property_changed.subscribe(on_next=self._on_vm_property_changed)
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._rows_refresh_pending, self._flush_rows_refresh
+        )
         await self._refresh_rows()
 
     def on_resize(self) -> None:
@@ -476,9 +495,19 @@ class JobRunsPane(Widget, can_focus=True):
             self._repaint_selection()
         elif prop == "state_filter":
             self.call_after_refresh(self._refresh_chips)
-            self.call_after_refresh(self._refresh_rows)
+            self._schedule_rows_refresh()
         elif prop in {"runs", "state"}:
-            self.call_after_refresh(self._refresh_rows)
+            self._schedule_rows_refresh()
+
+    def _schedule_rows_refresh(self) -> None:
+        if self._rows_refresh_pending:
+            return
+        self._rows_refresh_pending = True
+        self.call_after_refresh(self._flush_rows_refresh)
+
+    async def _flush_rows_refresh(self) -> None:
+        self._rows_refresh_pending = False
+        await self._refresh_rows()
 
     def _refresh_chips(self) -> None:
         active = self._vm.state_filter
@@ -522,6 +551,46 @@ class JobRunsPane(Widget, can_focus=True):
                 body.scroll_to_widget(row, animate=False, immediate=True)
                 break
 
+    def _rows_content(self) -> _RowsContent:
+        """Return what the runs list shows for the VM's current state."""
+        vm = self._vm
+        state = vm.state
+        # Order mirrors ``JobRunDetailPane._refresh``: PROVIDER-error
+        # states FIRST (UNREACHABLE / AUTH_REQUIRED / FORBIDDEN /
+        # ERROR), then LOADING, then EMPTY / empty-cache fallback,
+        # then the rows. The old ordering checked ``EMPTY or not
+        # runs`` before the error branches, so an UNREACHABLE pane
+        # with an empty ``runs`` cache (the typical post-error case)
+        # silently rendered "(no runs)" instead of the actionable
+        # placeholder.
+        # A background poll sets LOADING on rows that are already loaded; keep them shown and
+        # show the placeholder only when there is nothing to show yet.
+        if state is PaneState.LOADING and not vm.loaded_count:
+            return "loading…", (), False, None
+        # The error text can quote AWS data, so its control characters are shown as escapes.
+        if state is PaneState.UNREACHABLE:
+            text = vm.error_text or "endpoint unreachable — press r to retry"
+            return escape_controls(text), (), False, None
+        if state is PaneState.AUTH_REQUIRED:
+            return "authentication required — aws sso login --profile <X>", (), False, None
+        if state is PaneState.FORBIDDEN:
+            text = vm.error_text or "permission denied — check IAM policy"
+            return escape_controls(text), (), False, None
+        if state is PaneState.ERROR:
+            return escape_controls(vm.error_text or "error — press r to retry"), (), False, None
+        # The footer follows the loaded runs, not the filtered ones: a filter
+        # that hides every loaded run still leaves the next page to load.
+        limit_text = (
+            f"Showing first {vm.loaded_count} runs · safety limit"
+            if not vm.has_more and vm.limit_reached
+            else None
+        )
+        runs = vm.runs
+        if runs:
+            return None, runs, vm.has_more, limit_text
+        placeholder = "(no runs match the filter)" if vm.loaded_count else "(no runs)"
+        return placeholder, (), vm.has_more, limit_text
+
     async def _refresh_rows(self) -> None:
         # Initial mount and queued state/runs notifications share this DOM.
         async with self._rows_lock:
@@ -534,19 +603,18 @@ class JobRunsPane(Widget, can_focus=True):
             body = self.query_one("#runs-body", VerticalScroll)
         except Exception:
             return
+        content = self._rows_content()
+        # A poll that changed nothing must not rebuild the list: with 1,000 runs
+        # each rebuild takes more than a second on the event loop.
+        if content == self._rendered_rows:
+            # A refresh still brings the selected run back into view, as a rebuild does.
+            self.call_after_refresh(self._reveal_selection)
+            return
+        self._rendered_rows = None
         await body.remove_children()
         if not self.is_attached or not self._vm.is_constructed:
             return
-        state = self._vm.state
-        runs = self._vm.runs
-        # Order mirrors ``JobRunDetailPane._refresh``: PROVIDER-error
-        # states FIRST (UNREACHABLE / AUTH_REQUIRED / FORBIDDEN /
-        # ERROR), then LOADING, then EMPTY / empty-cache fallback,
-        # then the rows. The old ordering checked ``EMPTY or not
-        # runs`` before the error branches, so an UNREACHABLE pane
-        # with an empty ``runs`` cache (the typical post-error case)
-        # silently rendered "(no runs)" instead of the actionable
-        # placeholder.
+        placeholder, runs, load_more, limit_text = content
         # ``markup=False`` on every placeholder Static. The error
         # branches embed VM ``error_text`` (mapped from boto /
         # OSError) which routinely contains ``[…]`` — Rich would
@@ -554,78 +622,31 @@ class JobRunsPane(Widget, can_focus=True):
         # JobRunLogsPane already guard their analogue branches; this
         # was the asymmetric holdout. Static-string branches get
         # the guard too for parity.
-        # A background poll sets LOADING on rows that are already on screen; keep them shown and
-        # show the placeholder only when there is nothing to show yet.
-        if state is PaneState.LOADING and not runs:
-            await body.mount(Static("loading…", classes="runs-placeholder", markup=False))
-            return
-        if state is PaneState.UNREACHABLE:
-            await body.mount(
-                Static(
-                    self._vm.error_text or "endpoint unreachable — press r to retry",
-                    classes="runs-placeholder",
-                    markup=False,
-                )
-            )
-            return
-        if state is PaneState.AUTH_REQUIRED:
-            await body.mount(
-                Static(
-                    "authentication required — aws sso login --profile <X>",
-                    classes="runs-placeholder",
-                    markup=False,
-                )
-            )
-            return
-        if state is PaneState.FORBIDDEN:
-            await body.mount(
-                Static(
-                    self._vm.error_text or "permission denied — check IAM policy",
-                    classes="runs-placeholder",
-                    markup=False,
-                )
-            )
-            return
-        if state is PaneState.ERROR:
-            await body.mount(
-                Static(
-                    self._vm.error_text or "error — press r to retry",
-                    classes="runs-placeholder",
-                    markup=False,
-                )
-            )
-            return
-        if state is PaneState.EMPTY or not runs:
-            await body.mount(Static("(no runs)", classes="runs-placeholder", markup=False))
-            return
+        rows: list[Widget] = []
+        if placeholder is not None:
+            rows.append(Static(placeholder, classes="runs-placeholder", markup=False))
         # The cursor position is derived from `vm.selected_id`; on
         # first mount or after a refresh that clears the prior
         # selection, the VM-side restore logic re-points current
         # (or leaves it None). Either way, paint via id match —
         # there is no View-side fallback clamp needed.
         cursor_run_id = self._vm.selected_id
-        rows: list[Widget] = []
         for r in runs:
             row_classes = "runs-row"
             if r.job_run_id == cursor_run_id:
                 row_classes += " -selected"
             rows.append(_JobRunRow(r, run_id=r.job_run_id, classes=row_classes))
-        if self._vm.has_more:
+        if load_more:
             rows.append(
                 _LoadMoreSentinel(
                     "↓  Load more  (PgDn)",
                     classes="runs-row runs-load-more",
                 )
             )
-        elif self._vm.limit_reached:
-            rows.append(
-                Static(
-                    f"Showing first {len(runs)} runs · safety limit",
-                    classes="runs-row runs-load-more",
-                    markup=False,
-                )
-            )
+        elif limit_text is not None:
+            rows.append(Static(limit_text, classes="runs-row runs-load-more", markup=False))
         await body.mount_all(rows)
+        self._rendered_rows = content
         # Resolve current identity after actual mounting and the next layout;
         # selection may have changed while the children were being mounted.
         self.call_after_refresh(self._repaint_selection)

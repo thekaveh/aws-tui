@@ -25,6 +25,8 @@ from aws_tui.domain.transfer_history import (
 
 pytestmark = pytest.mark.unit
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def history_record(index: int = 1, **changes: object) -> TransferHistoryRecord:
     moment = datetime(2026, 10, 4, tzinfo=UTC) + timedelta(seconds=index)
@@ -140,6 +142,36 @@ def test_atomic_failed_replace_preserves_old_summary(
         store.save(replace(previous, bytes_done=10))
     assert store.load() == (previous,)
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="owner liveness uses POSIX signals")
+def test_a_save_removes_a_stage_a_killed_save_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    orphan = tmp_path / f".history-{dead.pid}-killed.tmp"
+    orphan.write_bytes(b"partial")
+    os.utime(orphan, (0, 0))  # idle since 1970, past the sweep's one-hour margin
+    running = tmp_path / f".history-{os.getpid()}-running.tmp"
+    running.write_bytes(b"in progress")
+    store = TransferHistoryStore(base_dir=tmp_path)
+    staged: list[str] = []
+    real_replace = os.replace
+
+    def recording_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        staged.append(Path(src).name)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", recording_replace)
+    store.save(history_record())
+
+    assert not orphan.exists()
+    assert running.read_bytes() == b"in progress"
+    [stage] = staged
+    assert stage.startswith(f".history-{os.getpid()}-")
+    assert stage.endswith(".tmp")
+    assert store.load() == (history_record(),)
 
 
 def test_load_skips_bad_files_and_clear_preserves_unowned_bytes(tmp_path: Path) -> None:
@@ -324,7 +356,7 @@ assert (Path(sys.argv[1]) / '0000000000000002.json').exists()
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ | {"PYTHONPATH": str(Path("src").absolute())},
+        env=os.environ | {"PYTHONPATH": str(REPO_ROOT / "src")},
     )
     scan_deadline_seconds = 3
     try:

@@ -15,10 +15,12 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Container
 from textual.widgets import Input, Static, TextArea
 from vmx import NULL_DISPATCHER, Message, MessageHub, PropertyChangedMessage
@@ -26,10 +28,19 @@ from vmx import NULL_DISPATCHER, Message, MessageHub, PropertyChangedMessage
 from aws_tui.demo.in_memory_emr import InMemoryEmr as _InMemoryEmr
 from aws_tui.domain.emr_serverless import JobRunDetail, JobRunState
 from aws_tui.domain.filesystem import AuthRequiredError, ProviderError
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.widgets.emr_serverless.clone_modal import JobRunCloneModal
+from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.vm.emr_serverless.clone_vm import JobRunCloneVM
 from aws_tui.vm.service_source_vm import ServiceSourceContext
-from tests.helpers import focus_and_settle, wait_until
+from tests.helpers import (
+    DATA_CONTROL_SEQUENCES,
+    assert_no_data_control_sequences,
+    drain_workers,
+    focus_and_settle,
+    terminal_frame,
+    wait_until,
+)
 
 _FIXED_TS = datetime(2026, 6, 27, 12, 0, 0, tzinfo=UTC)
 
@@ -160,6 +171,81 @@ async def test_enter_in_clone_input_opens_review_before_submission() -> None:
         assert not isinstance(pilot.app.screen, JobRunCloneModal)
 
 
+async def test_the_open_form_focuses_the_name_field_so_typing_lands_there() -> None:
+    """The form opened with focus on its scroll container, so typed text went nowhere."""
+    vm = _make_vm()
+    hub: MessageHub[Message] = MessageHub()
+
+    async with _CloneModalHostApp(vm, hub).run_test() as pilot:
+        await wait_until(
+            lambda: (
+                isinstance(pilot.app.screen, JobRunCloneModal) and pilot.app.focused is not None
+            ),
+            what="clone form focus",
+        )
+        modal = pilot.app.screen
+        assert isinstance(modal, JobRunCloneModal)
+        name = modal.query_one("#clone-name", Input)
+        assert pilot.app.focused is name
+
+        await pilot.press("x")
+
+        await wait_until(lambda: "x" in name.value, what="typed text in the name field")
+
+
+class _EnterForwardingCloneHostApp(_CloneModalHostApp):
+    """Routes Enter as ``AwsTuiApp.action_descend`` does for a modal.
+
+    A focused modal button is pressed. Any other focus calls the modal's
+    ``action_commit_focused``.
+    """
+
+    BINDINGS: ClassVar[list[Binding]] = [Binding("enter", "modal_commit", priority=True)]
+
+    enters_handled = 0
+
+    def action_modal_commit(self) -> None:
+        self.enters_handled += 1
+        focused = self.focused
+        if isinstance(focused, ModalButton):
+            focused.press()
+            return
+        screen = self.screen
+        assert isinstance(screen, JobRunCloneModal)
+        screen.action_commit_focused()
+
+
+async def test_enter_on_the_review_text_does_not_submit_the_job() -> None:
+    """Two Enters from a field started a job: the second hit the focused review text."""
+    vm = _make_vm()
+    vm.submit = AsyncMock(return_value="r-new")  # type: ignore[method-assign]
+    try:
+        app = _EnterForwardingCloneHostApp(vm, MessageHub())
+        async with app.run_test() as pilot:
+            modal = pilot.app.screen
+            assert isinstance(modal, JobRunCloneModal)
+            await focus_and_settle(modal.query_one("#clone-name", Input))
+            await pilot.press("enter")
+            await wait_until(lambda: modal.reviewing, what="Enter in a field opened the review")
+            scroll = modal.query_one("#clone-review-scroll")
+            await wait_until(lambda: scroll.has_focus, what="review text focused")
+            await pilot.press("enter")
+            await wait_until(lambda: app.enters_handled == 2, what="Enter on the review handled")
+            await drain_workers(app)
+            vm.submit.assert_not_awaited()
+            assert pilot.app.screen is modal
+            assert modal.reviewing
+            await focus_and_settle(modal.query_one("#clone-submit"))
+            await pilot.press("enter")
+            await wait_until(
+                lambda: not isinstance(pilot.app.screen, JobRunCloneModal),
+                what="the Submit button submitted the reviewed job",
+            )
+            vm.submit.assert_awaited_once()
+    finally:
+        vm.dispose()
+
+
 async def test_second_submit_while_the_first_is_in_flight_launches_one_job() -> None:
     """The re-entrancy guard is billing-critical and was untested.
 
@@ -270,6 +356,44 @@ async def test_review_shows_identity_changes_and_keeps_actions_reachable(
             vm.submit.assert_not_awaited()
     finally:
         vm.dispose()
+
+
+async def test_review_shows_control_characters_in_source_values_as_escapes() -> None:
+    """DEL and 8-bit CSI in a source run's values reached the terminal in the clone review.
+
+    The review shows the request as JSON, which writes ESC as ``\\u001b`` but
+    keeps DEL and the C1 controls as they are. The review keeps its line breaks
+    and the view model keeps the values.
+    """
+    hostile = f"{DATA_CONTROL_SEQUENCES}\x7f"
+    detail = replace(
+        _detail(),
+        entry_point_arguments=("--input", hostile),
+        spark_submit_parameters=f"--conf k={hostile}",
+    )
+    fake = _InMemoryEmr()
+    hub = MessageHub()
+    vm = JobRunCloneVM(detail, client=fake, hub=hub, dispatcher=NULL_DISPATCHER)
+    try:
+        async with _CloneModalHostApp(vm, hub).run_test(size=(160, 60)) as pilot:
+            modal = pilot.app.screen
+            modal.action_review()
+            review = modal.query_one("#clone-review", Static)
+            await wait_until(
+                lambda: modal.reviewing and review.region.height > 0, what="review shown"
+            )
+            frame = terminal_frame(pilot.app)
+
+            assert_no_data_control_sequences(frame)
+            assert "\x7f" not in frame, "raw DEL reached the terminal"
+            shown = str(review.content)
+            assert "\\x9bd\\x7f" in shown
+            assert shown.count("\n") == vm.review_text.count("\n")
+            assert vm.entry_point_arguments == detail.entry_point_arguments
+            assert "\x9b" in vm.review_text
+    finally:
+        vm.dispose()
+        fake.dispose()
 
 
 async def test_review_preserves_empty_newline_arguments_and_spark_whitespace() -> None:
@@ -823,3 +947,30 @@ def test_a_missing_job_run_id_is_told_to_check_the_run_list() -> None:
 
     assert "run list" in message
     assert "same token" not in message
+
+
+async def test_clone_name_shows_control_characters_as_escapes_and_saves_the_raw_name() -> None:
+    """A run name with ESC and 8-bit CSI showed them to the terminal in the name field.
+
+    The field shows the escaped name. An unedited name is saved raw; an edited one saves what the user typed.
+    """
+    hub = MessageHub()
+    vm = JobRunCloneVM(
+        replace(_detail(), name=DATA_CONTROL_SEQUENCES),
+        client=_InMemoryEmr(),
+        hub=hub,
+        dispatcher=NULL_DISPATCHER,
+    )
+    try:
+        async with _CloneModalHostApp(vm, hub).run_test(size=(120, 60)) as pilot:
+            modal = pilot.app.screen
+            name = modal.query_one("#clone-name", Input)
+            assert name.value == escape_controls(DATA_CONTROL_SEQUENCES)
+            modal.action_review()
+            assert vm.model.name == DATA_CONTROL_SEQUENCES
+
+            name.value = "edited-run"
+            modal.action_review()
+            assert vm.model.name == "edited-run"
+    finally:
+        vm.dispose()

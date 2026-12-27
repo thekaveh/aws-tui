@@ -31,15 +31,18 @@ from textual.widget import Widget
 from textual.widgets import Button, Static
 from vmx import Message, MessageHub
 
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.formatters import humanize_bytes
+from aws_tui.ui.widgets._deferred_refresh import requeue_pending_refresh_on_screen_change
 from aws_tui.vm.file_manager.transfer_history_vm import TransferHistoryVM
 from aws_tui.vm.file_manager.transfer_vm import TransferState, TransferVM
 from aws_tui.vm.file_manager.transfers_vm import TransfersVM
 
 # Seconds a completed/failed/cancelled transfer stays visible before it
 # fades out. Long enough that the user notices completion; short enough
-# that the box doesn't accumulate cruft. Override with $AWS_TUI_TRANSFER_LINGER
-# (used by tests so they don't have to sleep).
+# that the box doesn't accumulate cruft. $AWS_TUI_TRANSFER_LINGER sets it; it
+# is read once at import, and an invalid, negative or non-finite value uses
+# the default. 0 removes a finished row after the next refresh.
 _DEFAULT_LINGER_SECONDS = 3.0
 
 
@@ -75,6 +78,15 @@ class _TransferCancelButton(Button):
             tooltip="Cancel transfer",
             disabled=disabled,
         )
+
+
+class _TransferHistoryButton(Button):
+    """History or Recovery. Enter and Space both open it, as on the cancel control."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("enter", "press", show=False),
+        Binding("space", "press", show=False),
+    ]
 
 
 def _last_segment(uri: str) -> str:
@@ -241,7 +253,7 @@ class TransferRowWidget(Widget):
         self.add_class(_state_class(self._vm.state))
 
     def _name_text(self) -> str:
-        return _last_segment(self._vm.model.source_label)
+        return escape_controls(_last_segment(self._vm.model.source_label))
 
     def _dest_text(self) -> str:
         # Show the FULL destination URL (with scheme) rather than just
@@ -251,7 +263,7 @@ class TransferRowWidget(Widget):
         # where the file is going. Long URLs are truncated with
         # ellipsis by the per-theme CSS (`text-wrap: nowrap;
         # text-overflow: ellipsis` on `.transfer-dest-row`).
-        return f"→ {self._vm.model.destination_label}"
+        return f"→ {escape_controls(self._vm.model.destination_label)}"
 
     def _state_word(self) -> str:
         state = self._vm.state
@@ -288,12 +300,12 @@ class TransferRowWidget(Widget):
         total = self._vm.model.bytes_total
         state = self._vm.state
         # Terminal-state messaging is honest about what we know:
-        # COMPLETED with no total → "✓ done"; FAILED / CANCELLED with
-        # no progress → just the state word (the bar + left bar already
-        # convey what happened).
+        # COMPLETED with no total → "✓ done"; SKIPPED / FAILED /
+        # CANCELLED with no progress → just the state word (the bar +
+        # left bar already convey what happened).
         if state is TransferState.COMPLETED and (total is None or total <= 0):
             return "✓ done"
-        if state in (TransferState.FAILED, TransferState.CANCELLED) and (
+        if state in (TransferState.SKIPPED, TransferState.FAILED, TransferState.CANCELLED) and (
             total is None or total <= 0
         ):
             return ""
@@ -406,8 +418,12 @@ class TransfersOverlay(Widget, can_focus=True):
         yield VerticalScroll(id="transfers-overlay-inner")
         if self._history_vm is not None:
             with Horizontal(id="transfers-history-controls"):
-                yield Button("History", id="transfer-history-open", compact=True, flat=True)
-                yield Button("Recovery", id="transfer-recovery-open", compact=True, flat=True)
+                yield _TransferHistoryButton(
+                    "History", id="transfer-history-open", compact=True, flat=True
+                )
+                yield _TransferHistoryButton(
+                    "Recovery", id="transfer-recovery-open", compact=True, flat=True
+                )
 
     async def on_mount(self) -> None:
         self._vm_subs.append(
@@ -419,6 +435,9 @@ class TransfersOverlay(Widget, can_focus=True):
                     on_next=self._on_history_property_changed
                 )
             )
+        requeue_pending_refresh_on_screen_change(
+            self, lambda: self._rebuild_scheduled, self._rebuild_if_still_pending
+        )
         await self._rebuild()
 
     def on_unmount(self) -> None:
@@ -462,6 +481,11 @@ class TransfersOverlay(Widget, can_focus=True):
     def _on_history_property_changed(self, property_name: str) -> None:
         if property_name in {"load_state", "error_text", "records", "inspection"}:
             self._schedule_rebuild()
+
+    async def _rebuild_if_still_pending(self) -> None:
+        """Run the re-queued rebuild only if the original callback was really lost."""
+        if self._rebuild_scheduled:
+            await self._run_scheduled_rebuild()
 
     def _schedule_rebuild(self) -> None:
         """Queue one rebuild for a burst of changes.

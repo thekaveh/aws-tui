@@ -49,8 +49,8 @@ Pane {
     background: $bg;
     color: $text;
     border: solid $rule-dim;
-    border-title-color: $text-dim;
-    border-subtitle-color: $text-dim;
+    border-title-color: $text;
+    border-subtitle-color: $text;
 }
 
 Pane.-focused {
@@ -65,13 +65,6 @@ Pane.-focused {
    / on_blur — see ui/widgets/nav_menu.py. */
 Screen.-rail-active Pane.-focused {
     border: solid $rule-dim;
-}
-
-Pane .breadcrumb {
-    height: 1;
-    background: $bg-elev;
-    color: $accent-soft;
-    padding: 0 1;
 }
 
 Pane .column-header {
@@ -375,8 +368,8 @@ Toast {
 BrandBanner {
     border: round $rule-dim;
     background: $bg;
-    border-title-color: $text-dim;
-    border-subtitle-color: $text-dim;
+    border-title-color: $text;
+    border-subtitle-color: $text;
 }
 
 /* ── Transfers overlay (top-right floating box) ──────────────────────── */
@@ -720,9 +713,6 @@ JobRunDetailPane {
 JobRunDetailPane:focus-within {
     border: solid $accent;
 }
-JobRunDetailPane .detail-key {
-    color: $accent;
-}
 JobRunDetailPane .detail-row {
     background: $bg;
     color: $text;
@@ -798,6 +788,8 @@ GluePage .glue-detail-row.-warning { color: $warning; }
 GluePage .glue-detail-placeholder.-error,
 GluePage .glue-detail-row.-state-failed,
 GluePage .glue-detail-row.-state-stopped,
+GluePage .glue-detail-row.-state-error,
+GluePage .glue-detail-row.-state-expired,
 GluePage .glue-detail-row.-state-timeout { color: $danger; }
 GluePage .glue-detail-row.-state-running { color: $accent; }
 GluePage .glue-detail-row.-state-succeeded,
@@ -882,7 +874,6 @@ HintLegend .hint-label.-disabled {
 
 S3ConnectionsPanel .row-chip-edit:focus,
 S3ConnectionsPanel .row-chip-delete:focus {
-    border: tall $accent;
     text-style: bold reverse;
 }
 

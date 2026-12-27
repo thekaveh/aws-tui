@@ -224,7 +224,7 @@ class TransferHistoryVM:
         pending = self.runtime.begins_pending
         async with self._metadata_lock:
             await self._restore_interrupted_overwrites()
-            records = await self.runtime.disk.call(self._journal.load_history)
+            records = await self.runtime.disk.call_unreported(self._journal.load_history)
         return tuple(
             record
             for record in self._visible(records)
@@ -234,7 +234,9 @@ class TransferHistoryVM:
     async def _restore_interrupted_overwrites(self) -> None:
         """Put back originals that a killed overwrite left aside; never fails the load."""
         try:
-            outcomes = await self.runtime.disk.call(restore_interrupted_overwrites, self._journal)
+            outcomes = await self.runtime.disk.call_unreported(
+                restore_interrupted_overwrites, self._journal
+            )
         except Exception:
             _LOGGER.warning("Interrupted overwrites could not be checked.", exc_info=True)
             return
@@ -284,17 +286,21 @@ class TransferHistoryVM:
         if self._closed:
             return
         async with self._metadata_lock, self.runtime.mutation_lock:
+            excluded = frozenset(self.runtime.owned_ids)
+            interrupted_kept = self.runtime.begins_pending
             try:
-                await self.runtime.disk.call(
+                await self.runtime.disk.call_unreported(
                     self._journal.clear_history,
-                    exclude_ids=frozenset(self.runtime.owned_ids),
-                    exclude_interrupted=self.runtime.begins_pending,
+                    exclude_ids=excluded,
+                    exclude_interrupted=interrupted_kept,
                 )
             except Exception:
                 self.error_text = "Transfer history could not be cleared."
                 self._notify("error_text")
                 raise RecoveryRefused("persistence_error", self.error_text) from None
             self._eligibility.clear()
+            if not excluded and not interrupted_kept:
+                self.runtime.clear_save_warning()
         await self.load()
 
     def _record(self, tid: str) -> TransferHistoryRecord:

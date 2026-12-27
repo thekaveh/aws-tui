@@ -30,7 +30,7 @@ endpoint_url = "http://localhost:9000"
 region = "us-east-1"
 credentials = "keychain:minio-local"      # or env:PREFIX_, aws-profile:name, static
 force_path_style = true
-verify_tls = false                        # http:// MinIO -> no cert to verify
+verify_tls = true                         # default; no effect on an http:// endpoint
 
 [connections.r2-personal]
 kind = "s3-compatible"
@@ -50,15 +50,27 @@ must be TOML strings when present. `protected`, `force_path_style` and `verify_t
 must be TOML booleans (`true` / `false`), not quoted strings. `endpoint_url` must be an HTTP(S) endpoint. URL paths are preserved, but
 do not include URL username/password, query strings, or fragments.
 
-The UI
-and config loader apply the same validation, so an invalid hand-edited entry
-fails with a configuration error before a client is created. A key or table that
+The config loader checks the value types, `kind`, `endpoint_url` and the
+credential specification, so an entry that fails these checks stops with a
+configuration error before a client is created. The Settings form is stricter:
+the name must be 1 to 32 letters, digits, `-` or `_`, the region is required,
+and botocore must accept the endpoint host and the region. A hand-edited entry
+outside the form rules still loads, but its S3 calls fail when botocore refuses
+its host or region. A key or table that
 aws-tui does not know is also an error, so a misspelled `protected` cannot leave a
 connection unprotected. The setup screen and **Settings → S3-compatible connections**
 name the key. Use a `#` comment for your own notes.
 
 Every S3-compatible entry requires one of the credential specifications below;
 `static` also requires nonblank `access_key_id` and `secret_access_key`.
+
+Keys by kind: `profile`, `region` and `protected` apply to both kinds.
+`endpoint_url`, `credentials`, `access_key_id`, `secret_access_key`,
+`session_token`, `force_path_style` and `verify_tls` apply only to
+`kind = "s3-compatible"`. An `aws` entry that sets one of them still loads, and
+aws-tui ignores the key. It logs a warning that names the ignored keys and never
+their values. The next minor release refuses those keys on an `aws` entry as
+configuration errors, so move them to an `s3-compatible` entry before then.
 
 ## 2. Credential sources for S3-compatible connections
 The `credentials` field is dispatched at runtime:
@@ -129,6 +141,21 @@ If the selected connection is S3-compatible and its credentials cannot be
 read, for example from a locked keychain, aws-tui also opens **Connection
 setup**. It does not try another connection.
 
+Otherwise, aws-tui tries to open the selected connection in S3. If it fails,
+aws-tui marks it unreachable for the session. Causes include an expired SSO
+token or an endpoint that does not respond. A toast reports the failure, for
+example `Source: dev SSO session expired — trying next`.
+
+Next, aws-tui tries each other connection in resolver order and opens the first
+one that works. The active connection can therefore be a different account
+than the selected one. Both panes show local storage only when every connection
+fails or the launch budget runs out ([§4](#4-switching-between-connections-at-runtime)).
+
+When another connection opens, the selected one stays marked unreachable.
+`Shift+S` skips it, and the command palette does not offer it as an S3 source.
+To open it in S3 again, relaunch aws-tui, or start it with `--connection NAME`
+or `--profile NAME`.
+
 If access differs from your shell, compare the selected connection, profile
 and region. A known `[defaults].connection` wins over both environment profile
 variables; changing those variables alone cannot override it.
@@ -141,7 +168,9 @@ for session overrides and failure behavior.
 
 For AWS connections, region resolution follows the explicit connection
 region, the selected profile's configured region, `AWS_DEFAULT_REGION`, then
-`us-east-1`. The AWS CLI and botocore use `AWS_DEFAULT_REGION` before the
+`us-east-1`. The profile's region can come from `~/.aws/config` or
+`~/.aws/credentials`; as in botocore, a `region` in the credentials file wins
+over the one in the config file. The AWS CLI and botocore use `AWS_DEFAULT_REGION` before the
 profile's region, so a shell with that variable set can use a different region
 than aws-tui.
 
@@ -155,15 +184,16 @@ For each SSO-backed AWS connection, aws-tui checks the cached SSO token
 - It finds the SSO cache file the same way as the pinned botocore version.
 - It reads `expiresAt` and compares it with the current UTC time, with a
   60-second margin.
+- An expired access token still counts as `connected` when the cache also holds
+  a refresh token and a client registration that has not expired. botocore
+  refreshes the token on the next AWS call.
 - The result is `connected`, `expired` or `missing`.
 
-For non-SSO AWS profiles with no `sso_session` / `sso_start_url`, the offline
-probe returns `connected`; live boto calls then validate shared credentials,
-`credential_process`, env, or role-backed credentials.
-
 SSO-backed profiles use local AWS config and SSO cache reads only; no AWS
-network call. Non-SSO profiles return `connected` from the offline probe and
-are validated by the live boto path.
+network call. For non-SSO AWS profiles with no `sso_session` /
+`sso_start_url`, the offline probe returns `connected`; live boto calls then
+validate shared credentials, `credential_process`, env, or role-backed
+credentials.
 
 ### 3.1. Recovering credentials without relaunching
 
@@ -174,6 +204,24 @@ SSO session, run `aws sso login --profile <name>`. For missing non-SSO
 credentials, repair the shared credentials, `credential_process`, environment,
 or role source and verify it with `aws sts get-caller-identity --profile
 <name>`. aws-tui never runs the AWS CLI or writes credentials.
+
+The retry acts on the active connection only. After a startup fallback
+([§3](#3-auto-discovery-and-sso-cache-probe)), the active connection is the
+selected one that failed, not the last candidate that startup tried. The
+banner and the Glue, Athena and EMR pages name that same connection, so the
+retry, the banner and those pages agree.
+
+Startup can end with both panes local, because every connection failed or the
+launch budget ran out during or between attempts. The active connection is then
+the selected connection, and a retry tries it again.
+
+Startup does not switch to a connection whose SSO session has expired or that
+has no AWS credentials. It also does not switch to a connection whose offline
+check fails or whose secrets cannot be read. If startup switched to none of the
+connections it tried, the active connection is the selected one. When both
+panes are local, select S3 in the navigation
+([§4](#4-switching-between-connections-at-runtime)) or relaunch to retry the
+selected connection.
 
 The retry is pinned to the active connection's name, kind, region, profile,
 endpoint, and routing options. Credential values may rotate, but a profile or
@@ -252,12 +300,14 @@ Your current form input remains available. New input, another selection, or
 navigation prevents an older credential read from replacing the current form.
 
 `Shift+S` filters out connections that have been observed unreachable
-during the session in S3 panes (e.g. a stopped MinIO container). A
+during the session in S3 panes (e.g. a stopped MinIO container). The startup
+fallback also marks each connection that it could not open
+([§3](#3-auto-discovery-and-sso-cache-probe)). A
 one-line info toast names what was skipped on the first press. Selecting S3 from the nav after a local-only fallback retries the initial connection and clears that connection's unreachable mark. Pressing `r` on an unreachable pane and recovering it also clears the mark.
 
 `Shift+S` reads the keychain only for the source that it is about to open. If
-that source's credentials cannot be read, for example because the keychain is
-locked, `Shift+S` skips to the next source and a toast names the skipped one.
+that source's credentials cannot be read, `Shift+S` skips to the next source
+and a toast names the skipped one. For example, the keychain can be locked.
 Startup and its fallback chain also read only the credentials of the source
 that they try. An unreadable keychain entry of one connection therefore does
 not stop aws-tui from opening another connection.
@@ -275,16 +325,17 @@ intentionally do not consult or mutate the S3 pane reachability set. Athena
 follows the same rule.
 
 Authentication and service API failures remain visible in the mounted service
-instead of filtering or removing the connection from that source ring.
+instead of filtering or removing the connection from that source ring. Only
+connection-level S3 pane failures mark a connection unreachable.
 
 The bordered EMR, Glue, and Athena picker displays an exact selectable source
 as `connection-name · profile · region`, omitting `profile` when it matches
 the connection name. EMR application selection plus Glue and Athena view/resource selections are scoped to service, connection name, and region. Switching back may restore a still-valid identifier without crossing account or regional boundaries. Use **`Shift+A`** to cycle EMR applications;
 **`Shift+S`** always switches the service source.
 
-Resolver order remains explicit `[connections.*]` entries first, followed by
-auto-discovered AWS profiles whose names do not collide. Source cycling follows
-that resolver order without alphabetical resorting. A Glue table's S3,
+Source cycling follows the resolver order of
+[section 4](#4-switching-between-connections-at-runtime) without alphabetical
+resorting. A Glue table's S3,
 Athena, or Iceberg handoff is stricter. The handoff carries the catalog,
 database, table, connection name and region. The app opens that exact
 connection name and requires its region to match.
@@ -295,9 +346,7 @@ Athena is AWS-only: it never participates in an S3-compatible source ring. Its w
 scoped to the active connection name and region. Switching source cancels local loaders and result fetches and requests cancellation for any app-owned active Athena query. It awaits page shutdown before disposing the old Athena page and mounting a fresh page.
 
 No old-profile rows are retained while
-the new source loads. Resolver order is
-unchanged: explicit `[connections.*]` entries first, then non-colliding
-auto-discovered AWS profiles, and `Shift+S` follows that order.
+the new source loads.
 
 Glue's Iceberg metadata requests use an Athena workgroup from the same
 connection name and region. A remembered workgroup is revalidated against the
@@ -308,13 +357,20 @@ artifacts never cross a connection/region scope. `demo-dev`, `demo-prod`, and
 `demo-shared` intentionally contain disjoint Iceberg datasets to exercise this
 isolation.
 
-An access failure from a service API, such as EMR Serverless, Glue, or Athena `AccessDenied`, is service-scoped. It remains visible in that service page. It does not mark the connection unreachable or remove it from the source cycle. A connection is
-only marked unreachable by connection-level S3 pane failures.
-
 ## 5. Provider Configuration Patterns
 aws-tui enforces only the connection fields it passes to botocore: an HTTP(S)
 endpoint, region, addressing style, TLS verification choice, and credential
 source. Use the storage provider's current documentation to choose the exact endpoint and region. Also determine whether path-style addressing is required. Set `verify_tls = false` only for a controlled development endpoint whose certificate cannot be verified. aws-tui shows a warning when that setting is active.
+
+By default, botocore adds a CRC32 checksum to each upload. On an HTTPS
+endpoint, it sends the checksum as an `aws-chunked` trailer. Some S3-compatible
+services reject these trailers, so uploads to them fail. For such a service,
+set `AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED` in the environment. Or
+set `request_checksum_calculation = when_required` in `~/.aws/config`, in the
+`[default]` profile or in the profile that `AWS_PROFILE` names. Then botocore
+sends a checksum only when the S3 API requires one. Batch deletes
+(`delete_objects`) still send a CRC32 checksum, because the S3 API requires it
+for them.
 
 ## 6. Recommended 1-Day MPU Abort Lifecycle Rule
 Set a 1-day lifecycle rule to abort incomplete multipart uploads on
@@ -331,7 +387,7 @@ current rules and add this one. Review the merged result. Then put the merged do
 # 1. Fetch the current rules. Only a bucket with no lifecycle configuration
 #    (NoSuchLifecycleConfiguration) may start from an empty rule list; any
 #    other failure aborts so an auth or network error cannot masquerade as
-#    "no rules" and wipe the bucket's policies in step 3. Run these steps as
+#    "no rules" and wipe the bucket's policies in step 4. Run these steps as
 #    a script. `exit 1` stops execution on other failures.
 if ! aws s3api get-bucket-lifecycle-configuration --bucket <name> \
         > current-lifecycle.json 2> get-lifecycle.err; then
@@ -342,17 +398,30 @@ fi
 
 # 2. Append the abort rule to the existing Rules array. jq keeps every
 #    other rule intact and replaces a previous abort-incomplete-mpu rule, so
-#    the step is safe to rerun.
-jq '.Rules |= (map(select(.ID != "abort-incomplete-mpu")) + [{
+#    the step is safe to rerun. The merged document holds only Rules: the
+#    put rejects the other key that the get output can carry,
+#    TransitionDefaultMinimumObjectSize.
+jq '{Rules: (.Rules | map(select(.ID != "abort-incomplete-mpu")) + [{
       "ID": "abort-incomplete-mpu",
       "Status": "Enabled",
       "Filter": {},
       "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
-    }])' current-lifecycle.json > merged-lifecycle.json || exit 1
+    }])}' current-lifecycle.json > merged-lifecycle.json || exit 1
 
-# 3. Review merged-lifecycle.json, then apply the merged document.
+# 3. Keep the bucket's TransitionDefaultMinimumObjectSize. The put sets it
+#    with its own option. Without the option, the put resets it to the
+#    default.
+size_args=()
+min_size=$(jq -r '.TransitionDefaultMinimumObjectSize // empty' \
+    current-lifecycle.json) || exit 1
+if [ -n "$min_size" ]; then
+    size_args=(--transition-default-minimum-object-size "$min_size")
+fi
+
+# 4. Review merged-lifecycle.json, then apply the merged document.
 aws s3api put-bucket-lifecycle-configuration \
-    --bucket <name> --lifecycle-configuration file://merged-lifecycle.json
+    --bucket <name> --lifecycle-configuration file://merged-lifecycle.json \
+    "${size_args[@]}"
 ```
 
 For a bucket with no existing rules the merged document is exactly:
@@ -408,9 +477,15 @@ The setup actions, form, and rail choices are reachable by keyboard at 120×40. 
 
 ## 8. Transfer history and interrupted journals
 aws-tui writes a durable JSONL `begin` record under
-`<cache-dir>/transfers/<id>.jsonl` while each transfer is active. Terminal
-operations save a durable history summary before removing their active journal.
-Startup scans current-schema interrupted journals in a background worker and shows their outcomes as unknown in Recovery. Legacy diagnostic streams are excluded from History and Recovery. Automatic replay and multipart resume,
+`<cache-dir>/transfers/<id>.jsonl` while each transfer is active. A copy, move,
+delete or History retry with verified connections saves a durable history
+summary before it removes its active journal. Startup scans the current-schema
+interrupted journals of these operations in a background worker and shows their
+outcomes as unknown in Recovery. Historical-version transfers, folder uploads
+and syncs keep only the diagnostic journal. They save no summary and do not
+appear in History or Recovery; see
+[What gets saved](cookbook.md#41-what-gets-saved).
+Legacy diagnostic streams are excluded from History and Recovery. Automatic replay and multipart resume,
 including persisted upload IDs, remain unsupported; see the
 [cookbook](cookbook.md#4-inspect-transfer-history-and-recovery-after-a-restart) for
 inspection and cleanup.
@@ -454,6 +529,10 @@ its remote companion is protected.
 | Submit an EMR run or start an Athena query | Blocked |
 | Inspect Iceberg metadata through a new Athena execution | Blocked |
 | Cancel an existing Athena query or EMR run | Allowed under existing ownership and confirmation checks |
+
+The table covers the shipped services. A new service blocks remote changes on a
+protected connection only when it binds its client to the protection guard
+([Adding a New Service](adding-a-service.md#2-steps), step 2).
 
 The application checks the bound connection after confirmation and before a
 provider mutation starts. Changing the visible source does not redirect an

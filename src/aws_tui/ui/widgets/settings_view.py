@@ -133,6 +133,10 @@ class SettingsView(Widget):
         # Settings row should keep focus on the rail.
         self.call_after_refresh(lambda: self._maybe_focus(title))
 
+    def focus_default_target(self) -> Widget | None:
+        """The control :meth:`focus_default` focuses, also after a dialog closes."""
+        return self._section_focus_target()
+
     def _section_focus_target(self) -> Widget | None:
         try:
             first = self.query_one("#section-connections", Collapsible)

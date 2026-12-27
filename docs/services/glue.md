@@ -1,7 +1,8 @@
 # AWS Glue and Iceberg Metadata
 
 The Glue service is an AWS-only, read-only operations console for Data Catalog
-tables, ETL jobs, crawlers, and bounded Apache Iceberg metadata inspection. It
+tables, ETL jobs, crawlers, and bounded Apache Iceberg metadata inspection.
+The Iceberg metadata tabs read through Athena queries (section 3). It
 also provides typed handoffs to S3 and Athena without executing a query or
 changing resources automatically.
 
@@ -46,8 +47,9 @@ The table detail enables Iceberg controls only when normalized Glue metadata
 contains an exact Iceberg marker. The tabs **Snaps** (snapshots), **Hist**
 (history), **Mnfst** (manifests), **Files**, **Parts** (partitions) and
 **Refs** (references) load on demand through bounded Athena metadata
-queries. Each tab owns its own loading, failure, retry, paging, and selection
-state, so one failed query does not erase successful sibling tabs.
+queries. Each tab owns its own loading, failure, retry and paging state, so one
+failed query does not erase successful sibling tabs. Leaving **Snaps** clears the
+selected snapshot, and each tab reopens at its first row.
 
 The bounded limits and required permissions are documented in the
 [Cookbook](../cookbook.md#71-iceberg-detection-and-metadata-views). These
@@ -111,7 +113,7 @@ Applicable KMS charges are separate.
 Select a different snapshot on **Snaps**, then open **Peek** to load its rows.
 Reopening Peek with the same snapshot does not repeat the scan.
 After a failed or cancelled reload, retained rows keep their successful snapshot label.
-Use **Retry** to load the selected snapshot.
+Use the retry button (`↻`) to load the selected snapshot.
 
 Peek needs the optional [`duckdb` extra](../install.md#2-optional-extras) and an AWS profile connection.
 It does not appear for `s3-compatible` connections.
@@ -145,7 +147,7 @@ editor is prefilled for review; neither command executes SQL.
 ## 5. Compare table definitions
 
 Press `Ctrl+G` or choose **Compare Glue tables** in the command palette. The comparison opens with both tables unset. Each side has its own configured
-AWS source, editable region (commit with **Apply region**), database, and table. Catalog is fixed to `AwsDataCatalog`.
+AWS source, editable region (commit with **Apply region**), database, and table. `Enter` in the region field also applies it. Catalog is fixed to `AwsDataCatalog`.
 
 Choose each table explicitly; matching
 names never select a counterpart. **Pin open → Left/Right** captures the table
@@ -186,6 +188,11 @@ and arrows move within selectors. `Ctrl+1` / `Ctrl+2` focuses the Left/Right sou
 **Differences only**. Unavailable values remain in that filtered view. `Ctrl+C` or **Copy full summary** always exports the complete comparison with
 both references, timestamps and freshness, regardless of the filter.
 
+`Ctrl+1` and `Ctrl+2` need a terminal that reports them through the kitty
+keyboard protocol. Other terminals send `Ctrl+1` as `1` and `Ctrl+2` as
+`Ctrl+@`. `Tab` also reaches both source selectors. See
+[Keyboard shortcuts and terminal input](../platforms.md#11-keyboard-shortcuts-and-terminal-input).
+
 Copy is
 disabled until both definitions are available. **View full summary** provides a
 read-only selectable version when clipboard delivery is unavailable; clipboard
@@ -194,6 +201,9 @@ first, then the comparison, restoring the page's focus.
 
 Comparison uses only Glue database listing, table listing and table-detail
 reads. It performs no partition/statistics reads, Athena queries or writes.
+
+Each side lists the first 100 databases or tables. **More DBs** and **More tables**
+fetch the next page when Glue reports more. They are disabled while that side is loading.
 Each side's listing stops at 1,000 items, 64 page requests, repeated tokens or
 three consecutive empty pages. Closing invalidates pending work immediately;
 cleanup drains requests that resist cancellation without publishing stale data.

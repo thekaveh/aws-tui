@@ -13,7 +13,7 @@ import pytest
 from aws_tui.ui.widgets.modal_button import ModalButton
 from aws_tui.ui.widgets.toast import Toast
 from aws_tui.vm.chrome.toast_vm import ToastLevel, ToastModel
-from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, wait_until
+from tests.helpers import EVENT_TIMEOUT_SECONDS, drain_workers, settled_screenshot, wait_until
 from tests.snapshot.apps.transfer_history import snapshot_history_app
 from tests.transfer_history_helpers import NAME
 
@@ -145,8 +145,7 @@ def test_transfer_history_snapshot(tmp_path, snap_compare, size, mode):
                     )
                 )
             )
-        await pilot.pause()
-        svg = unescape(app.export_screenshot()).replace("\xa0", " ")
+        svg = unescape(await settled_screenshot(app)).replace("\xa0", " ")
         required = (
             (
                 "Refuse overwrite",

@@ -13,16 +13,16 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, VerticalScroll
 from textual.css.query import NoMatches
-from textual.document._document import Document, EditResult, Selection
-from textual.document._edit import Edit
 from textual.message import Message
 from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, Static, TextArea
+from textual.widgets.text_area import Document, Edit, EditResult, Selection
 from vmx import Message as HubMessage
 from vmx import MessageHub
 
-from aws_tui.domain.query import QueryContext
+from aws_tui.domain.query import QueryContext, QueryState
+from aws_tui.ui.control_chars import escape_controls
 from aws_tui.ui.formatters import humanize_bytes
 from aws_tui.ui.widgets._worker import DeferredWorkerMixin
 from aws_tui.ui.widgets.athena.authoring_dialogs import (
@@ -536,9 +536,13 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         round trip: no repaint, no key handling, and no way to reach the cancel
         key -- while clicking the very same control stayed responsive, because
         the button path already dispatched. Both paths now take this one.
+
+        The worker is not exclusive: replacing it would cancel the running
+        query and start a second, billed one. The view model ignores a Run
+        while it is busy.
         """
         self._sync_sql_from_editor()
-        self._run_lifecycle_worker(self._vm.execute, group="athena-query-execute")
+        self._run_lifecycle_worker(self._vm.execute, group="athena-query-execute", exclusive=False)
 
     def dispatch_cancel(self) -> None:
         """Cancel on a worker, for the same reason as :meth:`dispatch_execute`."""
@@ -581,6 +585,7 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             self.query_one("#athena-cancel", Button),
             self.query_one("#athena-drafts", Button),
             self.query_one("#athena-authoring", Button),
+            self.query_one("#athena-query-options", Button),
             self.query_one("#athena-query-status", Static),
             self.query_one("#athena-query-detail", VerticalScroll),
         )
@@ -589,6 +594,8 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
         try:
             index = targets.index(focused)
         except ValueError:
+            # A control this ring does not list must not trap Tab.
+            self._move_focus_outside_surface(focus_chain, forward=forward)
             return
         candidates = targets[index + 1 :] if forward else targets[:index][::-1]
         for target in candidates:
@@ -699,13 +706,14 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             or self._vm.state is not None
             or self._vm.validation_error is not None
             or self._vm.error_text is not None
+            or self._vm.draft_execution_blocked
         ):
             # Authoring feedback must never replace execution ownership,
-            # progress, validation or error feedback for Run/Stop.
+            # progress, validation, error or draft-block feedback for Run/Stop.
             message = self._status_text()
-        status.update(f"{document}{' *' if authoring.dirty else ''} · {message}")
+        status.update(escape_controls(f"{document}{' *' if authoring.dirty else ''} · {message}"))
         status.tooltip = Text(
-            str(authoring.path) if authoring.path else "Unsaved local SQL document"
+            escape_controls(str(authoring.path)) if authoring.path else "Unsaved local SQL document"
         )
         authoring_button.disabled = not self.authoring_available()
         options_button.disabled = not self.authoring_available()
@@ -729,10 +737,21 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             state = "RESOLVING TABLE CONTEXT"
         elif self._vm.is_submitting:
             state = "SUBMITTING"
+        elif self._vm.validation_error is not None:
+            # The refused SQL is not the execution that the state describes.
+            return "INVALID QUERY"
+        elif (
+            self._vm.error_text is not None
+            and not self._vm.is_executing
+            and self._vm.state in (None, QueryState.QUEUED, QueryState.RUNNING)
+        ):
+            # A failed request or poll leaves no query in flight, so the last
+            # QUEUED or RUNNING state it reported is not current.
+            state = "REQUEST FAILED"
+        elif self._vm.draft_execution_blocked and not self._vm.is_executing:
+            return "Run blocked · see Drafts"
         elif self._vm.state is not None:
             state = self._vm.state.value
-        elif self._vm.validation_error is not None:
-            state = "INVALID QUERY"
         elif self._vm.error_text is not None:
             state = "REQUEST FAILED"
         elif not self._vm.sql:
@@ -782,14 +801,7 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             elif type(value) is not int or value < 10_000_000:
                 cutoff = "Invalid workgroup metadata"
             else:
-                readable = (
-                    humanize_bytes(value)
-                    .replace("kB", "KiB")
-                    .replace("MB", "MiB")
-                    .replace("GB", "GiB")
-                    .replace("TB", "TiB")
-                )
-                cutoff = f"{value} bytes ({readable})"
+                cutoff = f"{value} bytes ({humanize_bytes(value)})"
         rows.append(f"Scan cutoff     {cutoff}")
         reason = self._vm.reuse_unavailable_reason
         reuse = (
@@ -828,7 +840,9 @@ class AthenaQueryView(DeferredWorkerMixin, Widget):
             and self._vm.draft_error_text
         ):
             rows.append(self._vm.draft_error_text)
-        return "\n".join(rows) if rows else "No execution yet"
+        # Paths, state reasons and error messages are unconstrained strings, and
+        # each row is one line: a line feed in a value must not draw a new row.
+        return "\n".join(escape_controls(row) for row in rows) if rows else "No execution yet"
 
 
 __all__ = ["AthenaQueryView"]

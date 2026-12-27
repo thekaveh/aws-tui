@@ -349,10 +349,11 @@ class LocalFS:
         except OSError as exc:
             raise _map_os_error(exc, host.as_posix()) from exc
 
-    async def claim_directory(self, path: PathRef) -> str:
+    async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
         if path.is_root:
             raise ConflictError(path.as_posix())
         if _WINDOWS:
+            # Windows has no POSIX mode: each claim inherits the parent folder's permissions.
             try:
                 return await anyio.to_thread.run_sync(
                     _windows_claim_directory,
@@ -373,6 +374,7 @@ class LocalFS:
                     _rooted_claim_directory,
                     self._root,
                     path,
+                    private,
                 )
             except FileExistsError as exc:
                 raise ConflictError(path.as_posix()) from exc
@@ -387,6 +389,7 @@ class LocalFS:
             return await anyio.to_thread.run_sync(
                 _unrooted_claim_directory,
                 host.as_posix(),
+                private,
             )
         except FileExistsError as exc:
             raise ConflictError(host.as_posix()) from exc
@@ -477,7 +480,7 @@ class LocalFS:
             quarantine = AnyioPath(Path(host.as_posix()).with_name(operation_name("delete")))
             try:
                 await anyio.to_thread.run_sync(
-                    _rename_no_replace,
+                    partial(_rename_no_replace, fresh_destination=True),
                     original.as_posix(),
                     quarantine.as_posix(),
                 )
@@ -518,7 +521,7 @@ class LocalFS:
                             host.as_posix(),
                             claimed_original.as_posix(),
                         )
-                    except OSError as restore_exc:
+                    except (OSError, ProviderError) as restore_exc:
                         raise ProviderError(
                             "delete failed and the original could not be restored "
                             f"from {host.as_posix()}: {restore_exc}"
@@ -949,18 +952,21 @@ class LocalFS:
         progress: ProgressCallback | None = None,
         overwrite: bool = True,
         stage_claim: Callable[[str], None] | None = None,
+        file_mode: int | None = None,
     ) -> None:
         host = self._resolve_leaf(path)
         flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if overwrite else os.O_EXCL)
+        # The mode is given at creation, and the umask reduces it. Never set it by a later chmod.
+        create_mode = 0o666 if file_mode is None else file_mode & 0o777
         # The claim owns a late opener result until a file object takes it.
         claim = _FdClaim()
         try:
             if _WINDOWS:
                 opener = partial(_windows_open, self._root, path, flags)
             elif self._root is not None:
-                opener = partial(_rooted_open, self._root, path, flags)
+                opener = partial(_rooted_open, self._root, path, flags, create_mode)
             else:
-                opener = partial(_open_nofollow, host.as_posix(), flags)
+                opener = partial(_open_nofollow, host.as_posix(), flags, mode=create_mode)
             if stage_claim is None:
                 fd = await anyio.to_thread.run_sync(claim.open_with, opener)
             else:
@@ -999,6 +1005,23 @@ class LocalFS:
             raise _map_os_error(exc, host.as_posix()) from exc
         finally:
             claim.abandon()
+
+    async def posix_file_mode(self, path: PathRef) -> int | None:
+        """Return the entry's permission bits masked to ``0o777``, or None on Windows.
+
+        ``lstat`` is used: a symlink reports its own mode, and the copy then refuses it.
+        """
+        if _WINDOWS:
+            return None
+        host = self._resolve_leaf(path)
+        try:
+            if self._root is not None:
+                value = await anyio.to_thread.run_sync(_rooted_lstat, self._root, path)
+            else:
+                value = await anyio.to_thread.run_sync(os.lstat, host.as_posix())
+        except OSError as exc:
+            raise _map_os_error(exc, host.as_posix()) from exc
+        return stat.S_IMODE(value.st_mode) & 0o777
 
 
 # ---------------------------------------------------------------------------
@@ -2311,13 +2334,13 @@ def _validate_relative(path: PathRef) -> None:
         raise ProviderError(f"path {path.as_posix()!r} contains an unsafe segment")
 
 
-def _open_nofollow(path: str, flags: int, *, dir_fd: int | None = None) -> int:
+def _open_nofollow(path: str, flags: int, *, dir_fd: int | None = None, mode: int = 0o666) -> int:
     nofollow = getattr(os, "O_NOFOLLOW", None)
     if nofollow is None:
         raise ProviderError("this platform does not support secure no-follow file opens")
     if dir_fd is not None and os.open not in os.supports_dir_fd:
         raise ProviderError("this platform does not support secure relative filesystem operations")
-    return os.open(path, flags | nofollow, 0o666, dir_fd=dir_fd)
+    return os.open(path, flags | nofollow, mode, dir_fd=dir_fd)
 
 
 def _open_root(root: Path) -> int:
@@ -2365,9 +2388,9 @@ def _open_rooted_directory(root: Path, path: PathRef) -> int:
         raise
 
 
-def _rooted_open(root: Path, path: PathRef, flags: int) -> int:
+def _rooted_open(root: Path, path: PathRef, flags: int, mode: int = 0o666) -> int:
     with _rooted_parent(root, path) as (parent_fd, name):
-        return _open_nofollow(name, flags, dir_fd=parent_fd)
+        return _open_nofollow(name, flags, dir_fd=parent_fd, mode=mode)
 
 
 def _rooted_lstat(root: Path, path: PathRef) -> os.stat_result:
@@ -2421,15 +2444,65 @@ def _rooted_mkdir(root: Path, path: PathRef) -> None:
         os.close(current)
 
 
-def _rooted_claim_directory(root: Path, path: PathRef) -> str:
+def _claim_mode(private: bool) -> int:
+    # The umask reduces 0o777, as for mkdir. The mode is set at creation, never by a later
+    # chmod: the ownership revision includes st_ctime_ns.
+    return 0o700 if private else 0o777
+
+
+def _rooted_claim_directory(root: Path, path: PathRef, private: bool = True) -> str:
     with _rooted_parent(root, path) as (parent_fd, name):
-        os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        os.mkdir(name, mode=_claim_mode(private), dir_fd=parent_fd)
         created = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         return _local_etag(created)
 
 
-def _rename_no_replace_at(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
-    """Atomically rename entries relative to already validated directories."""
+# A file system without a no-replace rename (NFS, 9p as in WSL2 /mnt/c, ecryptfs, FUSE without
+# rename2) or an old kernel answers renameat2/renamex_np with one of these at run time.
+_NO_REPLACE_RENAME_UNSUPPORTED = frozenset(
+    {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}
+)
+
+
+def _no_replace_folder_rename_unsupported(dst: str) -> ProviderError:
+    return ProviderError(
+        f"this file system cannot rename a folder without the risk of replacing one: {dst}"
+    )
+
+
+def _link_and_unlink_at(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+    # A hard link refuses an existing destination, so a file still never replaces one.
+    os.link(
+        src,
+        dst,
+        src_dir_fd=src_fd,
+        dst_dir_fd=dst_fd,
+        follow_symlinks=False,
+    )
+    os.unlink(src, dir_fd=src_fd)
+
+
+def _rename_folder_to_fresh_name(
+    src: str, dst: str, *, src_fd: int | None = None, dst_fd: int | None = None
+) -> None:
+    # Only for a claim: a fresh random operation name cannot name an existing user folder,
+    # so this plain rename cannot replace one. A name that exists anyway is refused.
+    try:
+        os.stat(dst, dir_fd=dst_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        os.rename(src, dst, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+        return
+    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
+
+
+def _rename_no_replace_at(
+    src_fd: int, src: str, dst_fd: int, dst: str, *, fresh_destination: bool = False
+) -> None:
+    """Atomically rename entries relative to already validated directories.
+
+    ``fresh_destination`` marks ``dst`` as a fresh ``operation_name``, so a folder can still
+    be claimed where the file system has no no-replace rename.
+    """
     libc = ctypes.CDLL(None, use_errno=True)
     src_bytes = os.fsencode(src)
     dst_bytes = os.fsencode(dst)
@@ -2451,20 +2524,26 @@ def _rename_no_replace_at(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
         )  # RENAME_NOREPLACE
     else:
         source = os.stat(src, dir_fd=src_fd, follow_symlinks=False)
-        if stat.S_ISDIR(source.st_mode):
+        if not stat.S_ISDIR(source.st_mode):
+            _link_and_unlink_at(src_fd, src, dst_fd, dst)
+        elif fresh_destination:
+            _rename_folder_to_fresh_name(src, dst, src_fd=src_fd, dst_fd=dst_fd)
+        else:
             raise ProviderError("this platform lacks atomic no-replace directory rename support")
-        os.link(
-            src,
-            dst,
-            src_dir_fd=src_fd,
-            dst_dir_fd=dst_fd,
-            follow_symlinks=False,
-        )
-        os.unlink(src, dir_fd=src_fd)
         return
     if result != 0:
         code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code), dst)
+        if code not in _NO_REPLACE_RENAME_UNSUPPORTED:
+            raise OSError(code, os.strerror(code), dst)
+        source = os.stat(src, dir_fd=src_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(source.st_mode):
+            _link_and_unlink_at(src_fd, src, dst_fd, dst)
+        elif fresh_destination:
+            _rename_folder_to_fresh_name(src, dst, src_fd=src_fd, dst_fd=dst_fd)
+        else:
+            raise _no_replace_folder_rename_unsupported(dst) from OSError(
+                code, os.strerror(code), dst
+            )
 
 
 def _require_removable_tree_at(parent_fd: int, name: str, value: os.stat_result) -> None:
@@ -2520,7 +2599,7 @@ def _remove_tree_at(parent_fd: int, name: str, value: os.stat_result) -> None:
 def _restore_claim(parent_fd: int, quarantine: str, original: str) -> None:
     try:
         _rename_no_replace_at(parent_fd, quarantine, parent_fd, original)
-    except OSError as restore_exc:
+    except (OSError, ProviderError) as restore_exc:
         raise ProviderError(
             "filesystem mutation failed and the claimed entry could not be restored from "
             f"{quarantine}: {restore_exc}"
@@ -2539,7 +2618,7 @@ def _rooted_delete(
         ):
             raise ConflictError(f"source changed: {path.as_posix()}")
         quarantine = operation_name("delete")
-        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine)
+        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine, fresh_destination=True)
         try:
             claimed = os.stat(quarantine, dir_fd=parent_fd, follow_symlinks=False)
             if _local_stable_identity(claimed) != _local_stable_identity(observed):
@@ -2560,8 +2639,9 @@ def _rooted_delete_empty_directory(
             _local_etag(observed), expected_etag
         ):
             raise ConflictError(f"source changed: {path.as_posix()}")
+        _require_claimable_empty_directory_at(parent_fd, name, observed)
         quarantine = operation_name("rmdir")
-        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine)
+        _rename_no_replace_at(parent_fd, name, parent_fd, quarantine, fresh_destination=True)
         try:
             claimed = os.stat(quarantine, dir_fd=parent_fd, follow_symlinks=False)
             if _local_stable_identity(claimed) != _local_stable_identity(observed):
@@ -2729,9 +2809,9 @@ def _unrooted_sync_stage_directories(path: Path) -> None:
         os.close(directory_fd)
 
 
-def _unrooted_claim_directory(path: str) -> str:
+def _unrooted_claim_directory(path: str, private: bool = True) -> str:
     host = Path(path)
-    host.mkdir(mode=0o700)
+    host.mkdir(mode=_claim_mode(private))
     created = host.lstat()
     return _local_etag(created)
 
@@ -2767,8 +2847,12 @@ def _unrooted_atomic_publish_directory_no_replace(
     return _local_etag(os.lstat(dst))
 
 
-def _rename_no_replace(src: str, dst: str) -> None:
-    """Atomically rename without replacing an existing destination."""
+def _rename_no_replace(src: str, dst: str, *, fresh_destination: bool = False) -> None:
+    """Atomically rename without replacing an existing destination.
+
+    ``fresh_destination`` marks ``dst`` as a fresh ``operation_name``, so a folder can still
+    be claimed where the file system has no no-replace rename.
+    """
     if os.name == "nt":
         Path(src).rename(dst)
         return
@@ -2793,7 +2877,18 @@ def _rename_no_replace(src: str, dst: str) -> None:
         return
     if result != 0:
         code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code), dst)
+        if code not in _NO_REPLACE_RENAME_UNSUPPORTED:
+            raise OSError(code, os.strerror(code), dst)
+        if stat.S_ISDIR(os.lstat(src).st_mode):
+            if fresh_destination:
+                _rename_folder_to_fresh_name(src, dst)
+                return
+            raise _no_replace_folder_rename_unsupported(dst) from OSError(
+                code, os.strerror(code), dst
+            )
+        # A hard link refuses an existing destination, so a file still never replaces one.
+        os.link(src, dst, follow_symlinks=False)
+        Path(src).unlink()
 
 
 def restore_overwrite_backup(
@@ -2831,11 +2926,47 @@ def _supports_atomic_directory_publish(*, descriptor_relative: bool) -> bool:
     return hasattr(libc, "renamex_np") or hasattr(libc, "renameat2")
 
 
+def _require_claimable_empty_directory(src: str) -> None:
+    """Refuse what ``rmdir`` would refuse, while the folder still has its own name.
+
+    On a file system without a no-replace rename, a claim that then fails cannot be restored by
+    name, so the folder would stay hidden. ``rmdir`` needs an empty folder, and write and search
+    access to its parent. Anything else (a symlink, a file) keeps the existing path.
+    """
+    if not stat.S_ISDIR(os.lstat(src).st_mode):
+        return
+    with os.scandir(src) as entries:
+        if next(entries, None) is not None:
+            raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), src)
+    if not os.access(Path(src).parent, os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, "parent directory is not writable and searchable", src)
+
+
+def _require_claimable_empty_directory_at(parent_fd: int, name: str, value: os.stat_result) -> None:
+    """Descriptor-relative counterpart of ``_require_claimable_empty_directory``."""
+    if not stat.S_ISDIR(value.st_mode):
+        return
+    directory_fd = _open_nofollow(name, os.O_RDONLY | _O_DIRECTORY, dir_fd=parent_fd)
+    try:
+        with os.scandir(directory_fd) as entries:
+            if next(entries, None) is not None:
+                raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), name)
+    finally:
+        os.close(directory_fd)
+    if not os.access(".", os.W_OK | os.X_OK, dir_fd=parent_fd):
+        raise PermissionError(errno.EACCES, "parent directory is not writable and searchable", name)
+
+
 def _claim_and_remove_empty_directory(
     src: str, quarantine: str, expected_etag: str | None = None
 ) -> None:
-    """Atomically claim ``src`` and remove it only when it is empty."""
-    _rename_no_replace(src, quarantine)
+    """Atomically claim ``src`` and remove it only when it is empty.
+
+    ``quarantine`` must be a fresh ``operation_name``. The checks that ``rmdir`` would fail on
+    run before the claim, so a refused folder keeps its name.
+    """
+    _require_claimable_empty_directory(src)
+    _rename_no_replace(src, quarantine, fresh_destination=True)
     try:
         if expected_etag is not None and not _local_revision_matches(
             _local_etag(os.lstat(quarantine)), expected_etag
@@ -2845,7 +2976,7 @@ def _claim_and_remove_empty_directory(
     except BaseException as exc:
         try:
             _rename_no_replace(quarantine, src)
-        except OSError as restore_exc:
+        except (OSError, ProviderError) as restore_exc:
             raise ProviderError(
                 "empty-directory deletion failed and the claimed directory could not be "
                 f"restored from {quarantine}: {restore_exc}"

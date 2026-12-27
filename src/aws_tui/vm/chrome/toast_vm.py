@@ -41,8 +41,9 @@ class ToastModel:
     Parameters
     ----------
     id:
-        Stable identifier used by callers to dismiss specific toasts and to
-        dedupe re-raises (the stack tolerates duplicates — caller dedupes).
+        Stable identifier used by callers to dismiss specific toasts. A
+        re-raise of the same id replaces the existing toast, so the stack
+        holds at most one toast per id.
     text:
         Human-readable message.
     level:

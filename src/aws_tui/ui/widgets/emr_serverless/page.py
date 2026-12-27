@@ -17,6 +17,7 @@ from aws_tui.vm.chrome.focus_coordinator_vm import FocusSlot
 if TYPE_CHECKING:
     from aws_tui.ui.widgets.emr_serverless.dashboard_modal import DashboardModal
     from aws_tui.vm.chrome.focus_coordinator_vm import FocusCoordinatorVM
+    from aws_tui.vm.clipboard_vm import ClipboardChannel
 
 from reactivex.abc import DisposableBase
 from textual import events
@@ -493,8 +494,8 @@ class EmrServerlessPage(DeferredWorkerMixin, Widget):
             return
         ctx = self.app.app_ctx  # type: ignore[attr-defined]
 
-        async def copy_link(url: str) -> None:
-            await self.app._put_dashboard_on_clipboard(url)  # type: ignore[attr-defined]
+        async def copy_link(url: str) -> ClipboardChannel:
+            return await self.app._put_dashboard_on_clipboard(url)  # type: ignore[attr-defined,no-any-return]
 
         def closed_open(target: DashboardTarget) -> None:
             notifications.success(

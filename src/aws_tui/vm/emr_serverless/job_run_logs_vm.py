@@ -180,6 +180,9 @@ class JobRunLogsVM(IsolatedComponentVM):
         self._last_successful_read_at_ms: int | None = None
         self._last_event_at_ms: int | None = None
         self._buffer_capped = False
+        # Events dropped from the raw buffer. A filter change cannot restore them,
+        # so this flag outlives a re-projection; the display cap does not.
+        self._raw_capped = False
         self._failure_kind: FailureKind | None = None
         # Loaded state
         self._state: LogsState = LogsState.EMPTY_TARGET
@@ -220,6 +223,11 @@ class JobRunLogsVM(IsolatedComponentVM):
     @property
     def error_text(self) -> str | None:
         return self._error_text
+
+    @property
+    def can_load(self) -> bool:
+        """Whether Enter can load; not while the run detail has not named the log sources."""
+        return self._metadata_known and self._state in (LogsState.IDLE, LogsState.NO_FILES)
 
     @property
     def credential_recovery_state(self) -> PaneState:
@@ -347,7 +355,7 @@ class JobRunLogsVM(IsolatedComponentVM):
         self._lines = ()
         self._bytes_read = self._lines_scanned = self._matched_count = 0
         self._last_successful_read_at_ms = self._last_event_at_ms = None
-        self._buffer_capped = False
+        self._buffer_capped = self._raw_capped = False
         self._error_text = self._failure_state = self._failure_kind = None
 
     def set_target(
@@ -450,7 +458,7 @@ class JobRunLogsVM(IsolatedComponentVM):
         self._raw_events.clear()
         self._lines = ()
         self._last_successful_read_at_ms = self._last_event_at_ms = None
-        self._buffer_capped = False
+        self._buffer_capped = self._raw_capped = False
         self._bytes_read = self._lines_scanned = self._matched_count = 0
         self._set_state(LogsState.IDLE)
         self._notify_all()
@@ -837,7 +845,7 @@ class JobRunLogsVM(IsolatedComponentVM):
         self._lines = tuple(line for line, _ in display)
         self._lines_scanned, self._matched_count = scanned, matched
         self._bytes_read = sum(len(e.message.encode("utf-8")) for e in self._raw_events)
-        self._buffer_capped = self._buffer_capped or matched > len(display)
+        self._buffer_capped = self._raw_capped or matched > len(display)
         self._notify("lines")
         self._notify("progress")
         self._notify("buffer_capped")
@@ -881,8 +889,12 @@ class JobRunLogsVM(IsolatedComponentVM):
             self._notify("available_streams")
             self._notify("current_stream")
             if selected is None:
+                # A missing stream is not a failure: drop the previous read's error so
+                # the pane does not show it as the reason for NO_FILES.
+                self._error_text = self._failure_state = self._failure_kind = None
                 self._cloudwatch_status(LogSourceState.UNAVAILABLE, "not created yet")
                 self._set_state(LogsState.NO_FILES)
+                self._notify("failure_kind")
                 return None
             end = max(self._run_created_at_ms, _now_ms())
             snapshot = await self._client.read_cloudwatch_events(
@@ -894,7 +906,7 @@ class JobRunLogsVM(IsolatedComponentVM):
             prepared, capped = self._prepare_events(snapshot.events)
             if not self._current(generation):
                 return None
-            self._raw_events, self._buffer_capped = prepared, capped
+            self._raw_events, self._raw_capped = prepared, capped
             self._project_cloudwatch()
             self._last_successful_read_at_ms = snapshot.end_time_ms
             self._last_event_at_ms = max((e.timestamp_ms for e in snapshot.events), default=None)
@@ -1005,7 +1017,7 @@ class JobRunLogsVM(IsolatedComponentVM):
                 prepared, capped = self._prepare_events((*self._raw_events, *incoming))
                 if not self._current(generation):
                     return
-                self._raw_events, self._buffer_capped = prepared, self._buffer_capped or capped
+                self._raw_events, self._raw_capped = prepared, self._raw_capped or capped
                 self._project_cloudwatch()
                 seen, last_end = ids, end
                 self._last_successful_read_at_ms = end

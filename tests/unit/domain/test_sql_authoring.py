@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 
 import pytest
 import sqlglot
@@ -15,9 +14,6 @@ from aws_tui.domain.sql_policy import ReadOnlySqlPolicy
 
 @pytest.fixture
 def authoring():
-    assert importlib.util.find_spec("aws_tui.domain.sql_authoring") is not None, (
-        "The SQL authoring helper has not been implemented"
-    )
     return importlib.import_module("aws_tui.domain.sql_authoring")
 
 

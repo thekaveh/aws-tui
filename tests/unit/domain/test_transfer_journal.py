@@ -22,6 +22,8 @@ from aws_tui.domain.transfer_journal import TransferJournal
 
 pytestmark = pytest.mark.unit
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def test_begin_returns_unique_16_hex_id(tmp_path: Path) -> None:
     j = TransferJournal(base_dir=tmp_path)
@@ -148,7 +150,7 @@ def test_valid_json_non_object_record_is_skipped(tmp_path: Path, record: object)
 
 
 def test_domain_transfer_journal_does_not_import_infra_layer() -> None:
-    source = Path("src/aws_tui/domain/transfer_journal.py").read_text(encoding="utf-8")
+    source = (REPO_ROOT / "src/aws_tui/domain/transfer_journal.py").read_text(encoding="utf-8")
     assert "from aws_tui.infra" not in source
     assert "import aws_tui.infra" not in source
 
@@ -526,7 +528,7 @@ assert ids == [sys.argv[3]]
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ | {"PYTHONPATH": str(Path("src").absolute())},
+        env=os.environ | {"PYTHONPATH": str(REPO_ROOT / "src")},
     )
     scan_deadline_seconds = 3
     try:
@@ -564,7 +566,7 @@ else:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ | {"PYTHONPATH": str(Path("src").absolute())},
+        env=os.environ | {"PYTHONPATH": str(REPO_ROOT / "src")},
     )
     append_deadline_seconds = 3
     try:
@@ -835,6 +837,31 @@ def test_a_recorded_overwrite_backup_keeps_the_journal_readable_and_settles(
     assert record.id == tid
     journal.mark_terminal(tid, status="failed")
     assert journal.load_history()[0].status == "failed"
+
+
+def test_clearing_history_keeps_a_journal_with_an_unchecked_overwrite_backup(
+    tmp_path: Path,
+) -> None:
+    """Clear must not delete the only pointer a later start uses to restore the original.
+
+    The restore runs at the next start and skips a backup whose owner is still alive,
+    or retries one that failed, so Clear can run while the backup is still unchecked.
+    """
+    journal = TransferJournal(base_dir=tmp_path)
+    pending, settled = safe_begin(journal), safe_begin(journal)
+    for tid, digit in ((pending, "0"), (settled, "1")):
+        journal.mark_attempted(tid)
+        journal.mark_backup(
+            tid, destination=f"/data/{digit}.csv", backup="/data/.aws-tui-backup-" + digit * 32
+        )
+    journal.mark_backup_checked(settled, backup="/data/.aws-tui-backup-" + "1" * 32, outcome="kept")
+
+    journal.clear_history()
+
+    [backup] = journal.interrupted_backups()
+    assert backup.transfer_id == pending
+    assert (tmp_path / f"{pending}.jsonl").exists()
+    assert not (tmp_path / f"{settled}.jsonl").exists()
 
 
 def test_backup_records_of_a_legacy_journal_are_found_too(tmp_path: Path) -> None:

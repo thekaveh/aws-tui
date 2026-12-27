@@ -114,14 +114,14 @@ append**:
 ```toml
 [connections.s3mock-local]
 kind = "s3-compatible"
-endpoint_url = "http://localhost:9000"
 region = "us-east-1"
+endpoint_url = "http://localhost:9000"
 credentials = "keychain:aws-tui:connections/s3mock-local"
 force_path_style = true
-verify_tls = true
 ```
 
-TLS verification remains enabled by default. This HTTP endpoint has no TLS
+TLS verification remains enabled by default, so the saved entry has no
+`verify_tls` line. This HTTP endpoint has no TLS
 certificate to validate. Use HTTPS for real remote credentials.
 Later Settings edits use bounded credential revision services; see
 [Connections](connections.md#2-credential-sources-for-s3-compatible-connections).
@@ -255,10 +255,11 @@ the cycle immediately, no relaunch.
 
 > Expired SSO tokens are detected offline at launch via the SSO cache freshness probe.
 > See [connections.md §3](connections.md#3-auto-discovery-and-sso-cache-probe).
-> The boot chain skips expired or missing SSO profiles and marks them unreachable for the session.
-> A recovery toast surfaces them while the app mounts local panes instead of hanging. Run
-> `aws sso login --profile <name>` externally, then press `a` or choose
-> **Retry active source credentials** from the command palette.
+> The boot chain marks an expired or missing SSO profile unreachable for the session and tries
+> the next connection. It mounts local panes only when every connection fails. Run
+> `aws sso login --profile <name>` externally, then relaunch aws-tui or start it with
+> `--profile <name>`. **Retry active source credentials** (`a`) retries only the active
+> connection ([connections.md §3.1](connections.md#31-recovering-credentials-without-relaunching)).
 
 ---
 
@@ -280,7 +281,7 @@ region = "us-east-1"
 access_key_id = "minioadmin"
 secret_access_key = "minioadmin"
 force_path_style = true
-verify_tls = false
+verify_tls = true
 
 [connections.r2-prod]
 kind = "s3-compatible"
@@ -363,7 +364,8 @@ stylesheet instantly without a restart:
 
 - Press `t` to open the theme picker modal, arrow to the theme you
   want, hit Enter.
-- Press `Shift+T` (`T`) to cycle straight to the next theme without the modal. This is handy when you just want to flip carbon ↔ voidline.
+- Press `Shift+T` (`T`) to cycle straight to the next theme without the modal. Each press moves to the next of the ten built-in themes, in the order in
+  [Selecting a theme](theming.md#2-selecting-a-theme), and wraps from `gruvbox-dark` back to `carbon`. Custom themes are not in the cycle; open them with `t`.
 
 The command palette has two working global theme commands. `:` then **Theme picker** opens the same picker as `t`. `:` then **Cycle theme** has the same effect as `Shift+T`. Per-theme dynamic entries such as
 `theme switch ▸ voidline` remain deferred and are not registered, so use
@@ -397,12 +399,14 @@ cat src/aws_tui/ui/themes/carbon.tcss \
 Edit `midnight.tcss`, then select it with `t` or `:` then **Theme picker**.
 Including `operational-panes.tcss` retains the Glue and Athena borders and
 focus styling that built-in themes receive automatically. See
-[theming.md](theming.md#32-full-custom-themes) for the full token table.
+[theming.md](theming.md#4-palette-tokens) for the full token table.
 
 ### 2.4. Tweak just one or two colors
 Drop `<config-dir>/theme.tcss` and add the rules you want to change. aws-tui
-appends it after the active theme. The overlay overrides rules, not tokens:
-redefining `$accent` there changes nothing. An overlay rule wins only when its
+appends it after the active theme. A token that you redefine there does not
+change the theme's rules, so write the rule instead. A new value for a Textual
+palette name such as `$accent` also reaches the widgets and dialogs that open
+later ([theming.md](theming.md#31-overlay-rules)). An overlay rule wins only when its
 selector is at least as specific as the theme's rule, so copy the selector
 from the theme file:
 
@@ -444,6 +448,11 @@ For a fallback list (try `Ctrl+K` first, fall back to `:`):
 [keybindings]
 "app.command_palette" = ["Ctrl+K", ":"]
 ```
+
+`Ctrl+K` is also a text-field editing key. With this binding, the palette takes
+`Ctrl+K` from a focused text field, and the field loses that edit. To keep the
+edit, bind the palette to `:` alone. See
+[Keybindings](keybindings.md#2-customizing).
 
 ### 3.1. Disable a default binding
 Set the action to an empty list:
@@ -490,6 +499,8 @@ raw provider errors, client objects, multipart IDs, and raw endpoint settings
 are excluded. Begin and attempted-publication metadata are saved before
 provider mutation; terminal summaries are saved before the worker settles.
 A history-save warning after a successful copy does not undo that copy.
+The warning stays below the History status until **Clear history** removes
+every record, because a summary that could not be saved may be missing.
 
 Historical-version transfers, folder uploads and syncs keep only the
 diagnostic journal. They save no summary, so they do not appear in History,
@@ -522,7 +533,8 @@ published bytes. A journal, a destination file, or a matching size never proves
 that an interrupted transfer succeeded.
 
 Select a record with arrows or the mouse. The scrollable details show full
-literal paths and fingerprints; **Copy details** copies the complete text.
+literal paths and fingerprints; **Copy details** copies the complete text, and
+the status line shows the clipboard outcome.
 `Tab` and `Shift+Tab` move between the list, details and controls. `Escape`
 closes the screen and restores file-pane focus.
 
@@ -541,12 +553,17 @@ connections and file observations are checked again after that decision;
 changes invalidate the request. There is no automatic replay, byte-offset
 resume, multipart resume, or inference of prior success.
 
+Keep History or Recovery open until the retry finishes. Closing the screen
+that started a retry, with `Escape` or **Close**, cancels that retry.
+
 ### 4.3. Clear metadata only
 **Clear history** asks for confirmation, starting on Cancel. It removes only
 validated owned history and interrupted metadata; corrupt, unowned and legacy
 artifacts are preserved. It does not remove source or destination bytes, delete
 remote multipart uploads, or cancel active transfers. Active operation metadata
-remains protected until the transfer settles.
+remains protected until the transfer settles. An interrupted overwrite whose
+backup no start has checked yet also stays, so that the next start can still
+restore the original ([4.4](#44-an-overwrite-that-stopped-halfway)).
 
 For S3 uploads interrupted outside aws-tui's normal cancel path, the
 [1-day MPU abort lifecycle rule](connections.md#6-recommended-1-day-mpu-abort-lifecycle-rule)
@@ -723,6 +740,10 @@ nav rail and choose a workgroup, catalog, and database in the page header. Each 
 remembered only within the same connection name and region and are revalidated
 when the page returns.
 
+The keys above work when focus is outside the SQL editor. Entering Athena
+focuses the editor, where they type into the SQL. Press `Tab` to leave it
+first, or use `Ctrl+K`.
+
 ### 6.1. Minimum Athena and data permissions
 
 Start with the least privilege required for the views in use. The
@@ -744,7 +765,6 @@ defines each Athena action and its resource types. This is the minimum Athena AP
       "athena:ListQueryExecutions",
       "athena:GetQueryExecution",
       "athena:BatchGetQueryExecution",
-      "athena:GetQueryRuntimeStatistics",
       "athena:StartQueryExecution",
       "athena:StopQueryExecution",
       "athena:GetQueryResults",
@@ -855,6 +875,11 @@ A standalone `VALUES` root is
 rejected; it becomes allowed only below a `SELECT` or a root set operation. Nested DDL, DML, commands, `INTO`, locks, analysis, execution, or transaction
 nodes are rejected.
 
+A table function in `FROM` or `JOIN` is rejected, for example `TABLE(...)`,
+`sequence(1, 3)` or `explode(...)`. The policy cannot check the text that such
+a function runs. `UNNEST` stays allowed. A `LATERAL` target must be a subquery
+or `UNNEST`; every other `LATERAL` target is rejected.
+
 **SHOW**
 
 These are the complete accepted forms. A `catalog`, `database`, and `table` may
@@ -937,6 +962,7 @@ Rejected examples (one statement per line):
 ```sql
 VALUES (1), (2)
 SELECT 1; SELECT 2
+SELECT * FROM TABLE(sequence(1, 3))
 SHOW CREATE TABLE analytics.orders
 SHOW COLUMNS
 SHOW TABLES IN analytics LIKE 'orders*'
@@ -975,20 +1001,24 @@ before disposal; History rows are never assumed safe to stop.
 
 Results are fetched one page at a time and never fully materialized. `l` loads
 the next page only when Athena returns a continuation token; each domain
-request asks for at most 1,000 rows. Query execution detail reports bytes
-scanned. History hydrated detail reports bytes scanned and whether Athena
-reused a previous result. Results is the authoritative paged row surface, not
+request asks for at most 1,000 rows. Query execution detail and History detail
+both show bytes scanned and reused-result state. Results is the authoritative paged row surface, not
 the cost-statistics surface.
 
 History lists execution IDs for the selected workgroup and hydrates the
-selected execution's detail. Choose a successful execution and open Results to
-fetch its rows. The Saved view separately pages named queries and prepared
+selected execution's detail. Choose a successful execution, then Tab to the
+open-results button (`↗`) and press Enter, or click it, to fetch its rows. `3`
+alone does not load them. The Saved view separately pages named queries and prepared
 statements; selecting a prepared statement calls `GetPreparedStatement` for
-its SQL. **Open in query editor** copies SQL without executing or bypassing the
-read-only policy.
+its SQL. The open-in-editor button (`↗`) copies SQL without executing or
+bypassing the read-only policy.
 
-For customer S3 output, choose **Open Athena result in S3** from the command
-palette. The Results VM does not trust History hydrated detail for navigation: it performs an authoritative reload with `GetQueryExecution`. It requires a succeeded execution, exact execution ID, active connection, region and query context, and a valid `s3://` output location.
+For customer S3 output, open Results (`3`) for the loaded execution, or
+select a succeeded execution in History (`2`). Then choose **Open Athena result
+in S3** from the command palette. Query and Saved do not offer it, even right
+after `Ctrl+Enter` succeeds.
+
+The Results VM does not trust History hydrated detail for navigation: it performs an authoritative reload with `GetQueryExecution`. It requires a succeeded execution, exact execution ID, active connection, region and query context, and a valid `s3://` output location.
 
 It then rebuilds S3 under the
 exact connection and region, reveals that result artifact, and selects it. Missing, managed, malformed, non-S3, foreign-context, or unsucceeded output
@@ -1007,8 +1037,15 @@ and result-access-denied history scenarios, plus one named query and one prepare
 statement. The successful `q-dev-succeeded` artifact opens at
 `s3://athena-results/dev/q-dev-succeeded.csv`. `demo-prod` has different
 workgroup, catalog, database, history, saved SQL, and a result artifact under
-`s3://athena-results/prod/`; `demo-shared` returns a scoped Athena access-denied
-state. All of this is in-memory and resets on launch.
+`s3://athena-results/prod/`.
+
+`demo-shared` lists a DISABLED `shared-retired`
+workgroup, where Run fails closed, and an enabled `shared-insights` workgroup,
+where queries run. Press `Tab` to leave the SQL editor, then press `Shift+S`
+until Athena's source is `demo-shared` (or choose it in the **Source**
+selector). Press `Shift+W` and choose `shared-insights`. The demo-shared
+access-denied state is in Glue Crawlers, not in Athena. All of this is
+in-memory and resets on launch.
 
 - **Athena access is forbidden.** Verify the selected AWS profile, the Athena
   actions above, and the Lake Formation grants. The failure stays scoped to
@@ -1069,7 +1106,9 @@ fresh context validation and same-name credential-account limitations.
 
 ### 6.7. Inspect, copy, filter, and sort loaded result cells
 
-1. Open Results with `3` after a successful query or a History selection.
+1. After a successful query, press `Tab`, then `3` (or click the Results tab).
+   After a History selection, Tab to the open-results button (`↗`) and press
+   Enter, or click it. `3` alone does not load its rows.
    Use arrow keys to select a row and column, including either column when
    labels are duplicated. Press Enter or click the current cell to select it. This includes the first cell or a result containing only one cell.
 2. Press `Alt+Enter` to read the full original value. Scroll the read-only
@@ -1087,8 +1126,9 @@ fresh context validation and same-name credential-account limitations.
    and again for loaded order. Strings compare lexically by Unicode value,
    including numeric-looking text; null stays last and equal values keep
    loaded order. `Alt+R` clears both filter and sort.
-6. Use **Load more** or `l` explicitly to include another page in the current
-   filter and order. `more available` means unfetched rows may match; `safety
+6. Use the load-more button (`↓`; it shows `!` and is disabled at the safety
+   limit) or `l` explicitly to include another page in the current filter and
+   order. `more available` means unfetched rows may match; `safety
    limit` means the 10,000-row ceiling prevented further loading. These controls
    neither rerun SQL nor perform server-side operations or full-result export.
    To export the complete execution, see
@@ -1139,8 +1179,8 @@ The tabs are:
 - **Hist** (history) — current-snapshot ancestry; bounded to 100 rows.
 - **Mnfst** (manifests) — manifest paths, lengths, partition-spec IDs, and
   file counts; bounded to 500 rows.
-- **Files** — data/delete file paths, format, partition, record count, and
-  bytes; bounded to 1,000 rows.
+- **Files** — data/delete file paths, format, partition-spec ID, record count,
+  bytes, and content type; bounded to 1,000 rows.
 - **Parts** (partitions) — partition values and aggregate file/record/delete
   metrics; bounded to 500 rows.
 - **Refs** (references) — branches/tags, snapshot IDs, and retention fields;
@@ -1156,10 +1196,10 @@ evidence is reported as **unknown**.
 
 The footer separates visible rows, fetched display rows, collection coverage,
 and the metadata row limit. The UI reveals 50 cached rows at a time;
-**Load more** exposes cached rows without issuing another Athena query. A
+the load-more button (`↓`) exposes cached rows without issuing another Athena query. A
 truncation warning remains after every fetched row is visible, and failed
 refreshes retain prior coverage and fetched rows.
-**Retry** reruns only the active tab.
+The retry button (`↻`) reruns only the active tab.
 
 A permission, throttling, shape, or
 network error is a partial failure of that metadata pane and does not erase
@@ -1190,10 +1230,11 @@ The snapshot ID must be a non-negative integer present in the visible snapshot
 page. Switching to another metadata tab clears the actionable snapshot
 selection. As with an ordinary table handoff, generated SQL remains unexecuted until `Ctrl+Enter`. Review the catalog, database, table, workgroup, snapshot ID, and expected scan before running it.
 
-After a successful customer-S3 execution, **Open Athena result in S3**
-authoritatively reloads the execution and reveals its exact CSV artifact under
-the same connection name and region. Athena managed results have no customer
-S3 artifact, so the command remains on Athena.
+After a successful customer-S3 execution, open Results (`3`), then choose
+**Open Athena result in S3**. It authoritatively reloads the execution and
+reveals its exact CSV artifact under the same connection name and region.
+Athena managed results have no customer S3 artifact, so the command remains on
+Athena.
 
 ### 7.3. Demo journey and limitations
 
@@ -1203,10 +1244,12 @@ Launch `aws-tui --demo` and follow this no-network path:
 2. Inspect its metadata tabs, choose snapshot `4201`, and press `Shift+V`.
 3. Confirm Athena contains `FOR VERSION AS OF 4201` and has not started an
    execution.
-4. Press `Ctrl+Enter`, inspect the two profile-specific result rows, then open
-   the generated CSV in S3.
-5. Use `Shift+S` to compare the disjoint `demo-prod` data and the scoped
-   `demo-shared` access state.
+4. Press `Ctrl+Enter`, then `Tab` and `3` to open Results. Inspect the two
+   profile-specific result rows. Then choose **Open Athena result in S3** from
+   the command palette to open the generated CSV in S3.
+5. Use `Shift+S` to compare the disjoint `demo-prod` data. On `demo-shared`,
+   Glue Crawlers (`3`) shows a scoped access-denied state, and Athena queries
+   run on the `shared-insights` workgroup.
 
 Current scope is read-only operational visibility. aws-tui does not create, alter, optimize, expire, rollback, branch, tag, or delete Iceberg resources. It does not create/edit/delete Glue or Athena resources or infer a write workflow from metadata. Large metadata tables remain bounded by the
 limits above, so the UI is an operational inspection surface rather than a
@@ -1394,7 +1437,7 @@ A duplicate name shows an error and preserves the existing record.
 2. Open **Workspaces and bookmarks** from the command palette.
 3. Press `Tab` until the list has focus, then select the parent workspace with `Up` or `Down`.
 4. Press `Tab` until the name field has focus, then enter the bookmark name.
-5. Press `Tab` to reach **Bookmark**, then press `Enter`.
+5. Press `Tab` until **Bookmark** has focus, then press `Enter`.
 6. Press `Tab` until the list has focus.
 7. Select its indented bookmark row and press `Enter` to open it.
 
@@ -1411,7 +1454,7 @@ They do not open the parent workspace's other destinations.
 1. Open **Workspaces and bookmarks** from the command palette.
 2. Press `Tab` until the list has focus.
 3. Select a workspace row with `Up` or `Down`.
-4. Press `Tab` to reach **Open**, then press `Enter`.
+4. Press `Tab` until **Open** has focus, then press `Enter`.
 
 Opening a workspace validates its saved sources and resources before switching
 pages. Queries, jobs, transfers and mutations are never replayed. Finish active
@@ -1421,7 +1464,9 @@ To rename a record, select it, enter a new name, and activate **Rename**.
 Rename changes only the name; it does not capture new navigation.
 To remove it, activate **Delete** and confirm. Deleting a workspace also removes
 its bookmarks; deleting a bookmark preserves its parent. **Refresh** reloads
-changes made by another process. `Esc` closes the manager.
+changes made by another process. If a change is saved but the manager cannot read
+the library again, the status line says so. Activate **Refresh** to check the list.
+`Esc` closes the manager.
 
 A missing connection or resource leaves the current page usable. Correct the
 connection or select an available destination before saving a replacement.
@@ -1474,7 +1519,7 @@ No SQL, query results, job arguments or raw service responses are stored in the 
 ### 11.2. Open exact detail safely
 
 Detail navigation retains the original connection, region, resource and execution or run identifier.
-It uses the service's normal selectors, with at most 64 **Load more** calls after each initial page.
+It uses the service's normal selectors and takes at most 64 paging steps after each initial page.
 The service's own limits still apply. Missing, denied or capped destinations leave your current page intact.
 
 Opening detail submits or cancels no work and fetches no query results or logs automatically.

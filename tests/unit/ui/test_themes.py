@@ -98,6 +98,21 @@ def test_builtin_theme_does_not_retain_unmounted_status_bar_styles(name: str) ->
 
 
 @pytest.mark.parametrize("name", ALL_THEMES)
+def test_builtin_theme_does_not_retain_styles_for_classes_no_widget_uses(name: str) -> None:
+    """The pane breadcrumb Static was removed and no EMR detail row has a key class.
+
+    Their rules matched no node, and a reader took them for live theme surfaces.
+    """
+    from aws_tui.ui.widgets.emr_serverless.job_run_detail_pane import JobRunDetailPane
+
+    content = _raw_builtin_theme(name)
+
+    for selector in ("Pane .breadcrumb", "JobRunDetailPane .detail-key"):
+        assert selector not in content, f"theme {name} retains dead {selector} styles"
+    assert ".detail-key" not in JobRunDetailPane.DEFAULT_CSS
+
+
+@pytest.mark.parametrize("name", ALL_THEMES)
 def test_settings_navrow_has_no_specificity_clobber_on_selected_bg(name: str) -> None:
     """Regression: the Settings NavRow MUST be allowed to inherit the
     ``NavRow.-selected { background: $bg-sel; ... }`` highlight.
@@ -354,26 +369,25 @@ def test_zebra_stripe_is_visible_but_subordinate(name: str) -> None:
 def test_brand_banner_titles_match_pane_border_chrome(name: str) -> None:
     """The banner's tagline and pedigree are passive chrome, like every Pane.
 
-    These previously used ``$text``, which rendered them brighter than any
-    other border text in the app and made the attribution line compete with
-    the banner art. They now use ``$text-dim``, the same token ``Pane`` uses
-    for its own border title and subtitle.
-
-    This is a deliberate legibility trade: ``$text-dim`` sits between 2.47:1
-    and 5.30:1 against ``$bg`` depending on theme, below the 4.5:1 that
-    ``test_muted_text_is_readable_on_both_content_backgrounds`` enforces for
-    body text. Border chrome is not body text, and the app already holds every
-    pane title to exactly this contrast -- so the banner matching it is the
-    consistent choice. Raising it is a theme-wide ``$text-dim`` decision, not
-    a banner-only one.
+    Both use ``$text``, the same token ``Pane`` uses for its own border title
+    and subtitle. The S3 pane's border title is the only place its live path
+    appears, so that title must be legible in every theme. It used to be
+    ``$text-dim``, a deliberate trade that sat at 2.47:1 to 3.50:1 against
+    ``$bg`` in eight of the ten themes; ``$text`` clears 4.5:1 in all of them.
     """
-    banner = _bodies_for_selector(ThemeStore().load(name), "BrandBanner")
-    pane = _bodies_for_selector(ThemeStore().load(name), "Pane")
+    content = ThemeStore().load(name)
+    tokens = _theme_tokens(content)
+    banner = _bodies_for_selector(content, "BrandBanner")
+    pane = _bodies_for_selector(content, "Pane")
 
-    assert any("border-title-color: $text-dim;" in body for body in banner)
-    assert any("border-subtitle-color: $text-dim;" in body for body in banner)
+    assert any("border-title-color: $text;" in body for body in banner)
+    assert any("border-subtitle-color: $text;" in body for body in banner)
     # Pin the relationship, not just the literal: the banner tracks Pane.
-    assert any("border-title-color: $text-dim;" in body for body in pane)
+    assert any("border-title-color: $text;" in body for body in pane)
+    assert any("border-subtitle-color: $text;" in body for body in pane)
+
+    ratio = _contrast_ratio(tokens["$text"], tokens["$bg"])
+    assert ratio >= 4.5, f"theme {name}: $text on $bg contrast is {ratio:.2f}:1"
 
 
 def test_docs_accent_meets_light_and_dark_theme_contrast() -> None:
@@ -654,3 +668,15 @@ def test_glue_list_placeholders_use_semantic_theme_tokens(name: str) -> None:
     assert "color: $warning;" in warning.group(1)
     assert error is not None
     assert "color: $danger;" in error.group(1)
+
+
+@pytest.mark.parametrize("name", ALL_THEMES)
+@pytest.mark.parametrize("state", ["failed", "error", "timeout", "expired", "stopped"])
+def test_glue_job_run_failure_states_use_the_danger_colour(name: str, state: str) -> None:
+    """Glue's JobRunState has ERROR and EXPIRED too; the overview counts both as failed."""
+    content = ThemeStore().load(name)
+
+    bodies = _bodies_for_selector(content, f"GluePage .glue-detail-row.-state-{state}")
+
+    assert bodies, f"theme {name} does not colour a {state.upper()} Glue run"
+    assert all("color: $danger;" in body for body in bodies), (name, state, bodies)

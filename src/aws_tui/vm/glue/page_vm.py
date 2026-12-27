@@ -6,6 +6,7 @@ from typing import Any, Literal, TypeAlias
 from vmx import ConstructionStatus, Dispatcher, Message, MessageHub, PropertyChangedMessage
 
 from aws_tui.domain.data_catalog import TableRef
+from aws_tui.domain.s3_uri import parse_s3_uri
 from aws_tui.infra.connection_resolver import Connection
 from aws_tui.infra.duckdb import DuckDbPort
 from aws_tui.vm._component import IsolatedComponentVM
@@ -25,6 +26,8 @@ from aws_tui.vm.service_source_vm import (
 GlueView: TypeAlias = Literal["catalog", "jobs", "crawlers"]
 _VIEWS = frozenset({"catalog", "jobs", "crawlers"})
 _SUCCESS_STATES = frozenset({PaneState.IDLE, PaneState.EMPTY})
+# Database-list pages read to find a remembered database; the same bound Athena uses.
+_REMEMBERED_DATABASE_PAGE_LIMIT = 64
 _CREDENTIAL_OR_NETWORK_STATES = frozenset({PaneState.AUTH_REQUIRED, PaneState.UNREACHABLE})
 _RECOVERY_FAILURE_STATES = frozenset(
     {
@@ -150,7 +153,12 @@ class GluePageVM(IsolatedComponentVM):
             await self._operations.cancel_and_drain()
             self._shutdown_complete = True
 
-    async def setup(self) -> None:
+    async def setup(self, *, discover_remembered: bool = True) -> None:
+        """Load the active view and restore its stored selection.
+
+        ``discover_remembered`` lets setup page the database list to find a remembered database
+        on a later page. Workspace navigation passes False, because it pages with its own budget.
+        """
         if not self._is_alive():
             return
         self._selection_store.remember_navigation_scope(self._selection_scope)
@@ -160,7 +168,9 @@ class GluePageVM(IsolatedComponentVM):
             self._active_view = stored_view  # type: ignore[assignment]
         elif stored_view is not None:
             self._selection_store.discard(self._selection_scope, "active_view")
-        await self._setup_view(self._active_view, generation)
+        await self._setup_view(
+            self._active_view, generation, discover_remembered=discover_remembered
+        )
 
     async def select_view(self, view: GlueView) -> None:
         if view not in _VIEWS:
@@ -345,9 +355,21 @@ class GluePageVM(IsolatedComponentVM):
         *,
         preferred_pane: Literal["left", "right"] = "left",
     ) -> bool:
-        if not self._is_alive():
+        # Jobs and Crawlers hide the catalog table, so its location is not the user's choice.
+        if not self._is_alive() or self._active_view != "catalog":
             return False
         return self.catalog.open_s3_location(preferred_pane=preferred_pane)
+
+    @property
+    def can_open_s3_location(self) -> bool:
+        detail = self.catalog.table_detail
+        location = detail.storage.location if detail is not None else None
+        return (
+            self._is_alive()
+            and self._active_view == "catalog"
+            and location is not None
+            and parse_s3_uri(location) is not None
+        )
 
     def query_in_athena(self, *, table_name: str | None = None) -> bool:
         if not self.can_query_in_athena:
@@ -388,11 +410,13 @@ class GluePageVM(IsolatedComponentVM):
             and self.catalog.iceberg.can_time_travel_in_athena
         )
 
-    async def _setup_view(self, view: GlueView, generation: int) -> None:
+    async def _setup_view(
+        self, view: GlueView, generation: int, *, discover_remembered: bool = True
+    ) -> None:
         if not self._is_current_generation(generation) or view in self._loaded_views:
             return
         if view == "catalog":
-            await self._setup_catalog(generation)
+            await self._setup_catalog(generation, discover_remembered=discover_remembered)
         elif view == "jobs":
             await self._setup_jobs(generation)
         else:
@@ -401,13 +425,18 @@ class GluePageVM(IsolatedComponentVM):
             return
         self._loaded_views.add(view)
 
-    async def _setup_catalog(self, generation: int) -> None:
+    async def _setup_catalog(self, generation: int, *, discover_remembered: bool = True) -> None:
         await self.catalog.setup()
         if not self._is_current_generation(generation):
             return
         if self.catalog.databases_state not in _SUCCESS_STATES:
             return
         stored_database = self._selection_store.get(self._selection_scope, "database_name")
+        if discover_remembered and stored_database is not None:
+            found = await self._discover_remembered_database(stored_database, generation)
+            if found is None:
+                # A failed or superseded page cannot confirm the choice, so it keeps the stored one.
+                return
         database_names = tuple(row.ref.database_name for row in self.catalog.databases)
         database_name = (
             stored_database
@@ -424,6 +453,31 @@ class GluePageVM(IsolatedComponentVM):
             preferred_table=stored_table,
             generation=generation,
         )
+
+    def _database_is_listed(self, database_name: str) -> bool:
+        return any(row.ref.database_name == database_name for row in self.catalog.databases)
+
+    async def _discover_remembered_database(
+        self, database_name: str, generation: int
+    ) -> bool | None:
+        """Page the database list until ``database_name`` is listed.
+
+        True: it is listed. False: the list ended or reached its page bound without it. None: a
+        page failed or was superseded, so the caller keeps the stored choice.
+        """
+        pages = 0
+        while not self._database_is_listed(database_name):
+            if not self.catalog.has_more_databases or pages == _REMEMBERED_DATABASE_PAGE_LIMIT:
+                return False
+            await self.catalog.load_more_databases()
+            pages += 1
+            if (
+                not self._is_alive()
+                or not self._is_current_generation(generation)
+                or self.catalog.databases_state not in _SUCCESS_STATES
+            ):
+                return None
+        return True
 
     async def _select_database(
         self,

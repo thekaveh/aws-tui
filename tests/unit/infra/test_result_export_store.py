@@ -45,6 +45,21 @@ def test_approved_existing_version_is_replaced(tmp_path):
     assert target.read_bytes() == b"new"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+@pytest.mark.parametrize("mode", [0o644, 0o640])
+def test_approved_replacement_keeps_the_existing_permissions(tmp_path, mode):
+    """The private stage mode is for staging only; a replaced export keeps its own mode."""
+    target = tmp_path / "result.csv"
+    target.write_bytes(b"old")
+    target.chmod(mode)
+    store = ResultExportStore()
+    stage = store.begin(store.inspect(target))
+    stage.write(b"new")
+    assert stage.publish() == 3
+    assert target.read_bytes() == b"new"
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+
+
 def test_existing_target_without_acknowledged_version_is_refused(tmp_path):
     target = tmp_path / "result.csv"
     target.write_bytes(b"old")

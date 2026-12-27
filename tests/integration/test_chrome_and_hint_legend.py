@@ -132,3 +132,55 @@ async def test_hint_legend_chips_use_themable_css_classes(
         has_label = any("hint-label" in (s.classes or "") for s in statics)
         assert has_key, "no .hint-key Statics in HintLegend"
         assert has_label, "no .hint-label Statics in HintLegend"
+
+
+@pytest.mark.asyncio
+async def test_pane_focus_switch_recomputes_the_parent_row_chip_states(
+    app_context_factory: AppContextBuilder,
+) -> None:
+    """After a switch between the S3 panes the copy, move and delete chips kept
+    the state of the pane that had lost the focus."""
+    from collections.abc import AsyncIterator
+
+    from aws_tui.demo.in_memory_fs import InMemoryFS
+    from aws_tui.domain.filesystem import PathRef
+    from aws_tui.vm.file_manager.dual_pane_vm import DualPaneVM, FocusedPane
+    from tests.helpers import drain_workers
+
+    async def payload() -> AsyncIterator[bytes]:
+        yield b"contents"
+
+    parent_row_actions = {"pane.copy", "pane.move", "pane.delete"}
+    ctx = app_context_factory()
+    app = AwsTuiApp(ctx)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await drain_workers(app)
+        dual = ctx.root_vm.content_host.current
+        assert isinstance(dual, DualPaneVM)
+        files = InMemoryFS()
+        await files.write_stream(PathRef(("file.txt",)), payload())
+        await dual.left.swap_provider(files, identity_label="files", path_protocol="")
+        folder = InMemoryFS()
+        await folder.mkdir(PathRef(("folder",)))
+        await folder.write_stream(PathRef(("folder", "inner.txt")), payload())
+        await dual.right.swap_provider(folder, identity_label="folder", path_protocol="")
+        await dual.right.navigate_to(PathRef(("folder",)))
+        dual.right.move_cursor_to(
+            next(i for i, entry in enumerate(dual.right.filtered_entries) if entry.is_parent_link)
+        )
+        dual.left.move_cursor_to(0)
+        dual.set_focused(FocusedPane.LEFT)
+        await pilot.pause()
+        legend = ctx.root_vm.chrome.hint_legend
+        assert dual.right.selected_entry.is_parent_link
+        assert not dual.left.selected_entry.is_parent_link
+        assert parent_row_actions.isdisjoint(legend.disabled_actions)
+
+        dual.set_focused(FocusedPane.RIGHT)
+        await pilot.pause()
+        assert parent_row_actions <= legend.disabled_actions
+
+        dual.set_focused(FocusedPane.LEFT)
+        await pilot.pause()
+        assert parent_row_actions.isdisjoint(legend.disabled_actions)

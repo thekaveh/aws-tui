@@ -7,9 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from aws_tui.app import AwsTuiApp
 from aws_tui.composition import build_app_context
 from aws_tui.ui.widgets.context_picker import ContextPicker
 from aws_tui.ui.widgets.service_source_header import ServiceSourceHeader
+from aws_tui.ui.widgets.toast import Toast
 from tests.helpers import EVENT_TIMEOUT_SECONDS, focus_and_settle, wait_until
 from tests.integration.test_glue_athena_navigation import (
     _activate_handoff,
@@ -95,6 +97,10 @@ async def test_new_view_choice_cancels_a_pending_first_view_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _isolate_runtime_paths(tmp_path, monkeypatch)
+    if interaction == "pointer":
+        # A slow boot raises a short success toast in the toast column, over the
+        # Glue tab row. Raise it every time so the clicks cannot depend on timing.
+        monkeypatch.setattr(AwsTuiApp, "_ATTEMPT_TOAST_GRACE_SECONDS", 0.0)
     ctx = build_app_context(config_dir=tmp_path / "config", cache_dir=tmp_path / "cache", demo=True)
     app = _QuitObservedApp(ctx)
     entered, release, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -107,6 +113,15 @@ async def test_new_view_choice_cancels_a_pending_first_view_read(
         vm = await _open_service(ctx, app, pilot, service)
         await _wait_for_service_setup(ctx, app, pilot)
         await focus_and_settle(app.query_one(ServiceSourceHeader).picker)
+        if interaction == "pointer":
+            # Toasts overlay the page by design; a click must not land on one.
+            toasts = ctx.root_vm.chrome.toast_stack
+            for toast in tuple(toasts.toasts):
+                toasts.dismiss(toast.model.id)
+            await wait_until(
+                lambda: not toasts.toasts and not app.query(Toast),
+                what="no toast over the tab row",
+            )
         original = getattr(vm._client, method)
 
         async def gated(*args, **kwargs):

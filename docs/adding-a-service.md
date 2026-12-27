@@ -12,7 +12,7 @@
 
 aws-tui's service-plugin spine keeps service construction additive: a
 new folder under `src/aws_tui/services/<name>/` and one registration
-call in `composition.py`. Today the app shell still owns the view factory. Non-`DualPane` services also need an explicit route in `AwsTuiApp._mount_initial_service_view` / `_mount_service_view` until the planned service-owned view-factory contract lands.
+call in `composition.py`. The app shell is not additive yet. It still owns the view factory: `build_service_view` routes each service ID to its widget and raises for an unknown ID. Every new service needs a branch there until the planned service-owned view-factory contract lands. Workspaces, bookmarks, credential recovery, palette navigation and default focus also match service IDs in fixed tables. Step 5 in §2 lists them.
 
 ## 1. The `Service` protocol
 Declared in `src/aws_tui/vm/services_protocol.py`, re-exported from
@@ -36,6 +36,10 @@ The `descriptor` is a `ClassVar` so the registry can introspect it
 without instantiating. `build_vm` is structurally typed as `-> Any` on the protocol. Thus, the `vm/` layer never has to import `vmx.ComponentVM` just to spell the bound. Concrete services return whatever VMx VM they actually host (`S3Service.build_vm` returns `DualPaneVM`, see the §2 template below). `ContentHostVM` only
 needs a `construct → destruct → dispose` surface.
 
+The protocol declares only `supports` and `build_vm`. Credential recovery,
+workspaces and bookmarks also call service methods that the protocol does not
+declare. Step 5 in §2 lists them.
+
 ## 2. Steps
 1. **Create the folder.**
 
@@ -52,6 +56,7 @@ needs a `construct → destruct → dispose` surface.
     from aws_tui.vm.services_protocol import ServiceDescriptor
     from aws_tui.infra.connection_resolver import Connection
     from aws_tui.infra.aws_session import AwsSession
+    from aws_tui.services.mutation_policy import MutationCheckFactory, protect_remote
 
     class EC2Service:
         descriptor: ClassVar[ServiceDescriptor] = ServiceDescriptor(
@@ -60,16 +65,35 @@ needs a `construct → destruct → dispose` surface.
             icon="EC2",
         )
 
-        def __init__(self, *, aws_session: AwsSession, ...) -> None:
+        def __init__(
+            self,
+            *,
+            aws_session: AwsSession,
+            mutation_check_factory: MutationCheckFactory | None = None,
+            ...,
+        ) -> None:
             self._aws_session = aws_session
+            self._mutation_check_factory = mutation_check_factory
 
         @staticmethod
         def supports(connection: Connection) -> bool:
             return connection.kind == "aws"  # EC2 isn't S3-compat
 
         def build_vm(self, connection: Connection) -> ComponentVM:
-            return InstancesPaneVM(self._aws_session, connection)
+            client = protect_remote(
+                EC2Client(self._aws_session, connection),
+                connection,
+                self._mutation_check_factory,
+            )
+            return InstancesPaneVM(client)
     ```
+
+    `protect_remote` wraps the bound client in `GuardedRemote`
+    (`domain/mutation_guard.py`). The guard applies
+    [connection protection](connections.md#9-connection-protection) before a
+    call that changes remote state. It checks only the method names in
+    `GuardedRemote._MUTATIONS`; every other call passes through unchecked. If
+    the client adds a method that changes remote state, add its name to that set.
 
     The service rail renders `descriptor.label` for service rows. The `icon`
     field remains reserved descriptor metadata; Settings is the current
@@ -81,9 +105,17 @@ needs a `construct → destruct → dispose` surface.
    `s3_service = S3Service(...)` block):
 
     ```python
-    ec2_service = EC2Service(aws_session=aws_session, ...)
+    ec2_service = EC2Service(
+        aws_session=aws_session,
+        mutation_check_factory=mutation_check_factory,
+        ...,
+    )
     registry.register(cast("Service", ec2_service))
     ```
+
+    Pass the shared `mutation_check_factory`, as every shipped service does.
+    Without it, the guard reads the protection setting only once, when
+    `build_vm` runs.
 
     Also add the class to `service_definitions()` and to the
     `ServiceDefinition` union in the same file. That list feeds the
@@ -91,14 +123,85 @@ needs a `construct → destruct → dispose` surface.
     `supports(connection)` on the class itself, so `supports` is a
     `@staticmethod` in the template and in every shipped service.
 
-4. **Add app-shell view routing** if the service does not return a
-   `DualPaneVM`. `build_service_view(...)` currently maps
-   `emr-serverless` to `EmrServerlessPage`, `glue` to `GluePage`, `athena` to
-   `AthenaPage`, and `s3` to `DualPane`. Add the matching widget factory branch and pass
-   it from both app mount paths.
+4. **Add app-shell view routing.** `build_service_view(...)` in
+   `ui/widgets/service_view_factory.py` maps `s3` to `DualPane`,
+   `emr-serverless` to `EmrServerlessPage`, `glue` to `GluePage` and `athena`
+   to `AthenaPage`. It raises `ValueError` for any other ID, so add a branch
+   for the new service, also when it returns a `DualPaneVM`. Both app mount
+   paths and credential recovery call this function, so one branch serves
+   them all.
 
-5. **Reuse existing VM families** where possible:
-    - For storage-like services (lists with hierarchy), the file-manager VMs in `vm/file_manager/` work as-is. Write a new `FileSystemProvider` and reuse `PaneVM` + `DualPaneVM`. See `src/aws_tui/domain/filesystem.py` for the protocol, and §3 / §4 of the design spec for the architectural shape.
+5. **Add the service ID to the app-shell routes.** These functions match
+   service IDs in fixed tables and branches. Without a route, the feature
+   fails for the new service:
+
+    - `SELECTORS` and `SERVICES` in `domain/navigation_workspace.py`.
+      `NavigationTarget` and `Workspace` reject a service ID that is not in
+      them, so saving a workspace or a bookmark raises
+      `WorkspaceError("invalid")`.
+    - The page-VM map in `capture_workspace` and the service map in
+      `_navigation_service` (`workspace_restore.py`), and the page-VM map in
+      `resolve_service_target` (`vm/workspace_navigation.py`). Also add the
+      page or service class to the `isinstance` tuple next to each map, and
+      the service class to the `NavigationService` union. Without them,
+      capture and restore also raise `WorkspaceError("invalid")`.
+    - An `isinstance` branch in `resolve_service_target` that resolves the
+      service's selectors. Without it, the final `else` treats the page as
+      an EMR Serverless page.
+    - The `("athena", "glue", "emr-serverless")` scope loop in
+      `capture_workspace`. Without the ID, a saved workspace does not keep the
+      service's sources.
+    - The service methods `navigation_targets`, `install_navigation_targets`
+      and `build_navigation_vm`, which workspaces and bookmarks call.
+      `build_navigation_vm` returns a `RecoveryServiceVM`: build the VM on a
+      `navigation_seed` store and commit with `adopt_navigation_into`.
+    - An entry in `_NAVIGATION_KEYS` (`vm/service_source_vm.py`) that maps
+      each navigation field to its selection key. Without it,
+      `navigation_targets` returns no targets and `navigation_seed` raises
+      `WorkspaceError("invalid")`.
+    - Optional: a `remember_navigation_scope` call in the page VM. Then a
+      saved workspace keeps a visited source that has no selected resource.
+    - `_SOURCE_SERVICE_IDS` in `app.py`. Without the ID, **Retry active
+      source credentials** shows "No active remote source is available to
+      retry."
+    - The service set in `AwsTuiApp._discovery_source_candidates`
+      (`app.py`). Without the ID, the command palette offers no source
+      choices for the service.
+    - `AwsTuiApp._refresh_source_for_credential_recovery` and
+      `AwsTuiApp._stage_service_credential_recovery` in `app.py`. Without a
+      branch, **Retry active source credentials** shows "No open pane uses
+      this source; reopen it to retry."
+    - A branch in `AwsTuiApp._service_recovery_retained_state` (`app.py`),
+      and a `build_recovery_vm(connection)` method on the service. That method
+      returns a `RecoveryServiceVM` (`vm/services_protocol.py`): build the VM
+      on `selections.clone()` and commit with `adopt_recovery_scope_into`.
+      Without them, credential recovery fails for the service.
+    - The `service.open.<id>` action. Add the ID to the `service.open` loops
+      in `AwsTuiApp.__init__` and `_discovery_unavailability` (`app.py`), an
+      `ActionSpec` in `vm/chrome/action_catalog.py`, and a default key (empty
+      for none) in `KeymapStore.DEFAULT_BINDINGS` (`infra/keymap_store.py`).
+      Without them, the command palette has no working **Go to** entry for
+      the service.
+    - `AwsTuiApp.focus_active_service_pane` in `app.py`. Without a branch,
+      Enter on the service's rail row does not focus the page's default pane.
+    - The key and focus routes in `app.py`. Up, Down, Enter, Tab, Shift+Tab
+      and Backspace are App priority bindings, so the page's widgets never
+      receive these keys. `AwsTuiApp` forwards them by page type to the
+      Glue, Athena or EMR page, or to the dual pane. A page outside these
+      types needs a branch in `_move_cursor` (Up and Down), `action_descend`
+      (Enter) and `_cycle_focus` (Tab and Shift+Tab). If the page adds focus
+      slots, it also needs a branch in `_project_focus_slot`.
+    - Optional, when the page uses these keys: `action_ascend` (Backspace),
+      `action_refresh` (`r`), and `action_modal_left_or_ascend` and
+      `action_modal_right` (Left and Right). The palette and hint routes
+      `_readiness_disabled`, `_discovery_can_descend`,
+      `_discovery_origin_owned` and `on_descendant_focus` also match pages by
+      type; add a branch when the page has its own action readiness.
+    - Optional: `_prepare` in `overview_navigation.py`, for a service with
+      scoped-overview entries. Without a branch, its entries are unavailable.
+
+6. **Reuse existing VM families** where possible:
+    - For storage-like services (lists with hierarchy), the file-manager VMs in `vm/file_manager/` work as-is. Write a new `FileSystemProvider` and reuse `PaneVM` + `DualPaneVM`. See `src/aws_tui/domain/filesystem.py` for the protocol, and §3 / §4 of the original design spec (`docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository) for the architectural shape.
     - For flat resource lists (EC2 instances, IAM users): write a new
       `ListPaneVM` under `vm/<service>/` and a corresponding widget
       family under `ui/widgets/<service>/`.
@@ -113,35 +216,37 @@ needs a `construct → destruct → dispose` surface.
       Extend `FocusCoordinatorVM` instead of creating another focus authority.
       Add an enclosing context frame only when multiple dependent controls form one coherent region. A standalone source control does not require a second frame.
 
-6. **Layer rules.** Services live one layer above domain, so they may
-    import from `domain/`, `infra/`, and the public VM surface
-    (`vm/services_protocol.py`, `vm/messages.py`, and the file-manager
-    VMs in `vm/file_manager/` for storage-like services that reuse
-    `PaneVM`/`DualPaneVM`). The only hard ban is `ui/` (no Textual
-    widget imports) and Textual itself — enforced by
-    `scripts/check-layers.sh`. See §3 below for the full cheat-sheet.
+7. **Layer rules.** Services live one layer above domain, so they may
+    import from `domain/`, `infra/`, and any `aws_tui.vm` module. That
+    includes the service's own VMs in `vm/<service>/`,
+    `vm/service_source_vm.py`, and the file-manager VMs in
+    `vm/file_manager/` for storage-like services that reuse
+    `PaneVM`/`DualPaneVM`. `scripts/check-layers.sh` bans imports from
+    `ui/` (no Textual widget imports), from Textual itself, and from
+    `aws_tui.demo`.
+    See §3 below for the full cheat-sheet.
 
-7. **Tests.** Add unit tests under `tests/unit/services/<name>/` and,
+8. **Tests.** Add unit tests under `tests/unit/services/<name>/` and,
     if your service touches AWS, integration tests under
     `tests/integration/test_<name>_*.py`. Use a modeled fake for deterministic
     behavior and a vendor container only where an independent implementation
     materially strengthens the contract.
 
-8. **Update docs.** Add any vendor / API quirks to
+9. **Update docs.** Add any vendor / API quirks to
    `docs/connections.md`. Update the README's features list.
 
-9. **Commands, palette, and cross-service state.** Declare service-specific
+10. **Commands, palette, and cross-service state.** Declare service-specific
    action IDs in `HintLegendVM`, including compact labels, complete shortcut /
    effect / execution / prerequisite tooltip metadata, and deterministic
    fitting priorities. The Commands pane remains one content row; reserve the
    protected `[:] more` command-palette hint and `[q] quit` at narrow widths,
    while hidden actions remain bound and palette-visible.
 
-   Publish immutable
-   typed requests for app-level cross-service state; the composition root owns
-   delivery and Textual integration. Buttons, keys, and palette entries must
-   dispatch the same registered action rather than calling a VM through a
-   separate path.
+    Publish immutable
+    typed requests for app-level cross-service state; the composition root owns
+    delivery and Textual integration. Buttons, keys, and palette entries must
+    dispatch the same registered action rather than calling a VM through a
+    separate path.
 
 For cross-service links, publish an immutable VM message carrying plain
 identifiers and source identity. The app composition root resolves the
@@ -167,12 +272,15 @@ A service module **may** import from:
   file-manager scaffolding; see `services/s3/service.py` for the
   pattern that composes `DualPaneVM(left=PaneVM(S3FS),
   right=PaneVM(LocalFS))`).
+- Any other `aws_tui.vm.*` module, including the service's own VMs in
+  `aws_tui.vm.<service>.*` and `aws_tui.vm.service_source_vm`.
 - `vmx.*`
 
 A service module **may not** import from:
 
 - `aws_tui.ui.*` (no Textual widget code)
 - `textual.*` directly
+- `aws_tui.demo.*` (the composition root opts into demo fakes)
 
 These bans are enforced by `scripts/check-layers.sh`.
 

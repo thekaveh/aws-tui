@@ -146,6 +146,39 @@ async def test_new_key_recovery_confirmation_and_expiry(app_context_factory, inv
             assert (await fs.stat(PathRef(("bucket", "prefix", "a.txt")))).size == 7
 
 
+@pytest.mark.parametrize(
+    ("action", "value", "reason"),
+    [
+        ("download", "a/b", "Enter one local filename in the destination pane directory"),
+        ("recover", "x//y", "Recovery key must not contain empty, '.' or '..' segments"),
+    ],
+)
+async def test_a_refused_version_transfer_says_why_in_the_browser(
+    app_context_factory, action, value, reason
+):
+    """The reason went only to a toast, which the opaque version browser covers."""
+    from aws_tui.ui.widgets.s3_versions import VersionDestinationModal
+
+    app, _fs, ctx = await make_app(app_context_factory)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await select_file(app, pilot)
+        modal = await open_browser(app, pilot)
+        await pilot.press("down")
+        await choose_button(app, pilot, action)
+        await wait_until(
+            lambda: isinstance(app.screen, VersionDestinationModal), what="destination entry"
+        )
+        app.screen.query_one("#s3-version-destination", Input).value = value
+        await pilot.press("enter")
+        await wait_until(lambda: app.screen is modal, what="back in the version browser")
+        status = modal.query_one(".versions-status")
+        await wait_until(lambda: str(status.render()) == reason, what="the reason in the browser")
+        assert reason in [
+            toast.model.text.split("Transfer:[/] ")[-1]
+            for toast in ctx.root_vm.chrome.toast_stack.toasts
+        ]
+
+
 @pytest.mark.parametrize("stage", ["destination", "confirmation"])
 async def test_source_change_while_covered_retires_browser_without_dismissing_confirmation(
     app_context_factory, stage
@@ -458,3 +491,30 @@ async def test_closing_pending_browser_restores_original_pane_after_drain(app_co
         fs.list_gate = None
         await open_browser(app, pilot)
         await pilot.press("escape")
+
+
+async def test_inspect_moves_focus_to_the_versions_while_it_reads(app_context_factory):
+    """Inspect disabled itself and Textual moved focus to Close.
+
+    The next Enter closed the browser while the version read ran.
+    """
+    import asyncio
+
+    from tests.s3_versions_support import ReadGate
+
+    app, fs, _ = await make_app(app_context_factory)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await select_file(app, pilot)
+        modal = await open_browser(app, pilot)
+        await pilot.press("down")
+        await wait_until(lambda: not modal.vm.selected.is_delete_marker, what="historical row")
+        fs.detail_gate = ReadGate()
+        await choose_button(app, pilot, "inspect")
+        await asyncio.wait_for(fs.detail_gate.entered.wait(), EVENT_TIMEOUT_SECONDS)
+        table = modal.query_one(DataTable)
+        await wait_until(lambda: app.focused is table, what="focus on the version rows")
+        await pilot.press("enter")
+        assert app.screen is modal
+        fs.detail_gate.release.set()
+        await wait_until(lambda: modal.vm.details is not None, what="historical metadata")
+        assert app.screen is modal

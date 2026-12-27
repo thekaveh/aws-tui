@@ -104,3 +104,33 @@ def test_preview_command_keeps_active_theme_when_callback_rejects() -> None:
         assert [option.name for option in picker.options if option.is_current] == ["carbon"]
     finally:
         picker.dispose()
+
+
+def test_failed_preview_publishes_failure_until_next_successful_preview() -> None:
+    picker = ThemePickerVM(
+        themes=("carbon", "broken", "amber"),
+        active_theme="carbon",
+        on_pick=lambda _name: True,
+        on_preview=lambda name: name != "broken",
+        hub=new_hub(),
+        dispatcher=NULL_DISPATCHER,
+    )
+    picker.construct()
+    changed: list[str] = []
+    subscription = picker.on_property_changed.subscribe(changed.append)
+    try:
+        assert picker.preview_failure == ""
+
+        picker.preview_command.execute("broken")
+        assert picker.preview_failure == "Could not apply broken"
+        assert "preview_failure" in changed
+        assert picker.active_theme == "carbon"
+
+        changed.clear()
+        picker.preview_command.execute("amber")
+        assert picker.preview_failure == ""
+        assert "preview_failure" in changed
+        assert picker.active_theme == "amber"
+    finally:
+        subscription.dispose()
+        picker.dispose()

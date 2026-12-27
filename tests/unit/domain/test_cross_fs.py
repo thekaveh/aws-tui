@@ -273,6 +273,41 @@ async def test_file_overwrite_rejects_existing_directory() -> None:
         )
 
 
+async def test_file_overwrite_rejects_directory_that_replaces_target_during_staging() -> None:
+    target = PathRef.from_posix("/target")
+    precious = PathRef.from_posix("/target/precious.csv")
+
+    class _PublishingFS(InMemoryFS):
+        atomic_write_replaces = False
+
+    dst = _PublishingFS()
+
+    class _SwappingSourceFS(InMemoryFS):
+        async def read_stream(
+            self, path: PathRef, *, chunk_size: int = 8 * 1024 * 1024
+        ) -> AsyncIterator[bytes]:
+            # After the conflict check, a folder takes the target file's name.
+            await dst.delete(target)
+            await dst.mkdir(target)
+            await _put_file(dst, precious, b"keep")
+            return await super().read_stream(path, chunk_size=chunk_size)
+
+    src = _SwappingSourceFS()
+    await _put_file(src, PathRef.from_posix("/source"), b"source")
+    await _put_file(dst, target, b"original")
+
+    with pytest.raises(ConflictError, match="non-file destination"):
+        await CrossFsCopy(source=src, destination=dst).copy(
+            PathRef.from_posix("/source"),
+            target,
+            on_conflict=ConflictResolution.OVERWRITE,
+        )
+
+    assert (await dst.stat(target)).kind is EntryKind.DIRECTORY
+    assert await _read_file(dst, precious) == b"keep"
+    assert {entry.name for entry in await dst.list(PathRef(()))} == {"target"}
+
+
 async def test_committed_overwrite_surfaces_backup_cleanup_failure() -> None:
     class _CleanupFailingFS(InMemoryFS):
         atomic_write_replaces = False
@@ -715,12 +750,12 @@ async def test_competing_file_stage_claim_is_not_cleaned_as_owned() -> None:
             super().__init__()
             self.competitor: PathRef | None = None
 
-        async def claim_directory(self, path: PathRef) -> str:
+        async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
             if self.competitor is None:
                 self.competitor = path
                 await InMemoryFS.claim_directory(self, path)
                 raise ConflictError(path.as_posix())
-            return await super().claim_directory(path)
+            return await super().claim_directory(path, private=private)
 
     src = InMemoryFS()
     dst = _CompetingStageFS()
@@ -1099,7 +1134,7 @@ async def test_competing_directory_stage_claim_is_not_cleaned_as_owned() -> None
             super().__init__()
             self.competitor: PathRef | None = None
 
-        async def claim_directory(self, path: PathRef) -> str:
+        async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
             if self.competitor is None:
                 self.competitor = path
                 await InMemoryFS.mkdir(self, path)
@@ -1132,8 +1167,8 @@ async def test_replaced_directory_stage_is_preserved_and_not_published() -> None
             super().__init__()
             self.replaced_stage: PathRef | None = None
 
-        async def claim_directory(self, path: PathRef) -> str:
-            claimed_revision = await super().claim_directory(path)
+        async def claim_directory(self, path: PathRef, *, private: bool = True) -> str:
+            claimed_revision = await super().claim_directory(path, private=private)
             if self.replaced_stage is None:
                 await InMemoryFS.delete(self, path, expected_etag=claimed_revision)
                 await InMemoryFS.claim_directory(self, path)
@@ -2370,9 +2405,9 @@ async def test_publication_hook_precedes_any_destination_mutation_and_each_renam
     class ObservedFS(InMemoryFS):
         atomic_write_replaces = False
 
-        async def claim_directory(self, path):
+        async def claim_directory(self, path, *, private=True):
             assert calls
-            return await super().claim_directory(path)
+            return await super().claim_directory(path, private=private)
 
         async def atomic_publish_no_replace(self, source, destination, **kwargs):
             assert calls[-1] == (PathRef(("source",)), destination)
@@ -2560,8 +2595,8 @@ async def test_cancelled_late_stage_opener_drains_claim_before_cleanup(
     original_open = local_fs._rooted_open
     opened: list[int] = []
 
-    def slow_open(root: Path, path: PathRef, flags: int) -> int:
-        descriptor = original_open(root, path, flags)
+    def slow_open(root: Path, path: PathRef, flags: int, mode: int = 0o666) -> int:
+        descriptor = original_open(root, path, flags, mode)
         if ".aws-tui-stage-" in path.as_posix():
             opened.append(descriptor)
             entered.set()
@@ -2656,8 +2691,8 @@ async def test_cancelled_move_drains_source_quarantine_before_returning(
     claimed, release = threading.Event(), threading.Event()
     original = local_fs._rename_no_replace
 
-    def blocked_claim(src: str, dst: str) -> None:
-        original(src, dst)
+    def blocked_claim(src: str, dst: str, *, fresh_destination: bool = False) -> None:
+        original(src, dst, fresh_destination=fresh_destination)
         if src == str(source):
             claimed.set()
             assert release.wait(5)
@@ -2781,8 +2816,8 @@ async def test_cancelled_directory_claim_is_registered_before_cleanup(tmp_path: 
             super().__init__(root=tmp_path)
             self.started, self.release = asyncio.Event(), asyncio.Event()
 
-        async def claim_directory(self, path):
-            revision = await super().claim_directory(path)
+        async def claim_directory(self, path, *, private=True):
+            revision = await super().claim_directory(path, private=private)
             if path.name == "payload":
                 self.started.set()
                 await self.release.wait()
@@ -2988,6 +3023,139 @@ async def test_folder_move_to_local_disk_syncs_every_new_file_and_folder_before_
         assert _synced_before_delete(events, "dir-sync", (dst_root / folder).stat().st_ino), folder
     first_delete = next(index for index, event in enumerate(events) if event[0] == "delete")
     assert ("dir-sync", dst_root.stat().st_ino, True) in events[:first_delete], events
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX folder modes")
+@pytest.mark.parametrize("umask", [0o022, 0o027], ids=["umask-022", "umask-027"])
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "absolute"])
+@pytest.mark.parametrize("operation", ["copy", "move", "overwrite"])
+async def test_a_folder_copied_or_moved_to_local_disk_gets_the_default_folder_mode(
+    tmp_path: Path, operation: str, rooted: bool, umask: int
+) -> None:
+    """Every published folder was created owner-only (0o700), like the stage container.
+
+    Only the private stage container needs 0o700. Each folder of the published tree must
+    get the mode of a new folder (0o777 minus the umask), as ``LocalFS.mkdir`` gives it.
+    """
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    (src_root / "tree" / "sub" / "deep").mkdir(parents=True)
+    (src_root / "tree" / "sub" / "deep" / "leaf.txt").write_bytes(b"leaf")
+    dst_root.mkdir()
+    if operation == "overwrite":
+        (dst_root / "tree").mkdir()
+        (dst_root / "tree" / "old.txt").write_bytes(b"old")
+    source = LocalFS(root=src_root)
+    destination = LocalFS(root=dst_root) if rooted else LocalFS()
+    target = PathRef.from_posix("/tree") if rooted else PathRef.from_posix(str(dst_root / "tree"))
+    previous = os.umask(umask)
+    try:
+        if operation == "move":
+            done = await CrossFsMove(source=source, destination=destination).move(
+                PathRef.from_posix("/tree"), target
+            )
+        else:
+            done = await CrossFsCopy(source=source, destination=destination).copy(
+                PathRef.from_posix("/tree"), target, on_conflict=ConflictResolution.OVERWRITE
+            )
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert (dst_root / "tree" / "sub" / "deep" / "leaf.txt").read_bytes() == b"leaf"
+    modes = {
+        folder: oct(stat.S_IMODE((dst_root / folder).stat().st_mode))
+        for folder in ("tree", "tree/sub", "tree/sub/deep")
+    }
+    assert modes == dict.fromkeys(modes, oct(0o777 & ~umask)), modes
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("umask", [0o022, 0o027], ids=["umask-022", "umask-027"])
+@pytest.mark.parametrize("source_mode", [0o600, 0o754], ids=["private", "group-readable"])
+@pytest.mark.parametrize("rooted", [True, False], ids=["rooted", "absolute"])
+@pytest.mark.parametrize("operation", ["copy", "move"])
+async def test_a_local_file_copied_or_moved_keeps_its_source_mode_masked_by_the_umask(
+    tmp_path: Path, operation: str, rooted: bool, source_mode: int, umask: int
+) -> None:
+    """A new local file gets the source's mode, then the umask, as ``cp`` gives it.
+
+    A private 0600 file must not arrive as 0644 (the mode a new file gets from 0o666 minus
+    the umask). The mode is set at creation, so it is never widened in between.
+    """
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    (src_root / "secret.txt").write_bytes(b"private")
+    (src_root / "secret.txt").chmod(source_mode)
+    source = LocalFS(root=src_root)
+    destination = LocalFS(root=dst_root) if rooted else LocalFS()
+    target = (
+        PathRef.from_posix("/secret.txt")
+        if rooted
+        else PathRef.from_posix(str(dst_root / "secret.txt"))
+    )
+    previous = os.umask(umask)
+    try:
+        if operation == "move":
+            done = await CrossFsMove(source=source, destination=destination).move(
+                PathRef.from_posix("/secret.txt"), target
+            )
+        else:
+            done = await CrossFsCopy(source=source, destination=destination).copy(
+                PathRef.from_posix("/secret.txt"), target
+            )
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert (dst_root / "secret.txt").read_bytes() == b"private"
+    assert oct(stat.S_IMODE((dst_root / "secret.txt").stat().st_mode)) == oct(source_mode & ~umask)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+async def test_a_local_copy_drops_the_set_id_and_sticky_bits_of_the_source(tmp_path: Path) -> None:
+    """Set-id and sticky bits are not carried over: the copy keeps only 0o777 minus the umask."""
+    src_root = tmp_path / "src"
+    dst_root = tmp_path / "dst"
+    src_root.mkdir()
+    dst_root.mkdir()
+    source_file = src_root / "tool.bin"
+    source_file.write_bytes(b"binary")
+    source_file.chmod(0o7755)
+    if stat.S_IMODE(source_file.stat().st_mode) & 0o7000 != 0o7000:
+        pytest.skip("this file system did not keep all of the set-id and sticky bits")
+    previous = os.umask(0o022)
+    try:
+        done = await CrossFsCopy(
+            source=LocalFS(root=src_root), destination=LocalFS(root=dst_root)
+        ).copy(PathRef.from_posix("/tool.bin"), PathRef.from_posix("/tool.bin"))
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert oct(stat.S_IMODE((dst_root / "tool.bin").stat().st_mode)) == oct(0o755)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("umask", [0o022, 0o027], ids=["umask-022", "umask-027"])
+async def test_an_s3_download_keeps_the_default_file_mode(
+    s3_endpoint: str, tmp_path: Path, umask: int
+) -> None:
+    """S3 objects have no POSIX mode to keep, so a download keeps 0o666 minus the umask."""
+    s3 = await _make_s3fs(s3_endpoint, "modebucket")
+    await _put_file(s3, PathRef.from_posix("/y.txt"), b"hello-local")
+    previous = os.umask(umask)
+    try:
+        done = await CrossFsCopy(source=s3, destination=LocalFS(root=tmp_path)).copy(
+            PathRef.from_posix("/y.txt"), PathRef.from_posix("/y.txt")
+        )
+    finally:
+        os.umask(previous)
+
+    assert done is True
+    assert oct(stat.S_IMODE((tmp_path / "y.txt").stat().st_mode)) == oct(0o666 & ~umask)
 
 
 @pytest.mark.skipif(

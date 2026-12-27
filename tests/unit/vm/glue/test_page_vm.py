@@ -412,6 +412,66 @@ async def test_restores_valid_catalog_selections_after_latest_pages_load() -> No
     assert page.catalog.selected_table_name == "sessions"
 
 
+def _one_database_per_page(count: int) -> InMemoryGlue:
+    fake = InMemoryGlue()
+    for index in range(count):
+        fake.add_database(f"db-{index}")
+    fake.database_page_size = 1
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_a_remembered_database_on_a_later_page_is_restored_at_open() -> None:
+    fake = _one_database_per_page(5)
+    store = ServiceSelectionStore()
+    scope = SelectionScope("glue", "dev", "us-east-1")
+    store.set(scope, "database_name", "db-2")
+    page = make_page_vm(fake, selection_store=store)
+
+    await page.setup()
+
+    assert fake.database_tokens == [None, "1", "2"]
+    assert page.catalog.selected_database_name == "db-2"
+    assert store.get(scope, "database_name") == "db-2"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_during_the_database_search_keeps_the_remembered_choice() -> None:
+    class FailsFromTheSecondPage(InMemoryGlue):
+        async def list_databases_page(self, *, start_token=None):  # type: ignore[no-untyped-def]
+            if start_token is not None:
+                raise PermissionDeniedError("glue:GetDatabases denied")
+            return await super().list_databases_page(start_token=start_token)
+
+    fake = _one_database_per_page(5)
+    failing = FailsFromTheSecondPage()
+    failing.databases = fake.databases
+    failing.database_page_size = 1
+    store = ServiceSelectionStore()
+    scope = SelectionScope("glue", "dev", "us-east-1")
+    store.set(scope, "database_name", "db-2")
+    page = make_page_vm(failing, selection_store=store)
+
+    await page.setup()
+
+    assert store.get(scope, "database_name") == "db-2"
+    assert page.catalog.selected_database_name is None
+
+
+@pytest.mark.asyncio
+async def test_navigation_setup_reads_only_the_first_database_page() -> None:
+    """Workspace navigation pages the list with its own budget, so setup must not."""
+    fake = _one_database_per_page(5)
+    store = ServiceSelectionStore()
+    scope = SelectionScope("glue", "dev", "us-east-1")
+    store.set(scope, "database_name", "db-2")
+    page = make_page_vm(fake, selection_store=store)
+
+    await page.setup(discover_remembered=False)
+
+    assert fake.database_tokens == [None]
+
+
 @pytest.mark.asyncio
 async def test_invalid_restored_catalog_selection_is_discarded_and_falls_back() -> None:
     fake = seeded_glue()
