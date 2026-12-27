@@ -1615,8 +1615,17 @@ class PaneVM(IsolatedComponentVM):
             return
         self._filter_text = new
         self._recompute_filtered()
-        self._cursor_index = 0
+        # The cursor keeps its entry while the filter still shows it, as sort does. Only an entry
+        # the filter hides moves the cursor, to the first row.
+        if not self._cursor_entry_is_visible():
+            self._cursor_index = 0
         self._notify("filter_text", "filtered_entries")
+
+    def _cursor_entry_is_visible(self) -> bool:
+        current = self._inner.current
+        return current is not None and any(
+            self._entries[entry_idx].inner is current for entry_idx in self._filtered
+        )
 
     def _filter_predicate(self, inner: ComponentVMOf[EntryState]) -> bool:
         """Predicate used by the inner :class:`FilteredCompositeVM`.

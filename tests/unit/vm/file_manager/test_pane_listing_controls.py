@@ -260,3 +260,54 @@ async def test_input_mutators_publish_viewmodel_once_and_last(mutate) -> None:
         assert notices[-1] == "viewmodel"
     finally:
         pane.dispose()
+
+
+class FilterFS(InMemoryFS):
+    async def list(self, path: PathRef) -> list[FileEntry]:
+        return [
+            FileEntry("zeta-2024.txt", EntryKind.FILE, 20, datetime(2026, 1, 2, tzinfo=UTC)),
+            FileEntry("report-2024.csv", EntryKind.FILE, 10, datetime(2026, 1, 1, tzinfo=UTC)),
+            FileEntry("alpha.txt", EntryKind.FILE, 5, datetime(2026, 1, 3, tzinfo=UTC)),
+            FileEntry("beta-2024.log", EntryKind.FILE, 7, datetime(2026, 1, 4, tzinfo=UTC)),
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cursor_index", "cursor_name", "expected_after_filter"),
+    [
+        # Rows: .., zeta-2024.txt, report-2024.csv, alpha.txt, beta-2024.log
+        (2, "report-2024.csv", "report-2024.csv"),
+        (3, "alpha.txt", ".."),
+    ],
+)
+async def test_filter_keeps_a_visible_cursor_entry_and_moves_a_hidden_one_to_the_first_row(
+    cursor_index: int, cursor_name: str, expected_after_filter: str
+) -> None:
+    pane = await _make_pane(FilterFS())
+    try:
+        await pane.navigate_to(PathRef(("folder",)))
+        pane.move_cursor_to(cursor_index)
+        assert pane.selected_entry.name == cursor_name
+
+        pane.set_filter_command.execute("2024")
+
+        assert pane.selected_entry.name == expected_after_filter
+    finally:
+        pane.dispose()
+
+
+@pytest.mark.asyncio
+async def test_clearing_a_filter_keeps_the_cursor_entry() -> None:
+    pane = await _make_pane(FilterFS())
+    try:
+        await pane.navigate_to(PathRef(("folder",)))
+        pane.move_cursor_to(2)
+        pane.set_filter_command.execute("2024")
+        assert pane.selected_entry.name == "report-2024.csv"
+
+        pane.set_filter_command.execute("")
+
+        assert pane.selected_entry.name == "report-2024.csv"
+    finally:
+        pane.dispose()
