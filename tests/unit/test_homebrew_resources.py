@@ -26,7 +26,7 @@ keyring==25.7.0 ; platform_python_implementation != 'PyPy' and implementation_na
 FORMULA = """\
 class AwsTui < Formula
   desc "Terminal UI for AWS"
-  url "https://files.pythonhosted.org/packages/source/a/aws-tui/aws_tui-0.9.0.tar.gz"
+  url "https://files.pythonhosted.org/packages/source/t/thekaveh-aws-tui/thekaveh_aws_tui-0.9.0.tar.gz"
   sha256 "aaaa"
 
   resource "python-dateutil" do
@@ -82,7 +82,7 @@ def test_formula_resources_read_name_and_version_from_each_url() -> None:
 
 
 def test_top_level_url_is_not_read_as_a_resource() -> None:
-    assert "aws-tui" not in parse_formula_resources(FORMULA)
+    assert "thekaveh-aws-tui" not in parse_formula_resources(FORMULA)
 
 
 def test_matching_formula_has_no_problems() -> None:

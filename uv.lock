@@ -254,7 +254,7 @@ wheels = [
 ]
 
 [[package]]
-name = "aws-tui"
+name = "thekaveh-aws-tui"
 source = { editable = "." }
 dependencies = [
     { name = "aioboto3" },

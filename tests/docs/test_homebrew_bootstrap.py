@@ -38,7 +38,7 @@ elif name == "python":
     if args[2] == "install" and mode == "install-fail":
         sys.exit(8)
 elif name == "poet":
-    assert args == ["-f", "aws-tui"]
+    assert args == ["-f", "thekaveh-aws-tui"]
     if mode == "generator-fail":
         print("partial formula")
         sys.exit(9)
@@ -114,9 +114,9 @@ def test_recipe_preserves_formula_until_generation_and_validation_succeed(tmp_pa
         assert result.returncode == 0, result.stderr
         assert formula.read_text() == "class AwsTui < Formula\nend\n"
         invoked = [json.loads(line) for line in calls.read_text().splitlines()]
-        assert ["poet", "-f", "aws-tui"] in invoked
+        assert ["poet", "-f", "thekaveh-aws-tui"] in invoked
         install = next(call for call in invoked if call[:4] == ["python", "-m", "pip", "install"])
-        assert "aws-tui==0.9.0" in install
+        assert "thekaveh-aws-tui==0.9.0" in install
         assert "homebrew-pypi-poet==0.10.0" in install
         assert "setuptools==80.9.0" in install
         assert ["python", "-m", "pip", "check"] in invoked
