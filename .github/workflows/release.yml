@@ -476,7 +476,7 @@ jobs:
     # (rehearsal lane).
     environment:
       name: ${{ needs.verify.outputs.target }}
-      url: ${{ needs.verify.outputs.target == 'pypi' && format('https://pypi.org/project/aws-tui/{0}/', needs.verify.outputs.version) || format('https://test.pypi.org/project/aws-tui/{0}/', needs.verify.outputs.version) }}
+      url: ${{ needs.verify.outputs.target == 'pypi' && format('https://pypi.org/project/thekaveh-aws-tui/{0}/', needs.verify.outputs.version) || format('https://test.pypi.org/project/thekaveh-aws-tui/{0}/', needs.verify.outputs.version) }}
     permissions:
       # Required for PyPI Trusted Publisher OIDC handshake. NO
       # secret stored anywhere — GitHub mints a short-lived token
@@ -554,7 +554,7 @@ jobs:
             echo ""
             echo "---"
             echo ""
-            echo "Install: \`pip install aws-tui==$VERSION\` · [PyPI](https://pypi.org/project/aws-tui/$VERSION/) · [Changelog](https://github.com/thekaveh/aws-tui/blob/main/CHANGELOG.md)"
+            echo "Install: \`pip install thekaveh-aws-tui==$VERSION\` · [PyPI](https://pypi.org/project/thekaveh-aws-tui/$VERSION/) · [Changelog](https://github.com/thekaveh/aws-tui/blob/main/CHANGELOG.md)"
             echo "$DELIM"
           } >> "$GITHUB_OUTPUT"
 
@@ -779,7 +779,7 @@ jobs:
           body: |
             Bump aws-tui to ${{ needs.verify.outputs.version }}.
 
-            - PyPI: https://pypi.org/project/aws-tui/${{ needs.verify.outputs.version }}/
+            - PyPI: https://pypi.org/project/thekaveh-aws-tui/${{ needs.verify.outputs.version }}/
             - Release: https://github.com/thekaveh/aws-tui/releases/tag/v${{ needs.verify.outputs.version }}
 
             sha256 computed from the verified build artifact.

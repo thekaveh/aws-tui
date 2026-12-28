@@ -11,6 +11,8 @@ The Unreleased section is the promotion queue for the next package release. Entr
 
 ### Changed
 
+- The PyPI distribution is named `thekaveh-aws-tui`. PyPI declined `aws-tui` as too close to an existing project. The command is still `aws-tui`, and the import package is still `aws_tui`.
+
 - Maintenance: the release workflow restores the docs dependency group before its documentation checks, `scripts/cut-changelog.sh` keeps the `[Unreleased]` intro under the fresh heading, the wiki sidebar keeps each group as its own list item, the docs group declares `mkdocs`, and the test suite no longer reads the developer's own configuration folder or AWS files.
 - Maintenance: tests no longer read the theme files of the user who runs them; the generated MkDocs configuration fails a strict build on an unrecognized relative link; the install guide says where to get `uv` and how to update it; the unused `AthenaPageVM.refresh_for_credential_recovery` is removed.
 - Dependency updates: reactivex 6.1.2 (the declared range now admits 6.x), docutils 0.23.1, which closes two security alerts, mkdocs-material 9.8.3 and pyyaml 6.0.5. The Pages and release workflows use `actions/upload-pages-artifact` 5.0.1 and `peter-evans/create-pull-request` 8.1.4.

@@ -10,7 +10,7 @@ Local command and failure-path checks do not establish a valid released formula.
 
 ## 1. Prerequisites
 
-- The intended `aws-tui` version has both a wheel and sdist on PyPI.
+- The intended version of `thekaveh-aws-tui` (the PyPI name of aws-tui) has both a wheel and sdist on PyPI.
 - You have write access to `thekaveh/homebrew-aws-tui` and a local checkout.
 - Bash, Python 3.12 with `venv`/pip, Ruby and Homebrew are installed locally.
 - `uv` 0.13.4 or newer, for section 6.1.
@@ -41,13 +41,13 @@ The helper uses `pkg_resources`; the Setuptools pin retains that API.
 
   python3.12 -m venv "$bootstrap_dir/venv"
   "$bootstrap_dir/venv/bin/python" -m pip install \
-    "aws-tui==$AWS_TUI_VERSION" "homebrew-pypi-poet==0.10.0" "setuptools==80.9.0"
+    "thekaveh-aws-tui==$AWS_TUI_VERSION" "homebrew-pypi-poet==0.10.0" "setuptools==80.9.0"
   "$bootstrap_dir/venv/bin/python" -m pip check
   "$bootstrap_dir/venv/bin/python" -m pip freeze
 
   mkdir -p Formula
   formula_tmp=$(mktemp "Formula/.aws-tui.XXXXXX")
-  "$bootstrap_dir/venv/bin/poet" -f aws-tui > "$formula_tmp"
+  "$bootstrap_dir/venv/bin/poet" -f thekaveh-aws-tui > "$formula_tmp"
   test -s "$formula_tmp"
   ruby -c "$formula_tmp"
   chmod 644 "$formula_tmp"
@@ -133,7 +133,7 @@ Homebrew tap for [aws-tui](https://github.com/thekaveh/aws-tui).
 
 ## Updates
 
-Tracking [PyPI releases](https://pypi.org/project/aws-tui/);
+Tracking [PyPI releases](https://pypi.org/project/thekaveh-aws-tui/);
 bumps are opened automatically by the upstream release workflow.
 ```
 

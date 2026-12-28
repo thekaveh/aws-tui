@@ -123,6 +123,6 @@ therefore writes its full size, up to 14 MB for the largest. Use a local folder 
 ## 5. Release channels
 
 The repository contains PyPI, TestPyPI, GitHub Release, and Homebrew automation,
-but the public PyPI package and Homebrew tap are not yet available. The Git
+but the public PyPI package (`thekaveh-aws-tui`) and Homebrew tap are not yet available. The Git
 installation above is the supported installation path until that first release
 completes.

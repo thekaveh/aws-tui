@@ -258,7 +258,7 @@ uv venv --seed --python 3.13 /tmp/aws-tui-dry
 mkdir -p /tmp/aws-tui-dry-artifacts
 /tmp/aws-tui-dry/bin/python -m pip download --pre --no-deps \
     -i https://test.pypi.org/simple/ \
-    "aws-tui==$VERSION" \
+    "thekaveh-aws-tui==$VERSION" \
     -d /tmp/aws-tui-dry-artifacts
 /tmp/aws-tui-dry/bin/python -m pip install --index-url https://pypi.org/simple/ \
     /tmp/aws-tui-dry-artifacts/aws_tui-"$VERSION"-*.whl
@@ -279,8 +279,8 @@ is always "fix forward, never overwrite":
 
 - **Bad release shipped.** Yank the version on PyPI's web UI
   (Project → Manage → Release → "Yank release"). Yanking hides
-  the version from `pip install aws-tui` solver resolutions but
-  keeps existing `aws-tui==X.Y.Z` pins working. Then cut a patch
+  the version from `pip install thekaveh-aws-tui` solver resolutions but
+  keeps existing `thekaveh-aws-tui==X.Y.Z` pins working. Then cut a patch
   version (for example, `0.9.1` after `0.9.0`) with the fix.
 - **GitHub Release wrong / missing after PyPI succeeded.** Do **not**
   re-run the PyPI publish path for the same version. Create or repair the release manually from the existing tag and checked artifacts. Use `gh release create vX.Y.Z --target <tag-sha> dist/*`, or `gh release upload` for missing assets. Use the matching changelog section as notes.
@@ -303,10 +303,11 @@ actually published.
 
 ### 4.1. PyPI Trusted Publisher
 
-1. Log into [pypi.org](https://pypi.org) → **Your projects** →
-   `aws-tui` → **Settings** → **Publishing** → **Add a new pending
-   publisher**.
+1. Log into [pypi.org](https://pypi.org) → your account → **Publishing** →
+   **Add a new pending publisher**. A pending publisher creates the project on its
+   first upload, so the project does not need to exist yet.
 2. Fill in:
+    - Project name: `thekaveh-aws-tui`
     - Owner: `thekaveh`
     - Repository name: `aws-tui`
     - Workflow name: `release.yml`
