@@ -72,7 +72,9 @@ async def test_keyboard_toggle_keeps_the_focus_on_the_policy_button(tmp_path):
             yield panel
 
     async with Host().run_test() as pilot:
-        await wait_until(lambda: len(panel.query(Button)) == 1, what="policy row")
+        await wait_until(
+            lambda: any(b.is_mounted for b in panel.query(Button)), what="policy row mounted"
+        )
         button = panel.query_one(Button)
         await focus_and_settle(button, require_focusable=True)
         await pilot.press("enter")
