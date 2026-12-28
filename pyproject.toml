@@ -50,7 +50,7 @@ dependencies = [
   "reactivex>=4,<7",
   "rich>=14,<16",
   # Native search deadlines contain user-supplied log filter patterns.
-  "regex==2026.12.19",
+  "regex==2026.12.23",
   "anyio>=4.14.2,<5",
   "aiofiles>=23,<26",
   "tomli-w>=1.0,<2",
