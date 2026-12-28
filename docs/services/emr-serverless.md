@@ -47,8 +47,8 @@ page. Load more adds pages up to 1,000 runs. At that limit, the last row shows
 `Showing first N runs · safety limit` instead of Load more. `r` refreshes the
 focused surface.
 
-Applications refresh every 60 seconds. Runs refresh every 60 seconds while
-active, or every sixth tick when none are active. Selected nonterminal run
+Applications refresh every 60 seconds. Runs refresh every 60 seconds while a run is
+active, or every 6 minutes when none is active. Selected nonterminal run
 detail refreshes every 30 seconds. Demo intervals are 30, 30 and 5 seconds,
 respectively.
 
@@ -140,7 +140,8 @@ closed with fixed guidance.
 The pane retains the newest 5,000 whole events /
 4 MiB of message bytes, then at most 5,000 display lines / 4 MiB including
 newlines. **buffer capped** identifies discarded loaded data. Existing S3
-limits remain 100 MiB compressed, 5,000 matched lines, and five cached reads.
+limits remain 100 MiB compressed, 256 MiB decompressed, 1 MiB per line, 5,000 matched lines,
+and five cached reads. A read that reaches one of them is marked truncated.
 
 `Ctrl+Alt+L` or the pane's **Start follow** control explicitly starts follow for
 CloudWatch. `Ctrl+Alt+L` needs a terminal that reports it; see
@@ -164,8 +165,8 @@ the check time. Failures retain the last complete body and stop follow.
 
 Changing application, run, source, stream or monitoring identity immediately
 invalidates old read/follow results and requests cancellation. Late results
-cannot update the new target; owned work is durably drained at lifecycle teardown
-and connection replacement. Credential
+cannot update the new target; pending requests for the old target are cancelled, and the page waits for them
+before it closes or replaces its connection. Credential
 recovery restores the exact source/group/stream and filter with one fresh
 uncached read. Missing streams or changed monitoring identity reject the
 candidate; no default stream is substituted and following stays stopped.
@@ -330,6 +331,7 @@ truthful. Key repeats and polls never submit an automatic cancellation.
 ## 5. Further reading and demo
 
 <a id="5-architecture" name="5-architecture"></a>
+
 <a id="6-verification-and-demo" name="6-verification-and-demo"></a>
 
 The complete keyboard surface is in [Keybindings](../keybindings.md).
@@ -337,6 +339,7 @@ Contributors can read the service composition and its tests in
 [Adding a New Service](../adding-a-service.md#52-emr-serverless). The
 [Consumed Contract Ledger](../contract-ledger.md) records the exact AWS
 operations and the pinned SDK model.
+For troubleshooting, see [Cookbook §8](../cookbook.md#8-diagnose-local-setup-and-source-access).
 
 Demo mode provides profile-isolated applications, terminal and active runs, and clone transitions. It includes CloudWatch-only and both-source runs with retry/worker streams, and streamable success and failure logs without network access. Demo cancellation changes only the selected backend run to `CANCELLED`,
 which existing reads then reveal. A cancelled clone stops its state walk and

@@ -5,6 +5,10 @@
 > manual terminal recording session, so this file is a hand-off list. Each
 > item lists where it lands in the docs and the rough recipe.
 
+Before you start, install asciinema (for example `brew install asciinema`). Run the
+recipes from a checkout after `uv sync --locked`, and use `uv run aws-tui` in place of
+`aws-tui`.
+
 Place finished recordings under `assets/recordings/` (create if missing) and
 screenshots alongside the existing one in `assets/screenshots/`, then
 embed them at the section named in each item:
@@ -43,8 +47,8 @@ Recipe:
 
 ```bash
 # Force the current no-connection startup path with an isolated HOME.
-# Unset XDG_CONFIG_HOME and XDG_CACHE_HOME first if they are set: aws-tui
-# follows them instead of the temporary HOME.
+# On Linux, unset XDG_CONFIG_HOME and XDG_CACHE_HOME first if they are set;
+# aws-tui honors them there and not the temporary HOME.
 tmp_home="$(mktemp -d)"
 HOME="$tmp_home" aws-tui
 # take a screenshot of the local-only/no-connection placeholder
@@ -158,7 +162,8 @@ To capture the current behavior:
 2. Record the redacted dump path under `<cache-dir>/crash/`.
 3. Revert the temporary exception before committing.
 
-Embed the resulting artifact below the "What gets dumped on a crash" section.
+Embed the resulting artifact below the "What gets dumped on a crash" section in
+[cookbook.md](cookbook.md#45-what-gets-dumped-on-a-crash).
 
 ## 7. When you're done
 

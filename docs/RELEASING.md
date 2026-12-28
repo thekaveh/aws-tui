@@ -2,11 +2,10 @@
 
 Prepare source, verify the supported platforms, then publish through an authorized channel.
 
-The current tree has prepared 0.9.0 source and a dated changelog section.
-Package publication remains pending. Git installation remains the supported path until publication is confirmed.
+Current release status is in [CHANGELOG.md](../CHANGELOG.md) and [SECURITY.md](../SECURITY.md) (section 1).
 
 GitHub Actions workflows are manual-only. Routine development and promotion
-use the applicable local checks in CONTRIBUTING §5. Pushing a tag does not
+use the applicable local checks in [CONTRIBUTING §5](../CONTRIBUTING.md#5-pull-requests). Pushing a tag does not
 publish a release; the hosted publication sequence below requires a separately
 authorized manual dispatch. Supported-platform release evidence remains
 required; local macOS results alone do not establish it.
@@ -24,10 +23,15 @@ explicitly dispatch release.yml from vX.Y.Z with target=pypi
         ↓
 approve `pypi` environment in GitHub Actions (one click)
         ↓
-merge auto-opened Homebrew bump PR (skim diff first)
+merge the Homebrew bump PR if one opened (needs `HOMEBREW_TAP_ENABLED=true`; see 4.3–4.4)
 ```
 
 ## 1. Routine release
+
+Prerequisites: uv 0.13.4 or later; GitHub CLI signed in with rights to open and merge
+pull requests in `thekaveh/aws-tui`; `uv sync --group docs` run once; on macOS,
+`brew install cairo` (`make docs-hero` and `make docs-check` need it). Dispatching
+workflows needs the owner's separate authorization (see the introduction above).
 
 Releases are cut on `develop` and reach `main` only through a promotion PR,
 the same path every other change takes (see CONTRIBUTING §5). From a clean
@@ -54,7 +58,7 @@ sed -i.bak 's/__version__ = "[^"]*"/__version__ = "X.Y.Z"/' \
 #    Regenerate PYPI.md with make docs-package after changing its source.
 
 # 4. Re-record the snapshot goldens. `__version__` is rendered into the
-#    brand banner subtitle (ui/widgets/brand_banner.py). Whole-app demo, Athena
+#    brand banner subtitle (src/aws_tui/ui/widgets/brand_banner.py). Whole-app demo, Athena
 #    and first-run goldens embed it. Review every diff for intended version changes.
 uv run pytest tests/snapshot --snapshot-update
 
@@ -120,8 +124,7 @@ promotion source locally and record its commit and results in the PR. If
     command palette on Glue and Athena and confirm wrong-service commands are
     absent.
 
-    Copy the selected table reference to the typed clipboard. Then insert the copied table reference in Athena under the same source. Refuse a
-    copied reference from another source and confirm the editor, typed clipboard,
+    Copy the selected table reference to the typed clipboard. Then insert the copied table reference in Athena under the same source. Refuse a copied reference from another source and confirm the editor, typed clipboard,
     and active profile are unchanged.
 
 - **Clipboard smoke (per OS).** The clipboard port is covered only by unit tests with injected fakes. Nothing in CI ever spawns `pbcopy`, `xclip`, `wl-copy`, `xsel` or `clip.exe`. Thus, delivery itself is unverified by the suite. On each supported OS, copy a path (`P`) and paste it somewhere outside the terminal. Read the toast while doing it. It may say `copied path` only when the paste actually produces that path.
@@ -149,7 +152,7 @@ promotion source locally and record its commit and results in the PR. If
 
 - **Glue/Athena/Iceberg release smoke.** On `demo-dev`, open
     `dev_analytics.dev_events_iceberg` in Glue. Inspect the **Snaps**, **Hist**,
-    **Mnfst**, **Files**, **Parts** and **Refs** tabs. Select snapshot `4201` and press `Shift+V`. Verify Athena is mounted under the same connection and region with `FOR VERSION AS OF 4201 LIMIT 5` in the editor. Verify that no query starts automatically.
+    **Mnfst**, **Files**, **Parts** and **Refs** tabs. Select snapshot `4201` and press `Shift+V`. Verify that Athena opens under the same connection and region with `FOR VERSION AS OF 4201 LIMIT 5` in the editor. Verify that no query starts automatically.
 
     Execute explicitly with `Ctrl+Enter`, compare displayed rows
     with the downloaded CSV, and hand the artifact to S3. Verify **Open query table in
@@ -171,11 +174,9 @@ If any smoke step breaks, fix forward; do **not** tag the release.
 The release commit must contain a dated changelog heading for the exact package
 version. The workflow rejects `Pending` headings.
 
-The 0.9.0 source cut preserves the complete unpublished 0.8 body in a dated
-maintainer record. It is in the repository at
-`docs/superpowers/notes/2026-11-12-unpublished-0.8-development-history.md`.
-The 0.9.0 release notes link that record directly and compare `v0.7.0...v0.9.0`.
-There is no live Pending 0.8 entry or invented 0.8 release date.
+The 0.9.0 release notes link the [unpublished 0.8 development history](https://github.com/thekaveh/aws-tui/blob/main/docs/superpowers/notes/2026-11-12-unpublished-0.8-development-history.md)
+and compare `v0.7.0...v0.9.0`. Never add a live Pending 0.8 entry or an invented 0.8
+release date.
 
 For future cuts, preserve valid history when curating unpublished staging notes.
 Link any historical archive directly from the dated release section.
@@ -286,10 +287,9 @@ is always "fix forward, never overwrite":
 - **Homebrew bump PR has wrong sha256.** Don't merge it. Close the PR
   and hand-edit the formula against the PyPI sdist sha256 once PyPI is
   serving the final artifact.
-- **Smoke install fails on one OS.** No PyPI artifact has shipped yet;
-  the gate caught the problem before the approval step. Fix forward on `develop` and promote to `main` with a merge commit. Before any PyPI approval, move or recreate the tag on the promotion merge commit. Then start a new run from the moved tag:
+- **Smoke install fails on one OS.** The gate catches the problem before the approval step. Fix forward on `develop` and promote to `main` with a merge commit. Before any PyPI approval, move or recreate the tag on the promotion merge commit. Then start a new run from the moved tag:
   `gh workflow run release.yml --ref vX.Y.Z -f target=pypi`. Do not use **Re-run** or **Re-run failed jobs**. A re-run keeps the commit and ref of the first run. Checkout then refuses the moved tag, and **Re-run failed jobs** tests the old wheel again. Do not yank or retag a published version because
-  nothing has been published yet.
+  Do not yank or retag a version that has been published.
 - **Tag/version mismatch.** The `verify` job fails fast and
   publishes nothing. Fix `version.py`, retag.
 
@@ -329,7 +329,7 @@ environment:
 1. Create empty repo `thekaveh/homebrew-aws-tui` on GitHub.
 2. After the first PyPI release lands, bootstrap the
    formula manually — see [`docs/homebrew-bootstrap.md`](homebrew-bootstrap.md).
-   From the next release onward the `bump-homebrew` workflow opens PRs
+   From the next release onward the `bump-homebrew` job in `release.yml` opens PRs
    automatically, provided the formula's resource blocks match the locked
    runtime requirements. When a release changes a runtime pin, the job fails at
    `check formula resources against the locked runtime` before it opens a PR.
@@ -339,7 +339,7 @@ environment:
 
 ### 4.4. Homebrew tap token
 
-The `bump-homebrew` workflow needs to push branches and open PRs
+The `bump-homebrew` job needs to push branches and open PRs
 in a DIFFERENT repo than the one running the workflow. The default
 `GITHUB_TOKEN` can't cross repo boundaries, so we use a
 fine-grained PAT scoped to the tap repo only:
@@ -421,7 +421,8 @@ The `Development Status` classifier in `pyproject.toml` tracks
 the project maturity, not the version number:
 
 - `2 - Pre-Alpha` (v0.0.x – v0.7.0): exploratory.
-- `3 - Alpha` (v0.8.0 and later): public release, API may still
+- `3 - Alpha` (the first tagged release under it is v0.9.0; 0.8 was never tagged, see
+  [SECURITY.md](../SECURITY.md)): public release, API may still
   shift in 0.x but breakage is documented in `CHANGELOG.md`.
 - `4 - Beta` (when ready): API frozen for 1.0.
 - `5 - Production/Stable` (1.0.0): committed SemVer.

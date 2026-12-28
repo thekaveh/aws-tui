@@ -3,6 +3,10 @@
 Use connections to select an AWS profile or an S3-compatible endpoint.
 See the [cookbook](cookbook.md) for a local S3Mock setup example.
 
+Before you start, have either an AWS profile (create one with `aws configure`
+or `aws configure sso`) or an S3-compatible endpoint URL with its access keys.
+For a first setup in the app, see [First-run flow](#7-first-run-flow).
+
 A **Connection** is the unit aws-tui authenticates as. Two kinds:
 
 - `kind = "aws"` — uses the standard boto3 credential chain (env,
@@ -58,7 +62,7 @@ and botocore must accept the endpoint host and the region. A hand-edited entry
 outside the form rules still loads, but its S3 calls fail when botocore refuses
 its host or region. A key or table that
 aws-tui does not know is also an error, so a misspelled `protected` cannot leave a
-connection unprotected. The setup screen and **Settings → S3-compatible connections**
+connection unprotected. The setup screen and **Settings → S3-Compatible Connections**
 name the key. Use a `#` comment for your own notes.
 
 Every S3-compatible entry requires one of the credential specifications below;
@@ -69,8 +73,8 @@ Keys by kind: `profile`, `region` and `protected` apply to both kinds.
 `session_token`, `force_path_style` and `verify_tls` apply only to
 `kind = "s3-compatible"`. An `aws` entry that sets one of them still loads, and
 aws-tui ignores the key. It logs a warning that names the ignored keys and never
-their values. The next minor release refuses those keys on an `aws` entry as
-configuration errors, so move them to an `s3-compatible` entry before then.
+their values. Today aws-tui only warns. A future release will refuse those keys on an `aws`
+entry as configuration errors, so move them to an `s3-compatible` entry now.
 
 ## 2. Credential sources for S3-compatible connections
 The `credentials` field is dispatched at runtime:
@@ -353,9 +357,8 @@ connection name and region. A remembered workgroup is revalidated against the
 enabled workgroups visible to that profile; otherwise the first enabled
 workgroup in Athena's returned order is selected. Workgroup, catalog,
 database, table, snapshot, metadata rows, query history, results, and S3
-artifacts never cross a connection/region scope. `demo-dev`, `demo-prod`, and
-`demo-shared` intentionally contain disjoint Iceberg datasets to exercise this
-isolation.
+artifacts never cross a connection/region scope. In [demo mode](configuration.md), `demo-dev`, `demo-prod` and
+`demo-shared` each have their own Iceberg datasets.
 
 ## 5. Provider Configuration Patterns
 aws-tui enforces only the connection fields it passes to botocore: an HTTP(S)
@@ -382,6 +385,10 @@ recovery. The lifecycle rule provides the server-side backstop.
 
 `put-bucket-lifecycle-configuration` replaces the bucket's entire lifecycle configuration with the document you send. Never apply a single-rule file to a bucket that already has rules. Fetch the
 current rules and add this one. Review the merged result. Then put the merged document.
+
+This is bucket-side advice, outside aws-tui; aws-tui makes no lifecycle calls.
+You need the AWS CLI, `jq`, and IAM permission to read and write the bucket's
+lifecycle configuration.
 
 ```bash
 # 1. Fetch the current rules. Only a bucket with no lifecycle configuration
@@ -530,9 +537,9 @@ its remote companion is protected.
 | Inspect Iceberg metadata through a new Athena execution | Blocked |
 | Cancel an existing Athena query or EMR run | Allowed under existing ownership and confirmation checks |
 
-The table covers the shipped services. A new service blocks remote changes on a
-protected connection only when it binds its client to the protection guard
-([Adding a New Service](adding-a-service.md#2-steps), step 2).
+The table covers the shipped services. Contributors: a new service must bind
+its client to the protection guard to block remote changes on a protected
+connection. See [Adding a New Service](adding-a-service.md#2-steps), step 2.
 
 The application checks the bound connection after confirmation and before a
 provider mutation starts. Changing the visible source does not redirect an

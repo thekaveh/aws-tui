@@ -262,7 +262,7 @@ def test_public_docs_cover_athena_read_only_contract() -> None:
     architecture = _read("docs/architecture.md")
     services = _read("docs/adding-a-service.md")
     connections = _read("docs/connections.md")
-    cookbook = _read("docs/cookbook.md")
+    cookbook = _read("docs/cookbook.md") + "\n" + _read("docs/services/athena.md")
     ledger = _read("docs/contract-ledger.md")
     keybindings = _read("docs/keybindings.md")
     releasing = _read("docs/RELEASING.md")
@@ -431,7 +431,7 @@ def test_athena_permissions_and_output_modes_are_pinned_to_aws_contracts() -> No
 
 
 def test_athena_sql_grammar_matches_policy_tests() -> None:
-    cookbook = _read("docs/cookbook.md")
+    cookbook = _read("docs/cookbook.md") + "\n" + _read("docs/services/athena.md")
     normalized = _squash(cookbook)
     policy = ReadOnlySqlPolicy()
 
