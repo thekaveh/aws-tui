@@ -116,17 +116,19 @@ scanned.
         The Query view owns cursor placement, selected suggestions, and native undo history.
         Query execution remains in `AthenaQueryVM`; authoring does not submit SQL.
 
-        SQLGlot parses queries, while the domain client maps Athena API responses.
-        Generation and execution-identity guards prevent retired asynchronous work
+        SQL parsing happens in `domain/sql_policy.py`. The domain client in
+        `domain/athena.py` maps Athena API responses.
+
+        Generation and execution-identity guards stop retired asynchronous work
         from publishing into a replacement context.
 
     - `vm/settings/` — `SettingsVM` (built per-mount when the user
         selects the Settings nav peer) and `S3ConnectionsVM` (singleton
         on `AppContext`, drives the in-app Connections CRUD).
 
-    - Top-level `vm/nav_menu_vm.py` — `NavMenuVM` (renamed from
-        `ServicesMenuVM`; `RootVM.services_menu` is a legacy alias) keeps the active
-        service selected while focus moves into its content. The same layer includes
+    - Top-level `vm/nav_menu_vm.py` — `NavMenuVM` keeps the active
+        service selected while focus moves into its content. `RootVM.services_menu`
+        is an alias for it. The same layer includes
         `vm/content_host_vm.py` and `vm/root_vm.py`.
 
 - **Service plugins** — Each top-level service has one folder under
@@ -300,7 +302,7 @@ content via the same cascade.
 When outgoing content exposes `shutdown`, `ContentHostVM.set_content(...)` awaits it before calling `dispose`. Hosted VM shutdown is awaited before disposal. If adoption raises, the host disposes the unadopted candidate. If `set_content` returns `False`, the caller still owns the candidate and must await its `shutdown` and dispose it. Every hosted service's owned operations drain before
 teardown. App shutdown is task-owned and idempotent.
 
-Explicit quit and Textual unmount (including fatal teardown) await the same sequence. First, stop navigation intake and drain transfers, setup, queries, and preview workers. Then close every aioboto3 client and dispose subscriptions and the VM tree. Finally, flush and close logs so teardown diagnostics remain available (§6.4 of the original design spec, `docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository).
+Explicit quit and Textual unmount (including fatal teardown) await the same sequence. First, stop navigation intake and drain transfers, setup, queries, and preview workers. Then close every aioboto3 client and dispose subscriptions and the VM tree. Finally, flush and close logs so teardown diagnostics remain available.
 
 Navigation closes intake synchronously before the app stops its workers.
 After the service-lock barrier, its owner cancels and drains navigation tasks,
@@ -360,7 +362,7 @@ is resolving.
 
 `AthenaClient` sends that selected catalog and database through
 `QueryExecutionContext`, and categorized start-query validation failures cross
-the runner as fixed redacted domain errors. Athena receives the generated SQL
+the runner as fixed redacted domain errors. The Athena page puts the generated SQL
 in the editor but does not execute it automatically. For S3,
 `OpenS3LocationRequest` carries the
 exact connection, region, URI, pane, and reveal-object intent.
@@ -395,7 +397,7 @@ with the VM lifecycle.
 | Tier | Source | What it proves |
 |---|---|---|
 | Unit | `tests/unit` | VM, domain, infra behavior; isolated local I/O only, with no external services |
-| Snapshot | `tests/snapshot` | View rendering against golden SVGs per theme × screen-state combination, plus paired content-presence guards that reject blank-but-valid output |
+| Snapshot | `tests/snapshot` | View rendering against golden SVG snapshots (stored as `.raw` files) per theme × screen-state combination, plus paired content-presence guards that reject blank-but-valid output |
 | Integration (in-process) | `tests/integration` | Full-app smoke + regression flows (app pilot, modal forwarding, multi-select, source swap, settings nav-page toggle, expired-SSO probe, etc.) |
 | E2E | `tests/e2e` | User journeys: journeys 1 and 5-9 drive the app with a pilot; journeys 2-4 (copy, connection switch, interrupted journal) run below the app on view models and the transfer journal |
 | Docs | `tests/docs` | Documentation contracts: executed examples, generators, links and ledger parity |
@@ -425,7 +427,7 @@ macOS to detect platform-specific rendering drift, so record goldens on
 Python 3.12. Hosted checks are manual-only; run the applicable snapshot tests
 locally.
 
-Run the default tiers (unit, snapshot, e2e, in-process integration, docs and
+Set up a checkout first, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. Run the default tiers (unit, snapshot, e2e, in-process integration, docs and
 minimum runtime) with `uv run pytest`; the docs tier needs the `docs` dependency group. Opt into the S3-compatible tier with
 `uv run pytest -m integration` — it spins up a container, which the
 default `addopts` filter excludes (`-m 'not integration'`).
@@ -448,8 +450,7 @@ Modules at the `src/aws_tui/` top level, including the composition root and `app
     `JobRunsVM`, `JobRunDetailVM`, `JobRunLogsVM`, `DashboardVM`). Its three independent
     pollers are Textual intervals in `ui/widgets/emr_serverless/page.py`.
 
-4. `src/aws_tui/services/s3/service.py` — the first concrete service
-    in v0.7.0; pattern for future ones.
+4. `src/aws_tui/services/s3/service.py` — the first concrete service and the pattern for the others.
     `src/aws_tui/services/emr_serverless/service.py` uses the richer per-service
     subtree pattern (dedicated domain client + VM subtree + UI
     widget tree).
@@ -477,7 +478,4 @@ Modules at the `src/aws_tui/` top level, including the composition root and `app
 
 8. `src/aws_tui/vm/settings/settings_vm.py` +
     `src/aws_tui/ui/widgets/settings_view.py` — the in-app Settings
-    page (built per-mount, not as an `AppContext` singleton). The lifecycle
-    amendment is in the Settings-as-nav-page design spec,
-    `docs/superpowers/specs/2026-06-20-settings-as-first-class-nav-page-design.md`
-    in the repository.
+    page (built per-mount, not as an `AppContext` singleton).

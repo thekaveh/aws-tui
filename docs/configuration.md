@@ -66,15 +66,11 @@ cannot edit the file this way, for example when connections are written as inlin
 aws-tui does not launch AWS CLI SSO setup or write credentials. Run `aws sso
 login --profile <name>` in a terminal when prompted. Then choose **Retry active
 source credentials** from the command palette (`:`) without relaunching.
-The app does not read `$PAGER` or
-`$EDITOR` in v0.9.x. The Quick Look full-file `$PAGER` shell-out is specified
-but not yet wired.
+aws-tui does not read `$PAGER` or `$EDITOR`.
 
 ## 3. Localization
 
-aws-tui is English-only in v0.9.x. User-facing strings are intentionally
-hardcoded until a localization pass introduces translation bundles and
-locale-aware formatting.
+aws-tui is available in English only.
 
 ## 4. Transfer history and keybindings
 
@@ -167,10 +163,10 @@ is plaintext. Invalid or unsupported-version libraries are reported and preserve
 Demo mode permits reading existing records but disables library writes.
 
 Open checks current connections, regions, service support and saved resources
-before adoption. It performs metadata reads, but submits no query or job and
+before it applies the saved view. It performs metadata reads, but submits no query or job and
 replays no transfer or mutation. Missing destinations remain errors; Open does
 not substitute another resource. Finish active operations before opening saved
-navigation. Failed preparation preserves the current screen.
+navigation. If the check fails, the current screen stays open.
 
 
 ## 7. Connection protection

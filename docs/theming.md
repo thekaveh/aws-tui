@@ -1,6 +1,7 @@
 # Theming
 
-aws-tui includes ten built-in themes: four dark, three light and three community
+aws-tui includes ten built-in themes: four original dark themes, three light themes
+and three more dark themes.
 palettes. Choose a default theme or customize its appearance with `.tcss` files.
 
 ## 1. Built-in themes
@@ -23,6 +24,8 @@ destructive or error states.
 
 ## 2. Selecting a theme
 In config:
+
+`<config-dir>` is aws-tui's configuration folder ([Configuration](configuration.md#1-file-locations)).
 
 ```toml
 # <config-dir>/config.toml
@@ -109,7 +112,9 @@ ModalScreen { background: #050810 60%; }
 
 ### 3.2. Full custom themes
 Drop a full `.tcss` file under `<config-dir>/themes/<name>.tcss` and select
-it with `t` or `:` then **Theme picker**. A full replacement bypasses the built-in composition. Use a repository checkout to compose the raw built-in theme, then the shared operational layer, in that file:
+it with `t` or `:` then **Theme picker**. A full replacement bypasses the built-in composition. Use a repository checkout to compose the raw built-in theme, then the shared
+operational layer, in that file. A standalone install carries the same files in the
+`aws_tui.ui.themes` package; read them with `importlib.resources` instead of `src/`:
 
 ```bash
 # Ask aws-tui for its own config folder. On macOS, do not create
@@ -172,9 +177,10 @@ Every shipped theme defines the same token set. Read any of them directly at `sr
 
 Of these tokens, `text`, `text-muted`, `accent`, `success` and `warning` are also Textual palette names. Redefining one of them in `theme.tcss` also changes the packaged CSS of the widgets and dialogs that open later ([§3.1](#31-overlay-rules)). The other tokens are theme-only. Textual names its own danger colour `$error`, so `danger` is theme-only. `$border`, `$surface` and `$foreground` are Textual palette names that are not in this table.
 
-## 5. Theme loading and tests
-
 <a id="5-how-the-loader-works" name="5-how-the-loader-works"></a>
+
+## 5. Related reading
+
 <a id="6-snapshot-tests" name="6-snapshot-tests"></a>
 
 Contributors can read how aws-tui composes the theme files in

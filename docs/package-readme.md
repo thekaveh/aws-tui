@@ -11,13 +11,14 @@ Linux and Windows. It supports Python 3.11, 3.12 and 3.13.
 - Browse AWS Glue resources and Iceberg metadata.
 - Review and execute allowed read-only SQL in Athena, then inspect results and history.
 
-Glue-to-Athena handoffs prefill queries without executing them. Athena execution
-can incur AWS charges and write results. S3 file operations and EMR submit/clone/cancel
+Glue-to-Athena handoffs prefill queries without executing them. Athena queries can
+incur AWS charges. S3 file operations and EMR submit/clone/cancel
 operations modify resources.
 
 ## 2. Installation
 
-Development build: no aws-tui package is published on PyPI.
+Currently, no aws-tui package is published on PyPI. Until the first release is
+published, install from the Git repository.
 For a standalone command, install `uv`, a supported Python version and Git first.
 Git must be available on `PATH`. Then install the application:
 

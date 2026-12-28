@@ -1,7 +1,7 @@
 # Cookbook
 
-> Common recipes for daily aws-tui use. Each recipe is end-to-end —
-> commands you can copy/paste plus the in-app key sequence.
+> Common recipes for daily aws-tui use. Each recipe gives steps and the in-app keys.
+> Reference parts list limits, fields or rules.
 
 1. [Connect to and switch between data sources](#1-connect-to-and-switch-between-data-sources)
 2. [Switch the theme on the fly](#2-switch-the-theme-on-the-fly)
@@ -19,8 +19,9 @@
 
 ## 1. Connect to and switch between data sources
 
-Use §1.1–§1.5 to connect to a local Adobe S3Mock endpoint. Later recipes cover
-AWS profiles (§1.6), multiple endpoints (§1.7), and exact CLI selection (§1.8).
+Use §1.1–§1.5 to connect to a local Adobe S3Mock endpoint. If your AWS profiles
+already work, skip them and start at §1.6. Later recipes cover AWS profiles (§1.6),
+multiple endpoints (§1.7), and exact CLI selection (§1.8).
 The local example uses synthetic credentials `test / test` and one connection
 named `s3mock-local`.
 
@@ -54,9 +55,9 @@ scripts/test-services/s3/up.sh
 ```
 
 The script starts Docker Compose and seeds five buckets with sample objects.
-It prints a `dev-s3` config snippet but does **not** create an application
-connection. Ignore that paste-snippet instruction when following the Settings
-route below. Do not also add `dev-s3`.
+It prints the path of a `dev-s3` config snippet, `scripts/test-services/s3/config-snippet.toml`,
+but does **not** create an application connection. Do not paste that snippet
+when you follow the Settings route below, and do not also add `dev-s3`.
 See [connection verification](#15-use-it) for the expected bucket listing.
 
 **Alternative: unseeded container.** Use this instead of the seeded harness,
@@ -185,7 +186,7 @@ To switch sources while the application is running, use the controls below.
 In the app, press `Shift+S` on the focused pane to **cycle
 through every available source** — `local` → every TOML /
 auto-discovered connection → wrap. AWS profiles auto-discovered
-from `~/.aws/credentials` show up as
+from `~/.aws/config` and `~/.aws/credentials` show up as
 `aws s3 · {profile} · {region}`; TOML `s3-compatible` entries
 show up as `s3-compatible · {name} · {endpoint}`. Tap
 `Shift+S` until the pane's bottom border reads
@@ -208,7 +209,7 @@ To discover and select an exact source:
 3. Reopen the palette and type a configured connection name or region. Select
    **Use &lt;name&gt; · &lt;region&gt; for &lt;service&gt;** with the arrow keys, then press
    `Enter`. For example, **Use prod · us-west-2 for Glue** selects that exact
-   configured source. On S3, focus the pane to change before opening the palette. Athena, Glue and EMR Serverless change the whole page's source.
+   configured source. On the S3 page, use `Tab` to focus the file pane you want to change, then open the palette. Athena, Glue and EMR Serverless change the whole page's source.
 
 Names and regions display literally. Unavailable commands are omitted, and
 Settings has no source choices. Opening the palette reads local configuration;
@@ -267,8 +268,10 @@ the cycle immediately, no relaunch.
 
 There's no fixed limit on how many `s3-compatible` connections you
 can configure. Each one shows up in the swap-source cycle and in
-the in-app Settings page. Example config covering a local MinIO, a
-Cloudflare R2 production bucket, and a Backblaze B2 archive:
+the in-app Settings page. The example below covers a local MinIO
+(loopback test values) and two production buckets. Settings stores
+the production secrets in the OS keychain (§1.3); `config.toml` holds
+only the reference:
 
 ```toml
 # <config-dir>/config.toml
@@ -285,25 +288,21 @@ verify_tls = true
 
 [connections.r2-prod]
 kind = "s3-compatible"
-credentials = "static"
+credentials = "keychain:aws-tui:connections/r2-prod"
 endpoint_url = "https://<account>.r2.cloudflarestorage.com"
 region = "auto"
-access_key_id = "<r2-key-id>"
-secret_access_key = "<r2-secret>"
 force_path_style = false
 
 [connections.b2-archive]
 kind = "s3-compatible"
-credentials = "static"
+credentials = "keychain:aws-tui:connections/b2-archive"
 endpoint_url = "https://s3.us-west-002.backblazeb2.com"
 region = "us-west-002"
-access_key_id = "<b2-key-id>"
-secret_access_key = "<b2-secret>"
 force_path_style = false
 ```
 
 Then `Shift+S` cycles through all three (plus your AWS profiles and
-local) on the focused pane. For interactive editing, open **Settings** (`,`) → "S3-Compatible Connections" section → "+ Add" to enter the same data through the inline form. Use the per-row Edit / Delete chips to manage entries already there. Saves are
+local) on the focused pane. For interactive editing, open **Settings** (`,`) → "S3-Compatible Connections" section → "+ Add" to enter the same data. Settings stores each secret in the OS keychain and writes the `keychain:` reference shown above. Use the per-row Edit / Delete chips to manage entries already there. Saves are
 atomic (`tempfile` + `os.replace`) so the config can't end up
 half-written.
 
@@ -326,10 +325,11 @@ AWS profile and ignores configured name collisions. These identity flags are
 mutually exclusive and take precedence over `[defaults].connection`,
 `AWS_DEFAULT_PROFILE`, and `AWS_PROFILE`.
 
-Without them, other explicit selectors
-use the ordinary startup precedence: a resolvable configured default, then an
-AWS environment profile (including an AWS connection alias), then the first
-available connection. The resolved source is pinned for startup.
+If you pass neither `--connection` nor `--profile`, aws-tui uses the usual
+startup order: a resolvable configured default, then an AWS environment profile
+(including an AWS connection alias), then the first available connection.
+`--region`, `--service` and `--location` do not choose a source. The resolved
+source is pinned for startup.
 
 `--region REGION` overrides only that session's region. Use lowercase
 letters/digits separated by hyphens and ending in digits, for example
@@ -403,8 +403,8 @@ focus styling that built-in themes receive automatically. See
 
 ### 2.4. Tweak just one or two colors
 Drop `<config-dir>/theme.tcss` and add the rules you want to change. aws-tui
-appends it after the active theme. A token that you redefine there does not
-change the theme's rules, so write the rule instead. A new value for a Textual
+appends it after the active theme. Redefining a `$token` there does not
+change the theme's existing rules, so write a rule for each widget you want to change. A new value for a Textual
 palette name such as `$accent` also reaches the widgets and dialogs that open
 later ([theming.md](theming.md#31-overlay-rules)). An overlay rule wins only when its
 selector is at least as specific as the theme's rule, so copy the selector
@@ -463,14 +463,13 @@ Set the action to an empty list:
 ```
 
 On the next launch, an empty `[keybindings]` value removes the live
-keybinding until you edit the config back.
+keybinding until you edit the config back. To turn off a default key on purpose,
+use an empty list (`[]`) and restart aws-tui after you change the file.
 
 ### 3.2. See the active map
 The full list of action IDs lives in
 [`docs/keybindings.md`](keybindings.md#3-action-ids). The remappable actions
-are the set declared in `src/aws_tui/infra/keymap_store.py:DEFAULT_BINDINGS`. There
-is no `--print-bindings` CLI flag in v0.9; the launch path enters the
-TUI directly.
+are the actions marked **yes** in the Remappable column of that table.
 
 ### 3.3. Unknown action IDs fall back to defaults
 If `[keybindings]` names an action that cannot be remapped, aws-tui ignores
@@ -614,23 +613,16 @@ The file name is the UTC time with microseconds, for example
 `2026-06-14T12-00-00-000000.txt`. aws-tui applies its log redaction to every section.
 The writer reads backward across the active log and numbered rotations. It retains up to 1,000 lines while reading at most 1 MiB in total. Thus, producing a crash report does not load every retained log into memory.
 
-The crash dump writer is live in v0.9.x. The interactive crash modal
-below exists as UI scaffolding but is not wired into the unhandled
-exception path yet:
+The crash dump writer is live in v0.9.x. After an unhandled error, aws-tui
+prints the crash report path and exits. The terminal shows:
 
 ```
-unexpected error
-  TypeError: ...
-
-  <cache-dir>/crash/2026-06-14T12-00-00-000000.txt
-
-  [view trace]  [continue]  [quit]
+aws-tui crashed.
+  dump: <cache-dir>/crash/2026-06-14T12-00-00-000000.txt
 ```
 
-The planned `continue` button is enabled only when the last user action was
-**read-only** (navigation, refresh, filter, palette open). Writes
-(delete, copy, move, rename) disable it — you can't safely continue a
-write that may have partially executed.
+Open the dump file to read the trace. The app does not offer a continue
+choice after an unhandled error.
 
 ## 5. Browse AWS Glue safely
 
@@ -646,7 +638,7 @@ the nav rail, then use:
 
 The source header shows the configured connection name, distinct
 profile name when present, and region. Switching profiles clears the
-old page before the replacement VM loads, and remembered selections
+old page before the replacement page loads, and remembered selections
 are isolated by connection name and region.
 
 For the shared source, state, and table-reference workflow:
@@ -667,7 +659,7 @@ For the shared source, state, and table-reference workflow:
 7. A connection/region mismatch is refused without changing the editor,
    clipboard, or active profile.
 
-This is the copy table reference workflow for the typed app clipboard.
+The copy table reference workflow puts a table reference on the typed app clipboard. Insert it into Athena only under the same source.
 
 ### 5.1. Least-privilege Glue permissions
 
@@ -803,9 +795,8 @@ catalog requirements in
 
 ### 6.2. Customer S3 output versus managed results
 
-The shipped Query view sends the selected workgroup and query execution context without a caller-side `ResultConfiguration`. Its `AthenaQueryVM` runner does not pass `output_location` to the domain client.
-The lower-level `AthenaClient.start_query(...)` contract is broader: callers
-may pass an optional `output_location`, in which case the client sends exactly
+The shipped Query view sends the selected workgroup and query execution context without a caller-side `ResultConfiguration`. The workgroup then decides where results go.
+Lower-level callers may pass an optional `output_location`, in which case the client sends exactly
 `ResultConfiguration.OutputLocation`. The shipped query path intentionally
 omits it and therefore requires the workgroup to use one of two distinct output
 modes:
@@ -851,143 +842,9 @@ or request tokens. Other validation failures retain the generic safe fallback.
 
 ### 6.3. Exact read-only SQL grammar
 
-Press `Ctrl+Enter` only after setting workgroup, catalog, and database. The
-local `sqlglot` Athena-dialect parser fails closed and permits exactly one
-statement from the following implemented grammar.
-
-**SELECT, set operations, and VALUES**
-
-A root `SELECT` may contain a `VALUES` relation, read-only common table
-expressions, and read-only subqueries. A root set operation may use `SELECT` or
-`VALUES` operands with `UNION`, `INTERSECT`, or `EXCEPT`, including the
-parser-supported `ALL` or `DISTINCT` qualifier (or the default `DISTINCT`).
-For each `operation` (`UNION`, `INTERSECT`, or `EXCEPT`), the matching forms
-accepted by the current parser are:
-
-- `operation [ALL|DISTINCT] BY NAME [ON (column-list)]`
-- `operation [ALL|DISTINCT] [STRICT] CORRESPONDING [(ON|BY) (column-list)]`
-
-`ALL` or `DISTINCT` must appear immediately after the operation and before the
-matching modifier; forms such as `UNION BY NAME ALL` and `UNION CORRESPONDING
-DISTINCT` are rejected. The local policy does not resolve or validate matching column names or compare them to either operand. It imposes no extra semantic rules on the parser-accepted parenthesized column list.
-
-A standalone `VALUES` root is
-rejected; it becomes allowed only below a `SELECT` or a root set operation. Nested DDL, DML, commands, `INTO`, locks, analysis, execution, or transaction
-nodes are rejected.
-
-A table function in `FROM` or `JOIN` is rejected, for example `TABLE(...)`,
-`sequence(1, 3)` or `explode(...)`. The policy cannot check the text that such
-a function runs. `UNNEST` stays allowed. A `LATERAL` target must be a subquery
-or `UNNEST`; every other `LATERAL` target is rejected.
-
-**SHOW**
-
-These are the complete accepted forms. A `catalog`, `database`, and `table` may
-be a regular or backtick-quoted identifier; patterns are string literals. A
-`SHOW TBLPROPERTIES` property selector is a string literal only, not a regular
-or backtick-quoted identifier.
-
-- `SHOW DATABASES|SCHEMAS [IN catalog] [LIKE 'pattern']`
-- `SHOW TABLES [IN [catalog.]database] ['pattern']`
-- `SHOW COLUMNS FROM|IN table`, where `table` may have one, two, or three
-  parts. A one-part table may additionally use `FROM|IN [catalog.]database`;
-  that second scope is rejected after a multi-part table.
-- `SHOW PARTITIONS table`, where `table` has one, two, or three parts.
-- `SHOW TBLPROPERTIES table [('property')]`, where `table` has one, two, or
-  three parts.
-- `SHOW VIEWS [IN [catalog.]database] [LIKE 'pattern']`
-
-`SHOW CREATE TABLE`, `SHOW CREATE VIEW`, unknown verbs, missing required
-targets, extra clauses, and write text appended to an otherwise allowed form
-are rejected. `SHOW TABLES` uses its optional bare string pattern; `LIKE` in
-that position is not accepted by this policy.
-
-**DESCRIBE**
-
-`DESCRIBE [EXTENDED|FORMATTED] [database.]table` accepts a one- or two-part
-table name, not a three-part catalog/database/table name. It may then contain,
-in this order:
-
-1. `PARTITION (key = value [, ...])`, with one or more identifier keys and
-   each value restricted to literal string or number equality; and
-2. one root column identifier followed only by dotted identifier fields or
-   the exact complex selectors `'$elem$'`, `'$key$'`, or `'$value$'`.
-
-The partition and column selector are independently optional. Operators other
-than `=`, booleans, column references, calls, subqueries, empty or trailing
-partition entries, unknown dollar selectors, array indexing, expressions, and
-trailing identifiers are rejected.
-
-**EXPLAIN**
-
-`EXPLAIN` accepts another statement that independently satisfies this
-allowlist. Its optional parenthesized choices are
-`FORMAT GRAPHVIZ|JSON|TEXT` and `TYPE DISTRIBUTED|IO|LOGICAL|VALIDATE`, at most
-once each, in either order when comma-separated. `EXPLAIN ANALYZE`, unknown or
-quoted option names, unknown option values, duplicate options, and an unsafe
-or missing body are rejected.
-
-Accepted examples (one statement per line):
-
-```sql
-SELECT orderkey FROM analytics.orders LIMIT 10
-SELECT * FROM (VALUES (1), (2)) AS samples(value)
-SELECT 1 UNION ALL VALUES (2)
-SELECT a, b FROM left_relation UNION BY NAME SELECT a, b FROM right_relation
-SELECT a, b FROM left_relation UNION ALL BY NAME ON (a, b) SELECT a, b FROM right_relation
-SELECT a, b FROM left_relation UNION DISTINCT BY NAME ON (a, b) SELECT a, b FROM right_relation
-SELECT a, b FROM left_relation UNION CORRESPONDING SELECT a, b FROM right_relation
-SELECT a, b FROM left_relation UNION ALL CORRESPONDING ON (a, b) SELECT a, b FROM right_relation
-SELECT a, b FROM left_relation UNION DISTINCT CORRESPONDING BY (a, b) SELECT a, b FROM right_relation
-SELECT a, b FROM left_relation UNION STRICT CORRESPONDING ON (a, b) SELECT a, b FROM right_relation
-VALUES (1) INTERSECT SELECT 1
-VALUES (1) EXCEPT VALUES (2)
-SHOW DATABASES IN AwsDataCatalog LIKE 'analytics*'
-SHOW SCHEMAS
-SHOW TABLES IN AwsDataCatalog.analytics '*logs'
-SHOW COLUMNS FROM AwsDataCatalog.analytics.orders
-SHOW COLUMNS FROM orders FROM AwsDataCatalog.analytics
-SHOW PARTITIONS AwsDataCatalog.analytics.orders
-SHOW TBLPROPERTIES analytics.orders('comment')
-SHOW TBLPROPERTIES `orders table`('comment')
-SHOW VIEWS IN AwsDataCatalog.analytics LIKE 'orders*'
-DESCRIBE FORMATTED analytics.orders
-DESCRIBE analytics.orders PARTITION (`event date` = '2026-07-25', shard = 7) payload.'$elem$'.field
-EXPLAIN (TYPE VALIDATE, FORMAT GRAPHVIZ) SELECT 1
-EXPLAIN (TYPE IO, FORMAT TEXT) DESCRIBE analytics.orders payload.'$key$'.'$value$'
-```
-
-Rejected examples (one statement per line):
-
-```sql
-VALUES (1), (2)
-SELECT 1; SELECT 2
-SELECT * FROM TABLE(sequence(1, 3))
-SHOW CREATE TABLE analytics.orders
-SHOW COLUMNS
-SHOW TABLES IN analytics LIKE 'orders*'
-SHOW TBLPROPERTIES analytics.orders(comment)
-SHOW TBLPROPERTIES analytics.orders(`comment`)
-SELECT a FROM left_relation UNION BY NAME ALL SELECT a FROM right_relation
-SELECT a FROM left_relation UNION CORRESPONDING DISTINCT SELECT a FROM right_relation
-DESCRIBE AwsDataCatalog.analytics.orders
-DESCRIBE orders PARTITION (shard > 1)
-DESCRIBE orders payload.'$unknown$'
-EXPLAIN ANALYZE SELECT 1
-EXPLAIN (FORMAT YAML) SELECT 1
-EXPLAIN (TYPE IO, TYPE LOGICAL) SELECT 1
-CREATE TABLE copy AS SELECT * FROM analytics.orders
-INSERT INTO archive SELECT * FROM analytics.orders
-UNLOAD (SELECT 1) TO 's3://example/results/'
-CALL system.runtime.kill_query()
-/* /* */ DROP TABLE t -- */ DESCRIBE x
-```
-
-Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. Text that reads as a different statement when block comments nest, as in the last example, is also rejected.
-
-Dollar-quoted text such as `$$a$$`, escape strings such as `E'a'`, `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE` are rejected too. The Athena engines read these forms differently. This happens before any `start_query_execution` call. The editor retains the rejection as validation
-feedback and does not dispatch the SQL. IAM, Lake Formation, workgroup, S3,
-bucket, and KMS policies remain the authorization boundary.
+Queries must pass the read-only policy before aws-tui sends them to Athena.
+The accepted and rejected statement forms are listed in
+[Athena: read-only execution policy](services/athena.md#31-accepted-and-rejected-statements).
 
 ### 6.4. Execution, History, Results, and result artifacts
 
@@ -1018,7 +875,7 @@ select a succeeded execution in History (`2`). Then choose **Open Athena result
 in S3** from the command palette. Query and Saved do not offer it, even right
 after `Ctrl+Enter` succeeds.
 
-The Results VM does not trust History hydrated detail for navigation: it performs an authoritative reload with `GetQueryExecution`. It requires a succeeded execution, exact execution ID, active connection, region and query context, and a valid `s3://` output location.
+The results view does not trust History hydrated detail for navigation: it performs an authoritative reload with `GetQueryExecution`. It requires a succeeded execution, exact execution ID, active connection, region and query context, and a valid `s3://` output location.
 
 It then rebuilds S3 under the
 exact connection and region, reveals that result artifact, and selects it. Missing, managed, malformed, non-S3, foreign-context, or unsucceeded output
@@ -1138,12 +995,12 @@ Changing source/context or replacing/reloading the execution clears these
 transient controls and selection. Filtering a selected row out clears its
 selection; sorting and explicit paging preserve a surviving original cell.
 An open inspector is invalidated when its execution is retired. Help and the
-Athena palette show configured keys; customize the six `athena.*` actions in
+Athena palette show configured keys; customize the `athena.*` actions in
 [Keybindings](keybindings.md#110-amazon-athena).
 
 ## 7. Inspect and query Glue tables through Athena
 
-Glue → Athena navigation is an explicit, read-only handoff. It carries the selected table's catalog, database, table, connection name, and region in an immutable `TableRef`. It does not pass a client or reuse a different profile.
+Glue → Athena navigation is an explicit, read-only handoff. It carries the selected table's catalog, database, table, connection name, and region in an immutable table reference. It does not pass a client or reuse a different profile.
 
 1. Select **Glue**, then choose a Catalog database and table.
 2. Open `:` or `Ctrl+K` and choose **Query table in Athena**.
@@ -1161,7 +1018,7 @@ mounts, even while remote context discovery is still in progress.
 Run remains
 disabled and the query controls report `RESOLVING TABLE CONTEXT` until that
 exact context is ready. aws-tui never executes generated queries
-automatically. If the handoff is cancelled, superseded, or cannot mount the destination, the composition root restores the prior Glue/Athena state. This avoids leaving a partially switched page.
+automatically. If the handoff is cancelled, superseded, or cannot mount the destination, aws-tui returns to the previous Glue or Athena page, so the page is never left partly switched.
 
 From an Athena Query view, **Open query table in Glue** is available through
 the command palette when the read-only SQL resolves to exactly one visible
@@ -1186,7 +1043,7 @@ The tabs are:
 - **Refs** (references) — branches/tags, snapshot IDs, and retention fields;
   bounded to 100 rows.
 
-Each tab loads on demand through `IcebergInspector`, which submits a bounded
+Each tab loads on demand. Each one submits a bounded
 read-only query to Athena metadata tables such as
 `"table$snapshots"` and `"table$files"`. These caps are metadata row limits. Each inspection requests at most one extra
 sentinel row, which is removed before display. An extra row proves **truncated**
@@ -1259,7 +1116,7 @@ complete metadata export tool.
 
 The **Peek** tab previews rows of the selected Iceberg table by reading its S3 location with local DuckDB.
 It incurs no Athena query charge and needs no Athena workgroup or result-output location.
-These savings apply to the Peek scan.
+The no-charge statement applies to the Peek scan only.
 Loading **Snaps** or another metadata tab can still run an Athena query.
 
 Peek needs the optional `duckdb` extra

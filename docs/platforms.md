@@ -112,20 +112,11 @@ use `~/Library`. An existing legacy
 
 ### 3.1. Window resize
 
-A terminal has two ways to tell a full-screen app that its window changed
-size. One is the kernel's `SIGWINCH` signal; the other is the newer in-band
-window-resize protocol (DEC private mode 2048). Textual 8.2.8 stops listening to
-`SIGWINCH` altogether the moment a terminal accepts mode 2048, leaving the
-in-band report as the only channel.
-
-If one report is missed, the app keeps painting the old geometry. The reported case was a macOS Space switch that resized a window on an inactive desktop. Text runs past
-the edge or the layout sits in a corner; keys still work, but nothing you
-can do inside the app repairs it.
-
-aws-tui therefore starts with the in-band protocol off and `SIGWINCH` back
-in charge. The switch is Textual's own `TEXTUAL_SMOOTH_SCROLL` variable,
-which despite its name gates exactly one thing in Textual 8.2.8: whether
-mode 2048 is negotiated at all.
+aws-tui starts with Textual's in-band window-resize protocol off, so the
+kernel's `SIGWINCH` signal keeps the layout current. The switch is
+`TEXTUAL_SMOOTH_SCROLL`; despite its name, it controls only whether Textual
+negotiates window-resize mode 2048. Set `TEXTUAL_SMOOTH_SCROLL=1` to restore
+Textual's default.
 
 | You set | Result |
 |---|---|
@@ -170,7 +161,7 @@ them through `platformdirs` on fresh installs. One upgrade caveat: an existing l
 ## 6. Reporting a rendering bug
 
 If the banner gradient or box-drawing chars look wrong on your stack, file
-an issue in the issue tracker of the thekaveh/aws-tui GitHub repository.
+an issue in the [issue tracker](https://github.com/thekaveh/aws-tui/issues).
 Include:
 
 - OS + version

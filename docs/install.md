@@ -61,8 +61,9 @@ pipx install "aws-tui[duckdb] @ git+https://github.com/thekaveh/aws-tui.git"
 Without the extra, aws-tui runs normally. The Peek tab stays visible and
 reports that DuckDB is missing, with the command
 `pip install "aws-tui[duckdb] @ git+https://github.com/thekaveh/aws-tui.git"`.
-That command is for an environment that pip manages. For a checkout, `uv tool`
-or `pipx` installation, use the matching command above.
+That command is for an environment that pip manages. For a checkout, run
+`uv sync --locked --extra duckdb` instead. For a `uv tool` or `pipx` installation, use
+the matching command above.
 
 The first Peek query on a machine downloads DuckDB's `httpfs`, `aws`, and
 `iceberg` extensions from `extensions.duckdb.org` and caches them under
