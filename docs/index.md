@@ -70,16 +70,16 @@ Start with the demo to explore sample resources without AWS credentials.
 - Watch selected jobs, queries, crawlers and session transfers in a read-only [scoped overview](cookbook.md#11-watch-selected-jobs-queries-and-transfers).
 
 Glue table and Iceberg snapshot handoffs prefill Athena queries without
-executing them. Athena queries can incur AWS charges and write query results.
+executing them. Athena queries can incur AWS charges.
 S3 file operations and EMR submit, clone or cancel actions can modify resources.
 
 ## 2. Get started
 
 aws-tui supports Python 3.11, 3.12 and 3.13 on macOS, Linux and Windows.
-Run the development build from a checkout with `uv`, or install a standalone command from Git.
+Run from a checkout with `uv`, or install a standalone command from Git.
 No aws-tui package is published on PyPI.
 
-1. Follow [Installation](install.md) to choose a checkout or standalone workflow and launch the demo.
+1. Follow [Installation](install.md) to choose a checkout or standalone workflow and launch the demo. From a checkout, the demo starts with `uv run aws-tui --demo`.
 2. Read [Connections](connections.md) to select your AWS profile or configure an S3-compatible endpoint.
 3. Use [Keybindings](keybindings.md) and the [Cookbook](cookbook.md) for navigation and common workflows.
 
@@ -110,6 +110,5 @@ records the external API and dependency contracts used by the project.
 
 ## 5. Get help
 
-Report bugs and request features in the issue tracker of the thekaveh/aws-tui
-GitHub repository. Report a vulnerability privately, as the
+Report bugs and request features in the [issue tracker](https://github.com/thekaveh/aws-tui/issues). Report a vulnerability privately, as the
 [Security policy](../SECURITY.md) describes, not in a public issue.

@@ -32,8 +32,9 @@ class Service(Protocol):
         """Construct the service's content VM tree for this connection."""
 ```
 
-The `descriptor` is a `ClassVar` so the registry can introspect it
-without instantiating. `build_vm` is structurally typed as `-> Any` on the protocol. Thus, the `vm/` layer never has to import `vmx.ComponentVM` just to spell the bound. Concrete services return whatever VMx VM they actually host (`S3Service.build_vm` returns `DualPaneVM`, see the §2 template below). `ContentHostVM` only
+Concrete services declare `descriptor` as a `ClassVar`, so the registry can
+introspect it without instantiating. The protocol does not require `ClassVar` or
+`@staticmethod`. `build_vm` is structurally typed as `-> Any` on the protocol. Thus, the `vm/` layer never has to import `vmx.ComponentVM` just to spell the bound. Concrete services return whatever VMx VM they actually host (`S3Service.build_vm` returns `DualPaneVM`, see the §2 template below). `ContentHostVM` only
 needs a `construct → destruct → dispose` surface.
 
 The protocol declares only `supports` and `build_vm`. Credential recovery,
@@ -70,7 +71,7 @@ declare. Step 5 in §2 lists them.
             *,
             aws_session: AwsSession,
             mutation_check_factory: MutationCheckFactory | None = None,
-            ...,
+            # Add the other constructor arguments your service needs.
         ) -> None:
             self._aws_session = aws_session
             self._mutation_check_factory = mutation_check_factory
@@ -85,14 +86,16 @@ declare. Step 5 in §2 lists them.
                 connection,
                 self._mutation_check_factory,
             )
+            # InstancesPaneVM and EC2Client stand in for your service's own classes.
             return InstancesPaneVM(client)
     ```
 
     `protect_remote` wraps the bound client in `GuardedRemote`
     (`domain/mutation_guard.py`). The guard applies
     [connection protection](connections.md#9-connection-protection) before a
-    call that changes remote state. It checks only the method names in
-    `GuardedRemote._MUTATIONS`; every other call passes through unchecked. If
+    call that starts or changes remote state. It checks only the method names in
+    `GuardedRemote._MUTATIONS`; every other call passes through unchecked. Cancellation (`stop_query`,
+    `cancel_job_run`) is deliberately outside that set. If
     the client adds a method that changes remote state, add its name to that set.
 
     The service rail renders `descriptor.label` for service rows. The `icon`
@@ -132,73 +135,49 @@ declare. Step 5 in §2 lists them.
    them all.
 
 5. **Add the service ID to the app-shell routes.** These functions match
-   service IDs in fixed tables and branches. Without a route, the feature
-   fails for the new service:
+   service IDs in fixed tables and branches. Each row names one route, what to
+   add, and what breaks without it. **Required** rows break the feature for the
+   new service; **optional** rows matter only for the feature named in the row.
 
-    - `SELECTORS` and `SERVICES` in `domain/navigation_workspace.py`.
-      `NavigationTarget` and `Workspace` reject a service ID that is not in
-      them, so saving a workspace or a bookmark raises
-      `WorkspaceError("invalid")`.
-    - The page-VM map in `capture_workspace` and the service map in
-      `_navigation_service` (`workspace_restore.py`), and the page-VM map in
-      `resolve_service_target` (`vm/workspace_navigation.py`). Also add the
-      page or service class to the `isinstance` tuple next to each map, and
-      the service class to the `NavigationService` union. Without them,
-      capture and restore also raise `WorkspaceError("invalid")`.
-    - An `isinstance` branch in `resolve_service_target` that resolves the
-      service's selectors. Without it, the final `else` treats the page as
-      an EMR Serverless page.
-    - The `("athena", "glue", "emr-serverless")` scope loop in
-      `capture_workspace`. Without the ID, a saved workspace does not keep the
-      service's sources.
-    - The service methods `navigation_targets`, `install_navigation_targets`
-      and `build_navigation_vm`, which workspaces and bookmarks call.
-      `build_navigation_vm` returns a `RecoveryServiceVM`: build the VM on a
-      `navigation_seed` store and commit with `adopt_navigation_into`.
-    - An entry in `_NAVIGATION_KEYS` (`vm/service_source_vm.py`) that maps
-      each navigation field to its selection key. Without it,
-      `navigation_targets` returns no targets and `navigation_seed` raises
-      `WorkspaceError("invalid")`.
-    - Optional: a `remember_navigation_scope` call in the page VM. Then a
-      saved workspace keeps a visited source that has no selected resource.
-    - `_SOURCE_SERVICE_IDS` in `app.py`. Without the ID, **Retry active
-      source credentials** shows "No active remote source is available to
-      retry."
-    - The service set in `AwsTuiApp._discovery_source_candidates`
-      (`app.py`). Without the ID, the command palette offers no source
-      choices for the service.
-    - `AwsTuiApp._refresh_source_for_credential_recovery` and
-      `AwsTuiApp._stage_service_credential_recovery` in `app.py`. Without a
-      branch, **Retry active source credentials** shows "No open pane uses
-      this source; reopen it to retry."
-    - A branch in `AwsTuiApp._service_recovery_retained_state` (`app.py`),
-      and a `build_recovery_vm(connection)` method on the service. That method
-      returns a `RecoveryServiceVM` (`vm/services_protocol.py`): build the VM
-      on `selections.clone()` and commit with `adopt_recovery_scope_into`.
-      Without them, credential recovery fails for the service.
-    - The `service.open.<id>` action. Add the ID to the `service.open` loops
-      in `AwsTuiApp.__init__` and `_discovery_unavailability` (`app.py`), an
-      `ActionSpec` in `vm/chrome/action_catalog.py`, and a default key (empty
-      for none) in `KeymapStore.DEFAULT_BINDINGS` (`infra/keymap_store.py`).
-      Without them, the command palette has no working **Go to** entry for
-      the service.
-    - `AwsTuiApp.focus_active_service_pane` in `app.py`. Without a branch,
-      Enter on the service's rail row does not focus the page's default pane.
-    - The key and focus routes in `app.py`. Up, Down, Enter, Tab, Shift+Tab
-      and Backspace are App priority bindings, so the page's widgets never
-      receive these keys. `AwsTuiApp` forwards them by page type to the
-      Glue, Athena or EMR page, or to the dual pane. A page outside these
-      types needs a branch in `_move_cursor` (Up and Down), `action_descend`
-      (Enter) and `_cycle_focus` (Tab and Shift+Tab). If the page adds focus
-      slots, it also needs a branch in `_project_focus_slot`.
-    - Optional, when the page uses these keys: `action_ascend` (Backspace),
-      `action_refresh` (`r`), and `action_modal_left_or_ascend` and
-      `action_modal_right` (Left and Right). The palette and hint routes
-      `_readiness_disabled`, `_discovery_can_descend`,
-      `_discovery_origin_owned` and `on_descendant_focus` also match pages by
-      type; add a branch when the page has its own action readiness.
-    - Optional: `_prepare` in `overview_navigation.py`, for a service with
-      scoped-overview entries. Without a branch, its entries are unavailable.
+   **Navigation and workspaces**
+
+   | Location | Add | Without it | Required |
+   |---|---|---|---|
+   | `SELECTORS` and `SERVICES` in `domain/navigation_workspace.py` | the service ID | saving a workspace or a bookmark raises `WorkspaceError("invalid")` | required |
+   | Page-VM map in `capture_workspace`, service map in `_navigation_service` and page-VM map in `resolve_service_target` (`workspace_restore.py`, `vm/workspace_navigation.py`) | the page or service class, in the `isinstance` tuple and the `NavigationService` union | capture and restore raise `WorkspaceError("invalid")` | required |
+   | `isinstance` branch in `resolve_service_target` | the service's selectors | the final `else` treats the page as an EMR Serverless page | required |
+   | Scope loop `("athena", "glue", "emr-serverless")` in `capture_workspace` | the service ID | a saved workspace does not keep the service's sources | required |
+   | Service methods `navigation_targets`, `install_navigation_targets` and `build_navigation_vm` | the methods; `build_navigation_vm` returns a `RecoveryServiceVM` | workspaces and bookmarks cannot target the service | required |
+   | `_NAVIGATION_KEYS` (`vm/service_source_vm.py`) | an entry for each navigation field | `navigation_targets` returns no targets, and `navigation_seed` raises `WorkspaceError("invalid")` | required |
+   | `remember_navigation_scope` call in the page VM | the call | a saved workspace drops a visited source that has no selected resource | optional |
+
+   **Credentials and sources**
+
+   | Location | Add | Without it | Required |
+   |---|---|---|---|
+   | `_SOURCE_SERVICE_IDS` in `app.py` | the service ID | **Retry active source credentials** shows "No active remote source is available to retry." | required |
+   | `AwsTuiApp._discovery_source_candidates` | the service ID | the command palette offers no source choices | required |
+   | `AwsTuiApp._refresh_source_for_credential_recovery` and `_stage_service_credential_recovery` | a branch in each | **Retry active source credentials** shows "No open pane uses this source; reopen it to retry." | required |
+   | `AwsTuiApp._service_recovery_retained_state` and `build_recovery_vm(connection)` on the service | a branch, and the method, which returns a `RecoveryServiceVM` | credential recovery fails for the service | required |
+
+   **Keys, focus and the palette**
+
+   | Location | Add | Without it | Required |
+   |---|---|---|---|
+   | `service.open.<id>`: the `service.open` loops in `AwsTuiApp.__init__` and `_discovery_unavailability`; an `ActionSpec` in `vm/chrome/action_catalog.py`; a default key in `KeymapStore.DEFAULT_BINDINGS` (empty for none) | each one | the palette has no working **Go to** entry for the service | required |
+   | `AwsTuiApp.focus_active_service_pane` | a branch | Enter on the service's rail row does not focus the default pane | required |
+   | `_move_cursor` (Up, Down), `action_descend` (Enter), `_cycle_focus` (Tab, Shift+Tab); `_project_focus_slot` if the page adds focus slots | a branch for a page type outside Glue, Athena, EMR and the dual pane | these keys do not reach the page | required |
+   | `action_ascend` (Backspace), `action_refresh` (`r`), `action_modal_left_or_ascend` and `action_modal_right` (Left, Right) | a branch, only when the page uses these keys | the page does not respond to them | optional |
+   | `_readiness_disabled`, `_discovery_can_descend`, `_discovery_origin_owned` and `on_descendant_focus` | a branch, when the page has its own action readiness | palette and hint routes match the wrong page type | optional |
+
+   **Scoped overview**
+
+   | Location | Add | Without it | Required |
+   |---|---|---|---|
+   | `_prepare` in `overview_navigation.py` | a branch, for a service with scoped-overview entries | its entries are unavailable | optional |
+
+   Up, Down, Enter, Tab, Shift+Tab and Backspace are App priority bindings, so the
+   page's widgets never receive these keys. `AwsTuiApp` forwards them by page type.
 
 6. **Reuse existing VM families** where possible:
     - For storage-like services (lists with hierarchy), the file-manager VMs in `vm/file_manager/` work as-is. Write a new `FileSystemProvider` and reuse `PaneVM` + `DualPaneVM`. See `src/aws_tui/domain/filesystem.py` for the protocol, and §3 / §4 of the original design spec (`docs/superpowers/specs/2026-06-13-aws-tui-design.md` in the repository) for the architectural shape.
@@ -230,10 +209,11 @@ declare. Step 5 in §2 lists them.
     if your service touches AWS, integration tests under
     `tests/integration/test_<name>_*.py`. Use a modeled fake for deterministic
     behavior and a vendor container only where an independent implementation
-    materially strengthens the contract.
+    materially strengthens the contract. Run the commands in
+    [Testing pyramid](architecture.md#5-testing-pyramid).
 
 9. **Update docs.** Add any vendor / API quirks to
-   `docs/connections.md`. Update the README's features list.
+   `docs/connections.md`. Update the Capabilities list in the README (section 1).
 
 10. **Commands, palette, and cross-service state.** Declare service-specific
    action IDs in `HintLegendVM`, including compact labels, complete shortcut /
@@ -320,7 +300,8 @@ shipped service and demonstrates the richer per-service pattern:
   `_map_boto_error` adapter). Its read-only verbs include
   `list_applications`, `list_job_runs`, `get_job_run` and
   `get_dashboard_for_job_run`. Two calls change AWS state: `start_job_run`
-  (clone and new job) and `cancel_job_run`.
+  (clone and new job), and `cancel_job_run`, which is deliberately outside the
+  protection guard.
 - VM subtree at `vm/emr_serverless/` (`EmrServerlessPageVM`
   orchestrates `ApplicationsVM` + `JobRunsVM` + `JobRunDetailVM` +
   `JobRunLogsVM` + `DashboardVM`; `JobRunCloneVM` sits alongside, instantiated
@@ -339,7 +320,7 @@ shipped service and demonstrates the richer per-service pattern:
   detail 30 s with terminal-state suppression). Demo mode
   uses shorter 30 s / 30 s / 5 s cadences so sample data feels live.
 - **Service-specific modal pattern.** `JobRunCloneModal` is pushed with
-  `app.push_screen`. When EMR is mounted, `app.py::action_copy` sends `c` to
+  `app.push_screen_wait`, so the page awaits its result. When EMR is mounted, `app.py::action_copy` sends `c` to
   the EMR clone path instead of the file-pane copy. The `c` binding is not a
   priority binding: `ui/bindings.py::_binding_priority` lets a bare printable
   key reach a focused text field first. `Tab` and the arrow keys are priority

@@ -51,7 +51,7 @@ explicit meaning.
 
 | Action | Default | Notes |
 |---|---|---|
-| Copy across panes | `c` | Streams through `CrossFsCopy`, shows confirm modal |
+| Copy across panes | `c` | Streams the copy and shows a confirm modal |
 | Move across panes | `m` | Review captured entries, both connections and destination; stop on conflict without replacement |
 | Delete (with confirm) | `d` | Confirm modal; destructive ops always ask |
 | New folder | `n` | Enter a basename, then confirm the focused directory; S3 bucket creation is unsupported |
@@ -115,13 +115,15 @@ their existing source-cycle behavior.
 
 | Action | Default | Notes |
 |---|---|---|
-| Cancel / dismiss modal | `Esc` | Modal-owned; works on every modal that ships in v0.9.x |
+| Cancel / dismiss modal | `Esc` | Modal-owned; each modal handles `Esc` itself |
 | Quit | `q` or `Ctrl+C`; also `Ctrl+Q` | `Ctrl+Q` is Textual's built-in quit. It is not an action ID, cannot be remapped, and works while a text field has focus. An overlay that binds `Ctrl+Q` is refused with an invalid-keybinding warning, and the whole `[keybindings]` table then falls back to the defaults. All three run the same graceful shutdown. In an editable text field on the base screen, `Ctrl+C` with nothing selected does not quit; it shows a hint to leave the field and press `q` ([§2](#2-customizing) explains the text-field rule). |
 
 ### 1.8. EMR Serverless
 
-These actions are wired by `EmrServerlessPage`. The EMR page is mounted in
-place of the S3 dual-pane when the **EMR** navigation row is selected.
+The EMR page is mounted in place of the S3 dual-pane when the **EMR** navigation
+row is selected. The arrow, Page, Home and End keys, `Enter`, `Shift+F`, `Ctrl+Left`
+and `Ctrl+Right` are set by the page and cannot be remapped. The other keys in this
+section change in `[keybindings]` where [§3](#3-action-ids) lists an action ID.
 While it is shown, its bindings take precedence over the file-pane bindings.
 Non-printable navigation keys use App priority where appropriate; printable
 action keys remain non-priority so a focused editable widget can consume text
@@ -135,7 +137,7 @@ first.
 | State filter chips | `1` `2` `3` `4` `5` | Multi-select toggles, one chip per state in this key order: `SUCCESS` / `RUNNING` / `PENDING` / `FAILED` / `CANCELLED`. The transient pre-terminal states `SUBMITTED` / `SCHEDULED` / `QUEUED` / `CANCELLING` are NOT chip-filterable — they always render (they're members of the initial all-on default filter set and have no toggle key). |
 | Cursor up / down | `↑` `↓` (also `k` / `j`) | Moves the LEFT-pane row cursor; master-detail follows the cursor (the RIGHT pane re-loads on every cursor move, not only on `Enter`). |
 | Scroll run details | `↑` / `↓`, `k` / `j`, `PageUp` / `PageDown`, `Home` / `End` | Focus detail with `Tab` from runs. Scroll lines, pages, or to the content boundaries without changing the selected run. |
-| Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. Disabled at the list end or 1,000-run cap; at the cap, the last row shows **safety limit**. |
+| Load more runs | `PageDown` | With the runs list focused, loads the next page of runs when one is available. Clicking the **Load more (PgDn)** row at the end of the list does the same. Disabled at the list end or 1,000-run cap; at the cap, the last row reads **Showing first N runs · safety limit**. |
 | Select run (explicit) | `Enter` | Re-emits `RunSelected` for the cursor row. |
 | Refresh | `r` | Forces an immediate poll of the focused surface. On the application picker or source selector, it re-reads the application list. On the detail pane, it reloads the selected run's detail. Anywhere else (runs list, navigation rail), it re-reads the runs. With logs focused, `r` is **Reload logs**. |
 | Open EMR dashboard | `U` (`Shift+U`) | `emr.dashboard.open`: review the selected Spark/Hive run and options, then choose Open or Copy. |
@@ -286,47 +288,12 @@ A binding can be a single keystroke or a list of fallback keystrokes:
 
 ```toml
 [keybindings]
-"pane.copy" = "c"
-"pane.delete" = "d"
-"app.command_palette" = ["ctrl+k", ":"]
-"app.help" = "?"
-"app.themes" = "t"
-"app.cycle_theme" = "T"
-"app.swap_source" = "S"
-"emr.next_application" = "A"
-"emr.new_job" = "N"
-"emr.dashboard.open" = "U"
-"emr.dashboard.copy" = "alt+u"
-"emr.cancel" = "x"
-"glue.catalog" = "1"
-"glue.jobs" = "2"
-"glue.crawlers" = "3"
-"glue.choose_run_state" = "F"
-"glue.choose_crawler_state" = "G"
-"glue.compare_tables" = "ctrl+g"
-"glue.copy_table_ref" = "y"
-"glue.query_in_athena" = "Q"
-"glue.time_travel_in_athena" = "V"
-"athena.query" = "1"
-"athena.history" = "2"
-"athena.results" = "3"
-"athena.saved" = "4"
-"athena.choose_workgroup" = "W"
-"athena.choose_catalog" = "C"
-"athena.choose_database" = "D"
-"athena.insert_table_ref" = "i"
-"athena.execute" = "ctrl+enter"
-"athena.cancel" = "escape"
-"athena.load_more" = "l"
-"athena.inspect_cell" = "alt+enter"
-"athena.copy_cell" = "alt+c"
-"athena.copy_row" = "alt+shift+c"
-"athena.filter_results" = "alt+f"
-"athena.sort_results" = "alt+s"
-"athena.reset_results" = "alt+r"
+"pane.copy" = "o"
 ```
 
-The default map is declared in `infra/keymap_store.py`. aws-tui checks the
+This changes one key. Every other action keeps its default.
+
+The default map is declared in `src/aws_tui/infra/keymap_store.py`. aws-tui checks the
 whole `[keybindings]` table at startup. If one entry names an unknown action,
 assigns a malformed key, or gives two actions the same key (§2.1), aws-tui
 ignores the entire table. Every action then uses its default key, including the
@@ -383,13 +350,6 @@ these byte aliases. Test custom shortcuts in your terminal.
 To move pane copy, choose a key that no other action uses, for example
 `"pane.copy" = "o"`. Bare `y` is not free: `glue.copy_table_ref` uses it.
 
-The bindings that are wired today include:
-
-- `q`, `Ctrl+C`, `Tab` / `Shift+Tab`, `↑/↓` (and `j/k`), `Enter`, `Backspace`, `left`, `→`.
-- `r`, `a`, `?`, `:`, `t`, `T`, `,` (comma → Settings), `c`, `d`, `x`.
-- `U` (Shift+U), `Alt+U`, `S` (Shift+S), `A` (Shift+A), Glue `1` / `2` / `3`, Athena `1` / `2` / `3` / `4`.
-- `F`, `G`, `y`, `Q`, `W`, `C`, `D`, `i`, `V`, `Ctrl+Enter`, `Esc`, `l`, `p`, `P` (Shift+P), `Space`, `f`, `Shift+↑`, and `Shift+↓`.
-
 ### 2.1. Migrating custom x bindings
 
 EMR cancellation uses `x` by default. If your existing custom map assigns `x`
@@ -434,18 +394,18 @@ for source states, limits, late-arrival behavior and credential recovery.
 
 ## 3. Action IDs
 
-The `wired?` column marks whether `AwsTuiApp` currently registers a
-matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
+The **Remappable** column is **yes** when `[keybindings]` can change the action,
+and **no** for palette-only actions. Use these IDs in your keybinding overrides.
 
-| Action ID | Default key | Wired? | What it does |
+| Action ID | Default key | Remappable | What it does |
 |---|---|---|---|
 | `app.quit` | `q` / `ctrl+c` | yes | Graceful shutdown |
 | `app.open_settings` | `,` | yes | Open the Settings navigation page |
 | `app.transfer_history` | `ctrl+t` | yes | Transfer history and recovery |
 | `app.focus_transfers` | none (`Unbound`) | yes | Focus active transfer controls from the palette; configurable in `[keybindings]` |
 | `app.command_palette` | `:` / `ctrl+k` | yes | Open the command palette |
-| `app.workspaces` | none (palette only; not remappable) | yes | Manage saved navigation workspaces and bookmarks |
-| `app.overview` | none (palette only; not remappable) | yes | Open the read-only scoped overview |
+| `app.workspaces` | none (palette only; not remappable) | no | Manage saved navigation workspaces and bookmarks |
+| `app.overview` | none (palette only; not remappable) | no | Open the read-only scoped overview |
 | `app.help` | `?` | yes | Help overlay |
 | `app.themes` | `t` | yes | Open theme picker modal |
 | `app.cycle_theme` | `T` (`shift+t`) | yes | Cycle to next theme without opening the modal |
@@ -461,25 +421,25 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `pane.mark_down` | `shift+down` | yes | Toggle the mark on the row the cursor leaves, then move down; a focused text editor selects text instead |
 | `pane.switch_focus` | `tab` | yes | Cycle the active page's focus ring |
 | `pane.switch_focus_back` | `shift+tab` | yes | Cycle the active page's focus ring in reverse |
-| `pane.object_versions` | none (palette only; not remappable) | yes | Palette: **S3 object versions**; inspect/download exact historical content or recover to a different new key |
-| `pane.upload_folder` | none (palette only; not remappable) | yes | Palette: **Upload folder to S3**; review a selected local tree before per-object upload to the opposite S3 pane |
-| `pane.sync_folder` | none (palette only; not remappable) | yes | Palette: **Sync folder to S3**; compare a selected local tree, omit operations with Space, and confirm conditional creates/updates |
+| `pane.object_versions` | none (palette only; not remappable) | no | Palette: **S3 object versions**; inspect/download exact historical content or recover to a different new key |
+| `pane.upload_folder` | none (palette only; not remappable) | no | Palette: **Upload folder to S3**; review a selected local tree before per-object upload to the opposite S3 pane |
+| `pane.sync_folder` | none (palette only; not remappable) | no | Palette: **Sync folder to S3**; compare a selected local tree, omit operations with Space, and confirm conditional creates/updates |
 | `pane.object_details` | `ctrl+o` | yes | Inspect current S3 object properties without content download or mutation |
 | `pane.quick_look` | `space` (normal mode) | yes | Preview bounded structured content and cache a raw prefix of at most 64 KiB |
 | `pane.filter` | `/` | yes | Local loaded-name filter |
-| `pane.clear_filter` | none (palette only; not remappable) | yes | Palette: **Clear pane filter**; show every loaded row again |
-| `pane.sort` | none (palette only; not remappable) | yes | Palette: **Sort loaded entries**; order loaded rows by name, size or modification time |
+| `pane.clear_filter` | none (palette only; not remappable) | no | Palette: **Clear pane filter**; show every loaded row again |
+| `pane.sort` | none (palette only; not remappable) | no | Palette: **Sort loaded entries**; order loaded rows by name, size or modification time |
 | `pane.fuzzy_find` | `ctrl+p` | yes | Find loaded entries |
 | `pane.enter_multiselect` | `v` | yes | Enter focused-pane multi-select mode without marking |
-| `pane.toggle_select` | `space` | yes | Toggle cursor mark; physical shared Space opens Quick Look outside multi-select |
-| `pane.select_all` | `a` | yes | Add marks to filtered real rows; physical shared a retries credentials in error/source contexts |
+| `pane.toggle_select` | `space` | yes | Toggle cursor mark; Outside multi-select mode, `Space` opens Quick Look instead. |
+| `pane.select_all` | `a` | yes | Add marks to filtered real rows. In error or source contexts, `a` retries credentials instead. |
 | `pane.clear_selection` | `u` | yes | Clear all marks, including hidden rows, and retain mode |
 | `pane.exit_multiselect` | `ctrl+v` | yes | Clear marks and exit mode; yield to editor paste |
 | `pane.copy` | `c` | yes | Copy marked entries to other pane |
 | `pane.move` | `m` | yes | Review a move to the opposite pane, or rename one captured entry |
 | `pane.delete` | `d` | yes | Delete marked entries (confirms) |
 | `pane.new` | `n` | yes | Review creation of a folder in the focused directory; cannot create buckets |
-| `pane.refresh` | `r` | yes | Re-run `provider.list()` |
+| `pane.refresh` | `r` | yes | Reload the current listing |
 | `pane.copy_entry_path` | `p` | yes | Copy the cursor entry's full path to the clipboard; keyed and palette-visible (**Copy cursor entry path**, file manager only) |
 | `pane.copy_path` | `P` (`shift+p`) | yes | Copy the pane's current path to the clipboard; keyed and palette-visible (**Copy pane path**, file manager only) |
 | `auth.authenticate` | `a` | yes | Retry the active source after external credential repair; never launches login or writes credentials |
@@ -503,7 +463,7 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `glue.query_in_athena` | `Q` (`shift+q`) | yes | Open the selected Glue table in Athena and prefill exact quoted `SELECT * ... LIMIT 5` SQL without executing it |
 | `glue.time_travel_in_athena` | `V` (`shift+v`) | yes | Open the selected visible Iceberg snapshot in Athena and prefill exact bounded `FOR VERSION AS OF` SQL without executing it |
 | `glue.load_more` | `l` | yes | Fetch the next page for the focused Glue list |
-| `glue.iceberg_info` | none (button or palette; not remappable) | yes | Explain loaded metadata, pin snapshot A and compare it with selected B without another query |
+| `glue.iceberg_info` | none (button or palette; not remappable) | no | Explain loaded metadata, pin snapshot A and compare it with selected B without another query |
 | `athena.query` | `1` | yes | Select the Athena Query view |
 | `athena.history` | `2` | yes | Select the Athena History view |
 | `athena.results` | `3` | yes | Select the Athena Results view |
@@ -530,8 +490,8 @@ matching `ActionRegistry` handler. Use these IDs in your keybinding overrides.
 | `athena.filter_results` | `alt+f` | yes | Filter already loaded rows literally |
 | `athena.sort_results` | `alt+s` | yes | Cycle selected column string sort and reset |
 | `athena.reset_results` | `alt+r` | yes | Clear local filter and sort |
-| `athena.open_result_location` | none (palette only; not remappable) | yes | Open a validated successful Athena result artifact in S3 under its exact source identity |
-| `athena.open_in_glue` | none (palette only; not remappable) | yes | Open the one unambiguous visible query table in Glue |
+| `athena.open_result_location` | none (palette only; not remappable) | no | Open a validated successful Athena result artifact in S3 under its exact source identity |
+| `athena.open_in_glue` | none (palette only; not remappable) | no | Open the one unambiguous visible query table in Glue |
 | `pane.modal_left` | `left` | yes | Route left-arrow modal or pane navigation |
 | `pane.modal_right` | `right` | yes | Route right-arrow modal or pane navigation |
 

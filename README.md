@@ -96,7 +96,7 @@ See [platform guidance](docs/platforms.md) for terminal and font recommendations
 
 ## 3. Installation
 
-Development build: no aws-tui package is published on PyPI.
+Currently, no aws-tui package is published on PyPI, so install from the Git repository.
 Run the current checkout with `uv`:
 
 ```bash
@@ -174,18 +174,21 @@ Without those flags, a known `[defaults].connection` takes precedence over
 `AWS_DEFAULT_PROFILE` and `AWS_PROFILE`. Changing an environment profile alone
 does not override that configured default. If the selected connection fails at
 startup, aws-tui opens the next one that works, which can be another account.
+An explicit `--profile` or `--connection` never falls back: if that connection
+fails, aws-tui exits with an error.
 If `config.toml`, `~/.aws/config`
 or `~/.aws/credentials` cannot be read, aws-tui opens the connection setup
 screen instead of a connection. Use `uv run aws-tui doctor` for local
-setup diagnostics; see the [connection selection rules](docs/connections.md#3-auto-discovery-and-sso-cache-probe).
+setup diagnostics. For the steps, see [Cookbook §8](docs/cookbook.md#8-diagnose-local-setup-and-source-access);
+for the selection rules, see [connection selection](docs/connections.md#3-auto-discovery-and-sso-cache-probe).
 
 After renewing credentials outside the app, choose **Retry active source credentials**
 from the command palette (`:`). This retries the active connection, which after a
 startup fallback is the one that opened. It does not repeat queries, jobs or transfers.
 
-**History/Recovery** (`Ctrl+T`) shows durable transfer summaries and interrupted
-transfers with unknown outcomes. Recovery verifies endpoints before starting
-an explicit new copy. Automatic replay and multipart resume are unsupported.
+**History/Recovery** (`Ctrl+T`) lists saved transfer summaries and interrupted
+transfers whose result is unknown. Recovery checks the endpoints again, then
+starts a new copy. It does not replay or resume an interrupted transfer automatically.
 See [transfer recovery](docs/cookbook.md#4-inspect-transfer-history-and-recovery-after-a-restart) before retrying an interrupted operation.
 
 ## 6. Documentation

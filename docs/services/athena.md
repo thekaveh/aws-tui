@@ -132,10 +132,152 @@ safe `EXPLAIN`. DDL, DML, unload, call, transaction, analysis, table functions
 in `FROM`, `JOIN` or `LATERAL`, and multiple statements fail closed before
 `StartQueryExecution`.
 
-The complete grammar and examples are maintained in the
-[Cookbook](../cookbook.md#63-exact-read-only-sql-grammar). IAM, Lake
-Formation, workgroup, S3, bucket, and KMS policy remain the authorization
-boundary after local validation.
+Before you run a query, check the minimum permissions in
+[Cookbook §6.1](../cookbook.md#61-minimum-athena-and-data-permissions) and the
+result-location setup in [§6.2](../cookbook.md#62-customer-s3-output-versus-managed-results).
+IAM, Lake Formation, workgroup, S3, bucket, and KMS policy remain the
+authorization boundary after local validation. Troubleshooting steps are in
+[Cookbook §6.5](../cookbook.md#65-exercise-athena-in-demo-mode-and-troubleshoot).
+
+### 3.1. Accepted and rejected statements
+
+Press `Ctrl+Enter` only after setting workgroup, catalog, and database. The
+local `sqlglot` Athena-dialect parser fails closed and permits exactly one
+statement from the following implemented grammar.
+
+**SELECT, set operations, and VALUES**
+
+A root `SELECT` may contain a `VALUES` relation, read-only common table
+expressions, and read-only subqueries. A root set operation may use `SELECT` or
+`VALUES` operands with `UNION`, `INTERSECT`, or `EXCEPT`, including the
+parser-supported `ALL` or `DISTINCT` qualifier (or the default `DISTINCT`).
+For each `operation` (`UNION`, `INTERSECT`, or `EXCEPT`), the matching forms
+accepted by the current parser are:
+
+- `operation [ALL|DISTINCT] BY NAME [ON (column-list)]`
+- `operation [ALL|DISTINCT] [STRICT] CORRESPONDING [(ON|BY) (column-list)]`
+
+`ALL` or `DISTINCT` must appear immediately after the operation and before the
+matching modifier; forms such as `UNION BY NAME ALL` and `UNION CORRESPONDING
+DISTINCT` are rejected. The local policy does not resolve or validate matching column names or compare them to either operand. It imposes no extra semantic rules on the parser-accepted parenthesized column list.
+
+A standalone `VALUES` root is
+rejected; it becomes allowed only below a `SELECT` or a root set operation. Nested DDL, DML, commands, `INTO`, locks, analysis, execution, or transaction
+nodes are rejected.
+
+A table function in `FROM` or `JOIN` is rejected, for example `TABLE(...)`,
+`sequence(1, 3)` or `explode(...)`. The policy cannot check the text that such
+a function runs. `UNNEST` stays allowed. A `LATERAL` target must be a subquery
+or `UNNEST`; every other `LATERAL` target is rejected.
+
+**SHOW**
+
+These are the complete accepted forms. A `catalog`, `database`, and `table` may
+be a regular or backtick-quoted identifier; patterns are string literals. A
+`SHOW TBLPROPERTIES` property selector is a string literal only, not a regular
+or backtick-quoted identifier.
+
+- `SHOW DATABASES|SCHEMAS [IN catalog] [LIKE 'pattern']`
+- `SHOW TABLES [IN [catalog.]database] ['pattern']`
+- `SHOW COLUMNS FROM|IN table`, where `table` may have one, two, or three
+  parts. A one-part table may additionally use `FROM|IN [catalog.]database`;
+  that second scope is rejected after a multi-part table.
+- `SHOW PARTITIONS table`, where `table` has one, two, or three parts.
+- `SHOW TBLPROPERTIES table [('property')]`, where `table` has one, two, or
+  three parts.
+- `SHOW VIEWS [IN [catalog.]database] [LIKE 'pattern']`
+
+`SHOW CREATE TABLE`, `SHOW CREATE VIEW`, unknown verbs, missing required
+targets, extra clauses, and write text appended to an otherwise allowed form
+are rejected. `SHOW TABLES` uses its optional bare string pattern; `LIKE` in
+that position is not accepted by this policy.
+
+**DESCRIBE**
+
+`DESCRIBE [EXTENDED|FORMATTED] [database.]table` accepts a one- or two-part
+table name, not a three-part catalog/database/table name. It may then contain,
+in this order:
+
+1. `PARTITION (key = value [, ...])`, with one or more identifier keys and
+   each value restricted to literal string or number equality; and
+2. one root column identifier followed only by dotted identifier fields or
+   the exact complex selectors `'$elem$'`, `'$key$'`, or `'$value$'`.
+
+The partition and column selector are independently optional. Operators other
+than `=`, booleans, column references, calls, subqueries, empty or trailing
+partition entries, unknown dollar selectors, array indexing, expressions, and
+trailing identifiers are rejected.
+
+**EXPLAIN**
+
+`EXPLAIN` accepts another statement that independently satisfies this
+allowlist. Its optional parenthesized choices are
+`FORMAT GRAPHVIZ|JSON|TEXT` and `TYPE DISTRIBUTED|IO|LOGICAL|VALIDATE`, at most
+once each, in either order when comma-separated. `EXPLAIN ANALYZE`, unknown or
+quoted option names, unknown option values, duplicate options, and an unsafe
+or missing body are rejected.
+
+Accepted examples (one statement per line):
+
+```sql
+SELECT orderkey FROM analytics.orders LIMIT 10
+SELECT * FROM (VALUES (1), (2)) AS samples(value)
+SELECT 1 UNION ALL VALUES (2)
+SELECT a, b FROM left_relation UNION BY NAME SELECT a, b FROM right_relation
+SELECT a, b FROM left_relation UNION ALL BY NAME ON (a, b) SELECT a, b FROM right_relation
+SELECT a, b FROM left_relation UNION DISTINCT BY NAME ON (a, b) SELECT a, b FROM right_relation
+SELECT a, b FROM left_relation UNION CORRESPONDING SELECT a, b FROM right_relation
+SELECT a, b FROM left_relation UNION ALL CORRESPONDING ON (a, b) SELECT a, b FROM right_relation
+SELECT a, b FROM left_relation UNION DISTINCT CORRESPONDING BY (a, b) SELECT a, b FROM right_relation
+SELECT a, b FROM left_relation UNION STRICT CORRESPONDING ON (a, b) SELECT a, b FROM right_relation
+VALUES (1) INTERSECT SELECT 1
+VALUES (1) EXCEPT VALUES (2)
+SHOW DATABASES IN AwsDataCatalog LIKE 'analytics*'
+SHOW SCHEMAS
+SHOW TABLES IN AwsDataCatalog.analytics '*logs'
+SHOW COLUMNS FROM AwsDataCatalog.analytics.orders
+SHOW COLUMNS FROM orders FROM AwsDataCatalog.analytics
+SHOW PARTITIONS AwsDataCatalog.analytics.orders
+SHOW TBLPROPERTIES analytics.orders('comment')
+SHOW TBLPROPERTIES `orders table`('comment')
+SHOW VIEWS IN AwsDataCatalog.analytics LIKE 'orders*'
+DESCRIBE FORMATTED analytics.orders
+DESCRIBE analytics.orders PARTITION (`event date` = '2026-07-25', shard = 7) payload.'$elem$'.field
+EXPLAIN (TYPE VALIDATE, FORMAT GRAPHVIZ) SELECT 1
+EXPLAIN (TYPE IO, FORMAT TEXT) DESCRIBE analytics.orders payload.'$key$'.'$value$'
+```
+
+Rejected examples (one statement per line):
+
+```sql
+VALUES (1), (2)
+SELECT 1; SELECT 2
+SELECT * FROM TABLE(sequence(1, 3))
+SHOW CREATE TABLE analytics.orders
+SHOW COLUMNS
+SHOW TABLES IN analytics LIKE 'orders*'
+SHOW TBLPROPERTIES analytics.orders(comment)
+SHOW TBLPROPERTIES analytics.orders(`comment`)
+SELECT a FROM left_relation UNION BY NAME ALL SELECT a FROM right_relation
+SELECT a FROM left_relation UNION CORRESPONDING DISTINCT SELECT a FROM right_relation
+DESCRIBE AwsDataCatalog.analytics.orders
+DESCRIBE orders PARTITION (shard > 1)
+DESCRIBE orders payload.'$unknown$'
+EXPLAIN ANALYZE SELECT 1
+EXPLAIN (FORMAT YAML) SELECT 1
+EXPLAIN (TYPE IO, TYPE LOGICAL) SELECT 1
+CREATE TABLE copy AS SELECT * FROM analytics.orders
+INSERT INTO archive SELECT * FROM analytics.orders
+UNLOAD (SELECT 1) TO 's3://example/results/'
+CALL system.runtime.kill_query()
+/* /* */ DROP TABLE t -- */ DESCRIBE x
+```
+
+Empty or unparsable input, multiple statements, all other DDL and DML, CTAS, and every form outside the grammar above are rejected. Text that reads as a different statement when block comments nest, as in the last example, is also rejected.
+
+Dollar-quoted text such as `$$a$$`, escape strings such as `E'a'`, `{# #}` comments, and backticks outside `SHOW` and `DESCRIBE` are rejected too. The Athena engines read these forms differently. This happens before any `start_query_execution` call. The editor retains the rejection as validation
+feedback and does not dispatch the SQL. IAM, Lake Formation, workgroup, S3,
+bucket, and KMS policies remain the authorization boundary.
 
 <a id="3-query-lifecycle-and-results" name="3-query-lifecycle-and-results"></a>
 
@@ -173,9 +315,10 @@ restore the spacious banner and query layout.
 ### 4.1. Read the scan cutoff
 
 Execution detail shows the selected workgroup's per-query scan cutoff as exact
-bytes and a readable size. **Not reported** means the workgroup supplied no
-cutoff. **Unavailable** means current metadata is missing; **Invalid** identifies
-an unusable reported value. Zero is not treated as unlimited.
+bytes and a readable size. **Not reported by workgroup** means the workgroup supplied no
+cutoff. **Unavailable (workgroup metadata not loaded)** means current metadata is
+missing. **Invalid workgroup metadata** means the reported value is not an integer
+of at least 10,000,000 bytes. Zero is not treated as unlimited.
 
 `LIMIT 5` limits returned rows. It does not limit scanned bytes or charges.
 The app does not change workgroup limits or estimate query costs.
@@ -300,13 +443,13 @@ Local exports remain available for protected connections because they do not mod
 
 ## 6. Local SQL draft recovery
 
-Enable **Local SQL drafts** in Settings's **Athena SQL drafts** section using
+In **Settings**, open the **Athena SQL drafts** section and select
 **Enable local SQL drafts**. Persistence defaults to off and is unavailable in
 demo mode. The editor border shows **Draft pending**, **Draft saved**, or
 **Draft not saved** from the acknowledged save state. Pending text has not been
 confirmed saved.
 
-Read the full fixed error or context explanation in Execution
+Read the full error text or context explanation in Execution
 detail; edit again to retry a failed save. **No saved draft** means no current
 saved SQL. See [Configuration](../configuration.md#5-local-athena-sql-drafts)
 for the plaintext storage location, retention, and deletion behavior.
@@ -339,8 +482,8 @@ If another editor has replaced the stored draft, restored text is shown as
 unsaved and is not saved over that newer draft automatically. Edit to save it,
 recover the current stored draft, or delete the draft explicitly.
 
-The five persisted context fields cannot attest same-name AWS credential-account
-changes across restarts. Verify the account behind the selected profile before
+The saved context cannot confirm that the AWS account behind a profile name is
+unchanged after a restart. Verify the account behind the selected profile before
 running recovered SQL. Completed autosaves can be recovered after an abrupt
 exit; pending or failed edits are not guaranteed to be recoverable. Follow the
 [keyboard recovery recipe](../cookbook.md#66-save-and-recover-local-sql-drafts)
@@ -372,6 +515,8 @@ The [Architecture guide](../architecture.md#1-layers) explains the query, histor
 It also describes parsing, paging and execution ownership.
 The [Contract ledger](../contract-ledger.md) records locked SDK request shapes and SQL policy compatibility.
 Contributors can use the [testing guide](../architecture.md#5-testing-pyramid) for verification workflows.
+For troubleshooting, see [Cookbook §6.5](../cookbook.md#65-exercise-athena-in-demo-mode-and-troubleshoot)
+and [Cookbook §8](../cookbook.md#8-diagnose-local-setup-and-source-access).
 
 Demo mode supplies synthetic workgroups, query states, results, saved SQL and customer-S3 artifacts.
 Its scoped denial is the result-access-denied execution `q-dev-access-denied` on `demo-dev`.

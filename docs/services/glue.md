@@ -6,6 +6,9 @@ The Iceberg metadata tabs read through Athena queries (section 3). It
 also provides typed handoffs to S3 and Athena without executing a query or
 changing resources automatically.
 
+Before you start, check the Glue read permissions in
+[Cookbook §5.1](../cookbook.md#51-least-privilege-glue-permissions).
+
 ## 1. Source and views
 
 The standalone source selector chooses one exact configured AWS connection and
@@ -30,7 +33,7 @@ Partition and statistics rows show their own loading, access and error states.
 A zero count means the read succeeded with no items.
 Refresh retries these reads; successful schema and storage remain visible when a supplement fails.
 
-`y` copies the selected table as a fully quoted reference, together with its source, into the app's own clipboard. It then hands the reference to the single app-level clipboard writer for the operating-system clipboard. That writer's toast names the channel that
+`y` copies the selected table as a fully quoted reference, together with its source, into the app's own clipboard. It then sends the reference to the operating-system clipboard. The toast names the channel that
 actually accepted the text and never reports an unacknowledged OSC 52 write as
 a copy. The command palette can open a valid selected table location in S3
 under the same connection and region.
@@ -217,3 +220,4 @@ scoped access-denied profile.
 
 Contributors can read the service composition and its tests in
 [Adding a New Service](../adding-a-service.md#53-aws-glue).
+For troubleshooting, see [Cookbook §8](../cookbook.md#8-diagnose-local-setup-and-source-access).

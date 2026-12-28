@@ -13,6 +13,7 @@ Local command and failure-path checks do not establish a valid released formula.
 - The intended `aws-tui` version has both a wheel and sdist on PyPI.
 - You have write access to `thekaveh/homebrew-aws-tui` and a local checkout.
 - Bash, Python 3.12 with `venv`/pip, Ruby and Homebrew are installed locally.
+- `uv` 0.13.4 or newer, for section 6.1.
 - Release publication and any later hosted automation have separate authorization under [Releasing](RELEASING.md).
 
 ## 2. Steps
@@ -162,6 +163,7 @@ Before committing, run the check from an aws-tui checkout at the release tag:
 
 ```bash
 requirements="${TMPDIR:-/tmp}/runtime-requirements.txt"
+uv python install 3.12
 uv export --locked --no-dev --no-emit-project --no-hashes --no-annotate \
   --format requirements-txt --python 3.12 --output-file "$requirements"
 python3 scripts/check_homebrew_resources.py \
